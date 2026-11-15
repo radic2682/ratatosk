@@ -261,9 +261,16 @@ fn spawn(c: &mut Command) -> Result<Spawned, RpcError> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Its own process group, so a kill also reaches ssh, hooks and
-        // remote helpers that git started.
-        c.process_group(0);
+        // Its own session (and so its own process group, so a kill also
+        // reaches ssh, hooks and remote helpers that git started), without a
+        // controlling terminal: nothing git starts (a signing program, ssh)
+        // can ever block on a terminal prompt nobody sees.
+        unsafe {
+            c.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
         #[cfg(target_os = "linux")]
         unsafe {
             // If this server dies without cleaning up, the kernel stops git
@@ -429,7 +436,26 @@ fn run_full(
 /// Runs and reads at most `max` bytes of stdout, stopping git after that.
 /// Returns the bytes and whether there was more.
 pub fn run_capped(c: &mut Command, max: usize) -> Result<(Output, bool), RpcError> {
+    run_capped_input(c, None, max)
+}
+
+/// Like [`run_capped`], feeding `input` on stdin.
+pub fn run_capped_input(
+    c: &mut Command,
+    input: Option<&[u8]>,
+    max: usize,
+) -> Result<(Output, bool), RpcError> {
+    if input.is_some() {
+        c.stdin(Stdio::piped());
+    }
     let mut sp = spawn(c)?;
+    if let Some(data) = input {
+        let mut stdin = sp.child.stdin.take().expect("stdin piped");
+        let data = data.to_vec();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&data);
+        });
+    }
     let mut stdout = sp.child.stdout.take().expect("stdout piped");
     let mut stderr_pipe = sp.child.stderr.take().expect("stderr piped");
     let err_thread = std::thread::spawn(move || {

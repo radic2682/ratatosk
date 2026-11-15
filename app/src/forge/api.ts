@@ -1,0 +1,201 @@
+// Forge (GitHub, GitLab, Gitea/Forgejo) bridge. Requests run in the Rust backend
+// (app/src-tauri/src/forge); the UI never sees a token. In the browser and in tests a mock
+// stands in (bridge/mock/forge, loaded on demand). Opt-in: no command here touches the network until an
+// account is connected, and detect() never does.
+import { isTauri } from "../bridge";
+
+export type ForgeKind = "github" | "gitlab" | "gitea";
+export type PrState = "open" | "closed" | "merged";
+export type CheckState = "success" | "failure" | "pending" | "none";
+export type ReviewState = "approved" | "changesRequested" | "none";
+export type ListState = "open" | "closed" | "all";
+
+export interface Account {
+  id: string;
+  kind: ForgeKind;
+  baseUrl: string;
+  login: string;
+  /** Extra host names (ssh aliases) that mean this server in remotes. */
+  hosts: string[];
+}
+
+export interface RemoteIn {
+  name: string;
+  url: string | null;
+}
+
+export interface RemoteForge {
+  name: string;
+  url: string;
+  host: string;
+  kind: ForgeKind | null;
+  accountId: string | null;
+  repo: string | null;
+  webUrl: string | null;
+}
+
+export interface PrSummary {
+  number: number;
+  title: string;
+  author: string;
+  state: PrState;
+  draft: boolean;
+  head: string;
+  base: string;
+  headSha: string | null;
+  updatedAt: string;
+  webUrl: string | null;
+  checks: CheckState | null;
+  comments: number | null;
+}
+
+export interface Check {
+  name: string;
+  state: CheckState;
+  url: string | null;
+}
+
+export interface PrDetail extends PrSummary {
+  body: string;
+  createdAt: string;
+  review: ReviewState;
+  checkList: Check[];
+  commentCount: number;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+  mergeable: boolean | null;
+  headRepo: string | null;
+}
+
+export interface Issue {
+  number: number;
+  title: string;
+  author: string;
+  state: string;
+  labels: string[];
+  comments: number;
+  updatedAt: string;
+  webUrl: string | null;
+}
+
+export interface Listed<T> {
+  items: T[];
+  truncated: boolean;
+}
+
+export interface CheckoutPlan {
+  number: number;
+  refspec: string;
+  remote: string;
+  addRemote: { name: string; url: string } | null;
+  remoteBranch: string;
+  branch: string;
+}
+
+export interface NewPr {
+  remoteUrl: string;
+  headRemoteUrl: string | null;
+  head: string;
+  base: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+export type ForgeErrorCode =
+  | "noAccount"
+  | "auth"
+  | "forbidden"
+  | "notFound"
+  | "rateLimited"
+  | "network"
+  | "timeout"
+  | "invalid"
+  | "conflict"
+  | "server"
+  | "storage";
+
+export interface ForgeError {
+  code: ForgeErrorCode;
+  message: string;
+  /** The server's own text: untrusted, shown as text under 자세히. */
+  detail?: string;
+  retryAfter?: number;
+}
+
+export interface ForgeApi {
+  accounts(): Promise<Account[]>;
+  addAccount(kind: ForgeKind, baseUrl: string, token: string, hosts: string[]): Promise<Account>;
+  removeAccount(id: string): Promise<void>;
+  setAccountHosts(id: string, hosts: string[]): Promise<Account>;
+  detect(remotes: RemoteIn[]): Promise<RemoteForge[]>;
+  listPrs(remoteUrl: string, state?: ListState): Promise<Listed<PrSummary>>;
+  prDetail(remoteUrl: string, number: number): Promise<PrDetail>;
+  createPr(pr: NewPr): Promise<PrSummary>;
+  listIssues(remoteUrl: string, state?: ListState): Promise<Listed<Issue>>;
+  checkoutPr(remoteUrl: string, number: number, remotes: RemoteIn[]): Promise<CheckoutPlan>;
+}
+
+async function tauriApi(): Promise<ForgeApi> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return {
+    accounts: () => invoke("forge_accounts"),
+    addAccount: (kind, baseUrl, token, hosts) => invoke("forge_add_account", { kind, baseUrl, token, hosts }),
+    removeAccount: (id) => invoke("forge_remove_account", { id }),
+    setAccountHosts: (id, hosts) => invoke("forge_set_account_hosts", { id, hosts }),
+    detect: (remotes) => invoke("forge_detect", { remotes }),
+    listPrs: (remoteUrl, state = "open") => invoke("forge_list_prs", { remoteUrl, prState: state }),
+    prDetail: (remoteUrl, number) => invoke("forge_pr_detail", { remoteUrl, number }),
+    createPr: (pr) => invoke("forge_create_pr", { ...pr }),
+    listIssues: (remoteUrl, state = "open") => invoke("forge_list_issues", { remoteUrl, issueState: state }),
+    checkoutPr: (remoteUrl, number, remotes) => invoke("forge_checkout_pr", { remoteUrl, number, remotes }),
+  };
+}
+
+let impl: Promise<ForgeApi> | null = null;
+const get = () => (impl ??= isTauri ? tauriApi() : import("../bridge/mock/forge").then((m) => m.createMockForge()));
+
+/** For tests: swap the implementation. */
+export function setForgeApi(api: ForgeApi | null) {
+  impl = api ? Promise.resolve(api) : null;
+}
+
+const listeners = new Set<() => void>();
+/** Accounts changed (added, removed, hosts edited): open repos detect again. */
+export function onAccountsChanged(fn: () => void) {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+const changed = <T>(v: T) => {
+  listeners.forEach((f) => f());
+  return v;
+};
+
+export const forge: ForgeApi = {
+  accounts: async () => (await get()).accounts(),
+  addAccount: async (...a) => changed(await (await get()).addAccount(...a)),
+  removeAccount: async (id) => changed(await (await get()).removeAccount(id)),
+  setAccountHosts: async (...a) => changed(await (await get()).setAccountHosts(...a)),
+  detect: async (r) => (await get()).detect(r),
+  listPrs: async (...a) => (await get()).listPrs(...a),
+  prDetail: async (...a) => (await get()).prDetail(...a),
+  createPr: async (pr) => (await get()).createPr(pr),
+  listIssues: async (...a) => (await get()).listIssues(...a),
+  checkoutPr: async (...a) => (await get()).checkoutPr(...a),
+};
+
+/** Whatever a forge call rejected with, as a ForgeError. */
+export function toForgeError(e: unknown): ForgeError {
+  if (e && typeof e === "object" && typeof (e as ForgeError).code === "string" && typeof (e as ForgeError).message === "string") return e as ForgeError;
+  if (typeof e === "string") {
+    try {
+      const v = JSON.parse(e);
+      if (v && typeof v.code === "string") return v as ForgeError;
+    } catch {
+      /* plain text */
+    }
+    return { code: "server", message: e };
+  }
+  return { code: "server", message: e instanceof Error ? e.message : String(e) };
+}

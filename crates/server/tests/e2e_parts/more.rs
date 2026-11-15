@@ -73,6 +73,7 @@ fn diff_ids_whitespace_range_and_conflicts() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     let reindented = numbered(30)
         .replace("line 3\n", "line THREE\n")
@@ -523,11 +524,13 @@ fn compare_history_blame_blob_template() {
         rev: rev.map(str::to_string),
         path: path.into(),
         max_bytes: max,
+        raw: false,
     }) {
         Response::Blob {
             data,
             size,
             truncated,
+            ..
         } => (data, size, truncated),
         other => panic!("{other:?}"),
     };
@@ -549,7 +552,8 @@ fn compare_history_blame_blob_template() {
         c.call(Request::Blob {
             rev: None,
             path: "../outside".into(),
-            max_bytes: 10
+            max_bytes: 10,
+            raw: false,
         })
         .unwrap_err()
         .code,
@@ -562,7 +566,8 @@ fn compare_history_blame_blob_template() {
             c.call(Request::Blob {
                 rev: None,
                 path: "escape".into(),
-                max_bytes: 10
+                max_bytes: 10,
+                raw: false,
             })
             .unwrap_err()
             .code,
@@ -804,6 +809,7 @@ fn tags_remotes_ignore_commit_options_stash() {
         amend: false,
         sign_off: true,
         no_verify: false,
+        sign: None,
     });
     assert!(env
         .git(&r, &["log", "-1", "--format=%B"])
@@ -869,6 +875,7 @@ fn tags_remotes_ignore_commit_options_stash() {
                 amend: false,
                 sign_off: false,
                 no_verify: false,
+                sign: None,
             })
             .unwrap_err();
         assert!(err.message.contains("blocked by hook"), "{}", err.message);
@@ -877,6 +884,7 @@ fn tags_remotes_ignore_commit_options_stash() {
             amend: false,
             sign_off: false,
             no_verify: true,
+            sign: None,
         });
         std::fs::remove_file(hook).unwrap();
     }
@@ -1119,6 +1127,7 @@ fn cancel_stops_a_hanging_commit_hook() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     std::thread::sleep(Duration::from_millis(500));
     let t = Instant::now();
@@ -1134,6 +1143,7 @@ fn cancel_stops_a_hanging_commit_hook() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     c.send(&ClientMsg::Cancel { id });
     let res = c.wait(id);

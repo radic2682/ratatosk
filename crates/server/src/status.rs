@@ -5,7 +5,7 @@ use std::path::Path;
 
 use strata_protocol::{ChangeKind, FileChange, RpcError, Status};
 
-use crate::git;
+use crate::{git, submodule};
 
 /// Parsed `--porcelain=v2 --branch -z` output, before line counts are added.
 #[derive(Debug, Default, PartialEq)]
@@ -42,7 +42,15 @@ fn change(path: &[u8], old: Option<&[u8]>, kind: ChangeKind) -> FileChange {
         kind,
         added: None,
         removed: None,
+        lfs: false,
+        submodule: None,
     }
+}
+
+/// Marks a submodule path with the state of its `sub` field.
+fn with_sub(mut f: FileChange, sub: &[u8]) -> FileChange {
+    f.submodule = submodule::porcelain_state(sub);
+    f
 }
 
 /// Splits off the first `n` space-separated fields; the rest (a path, which may
@@ -92,10 +100,10 @@ pub fn parse_porcelain(data: &[u8]) -> Porcelain {
                     continue;
                 }
                 if let Some(k) = kind_of(xy[0]) {
-                    st.staged.push(change(path, None, k));
+                    st.staged.push(with_sub(change(path, None, k), f[2]));
                 }
                 if let Some(k) = kind_of(xy[1]) {
-                    st.unstaged.push(change(path, None, k));
+                    st.unstaged.push(with_sub(change(path, None, k), f[2]));
                 }
             }
             b'2' => {
@@ -110,20 +118,25 @@ pub fn parse_porcelain(data: &[u8]) -> Porcelain {
                 }
                 let moved = |c: u8| matches!(c, b'R' | b'C');
                 if let Some(k) = kind_of(xy[0]) {
-                    st.staged
-                        .push(change(path, moved(xy[0]).then_some(orig), k));
+                    st.staged.push(with_sub(
+                        change(path, moved(xy[0]).then_some(orig), k),
+                        f[2],
+                    ));
                 }
                 if let Some(k) = kind_of(xy[1]) {
-                    st.unstaged
-                        .push(change(path, moved(xy[1]).then_some(orig), k));
+                    st.unstaged.push(with_sub(
+                        change(path, moved(xy[1]).then_some(orig), k),
+                        f[2],
+                    ));
                 }
             }
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
-                let Some((_, path)) = fields(rec, 10) else {
+                let Some((f, path)) = fields(rec, 10) else {
                     continue;
                 };
-                st.unstaged.push(change(path, None, ChangeKind::Conflicted));
+                st.unstaged
+                    .push(with_sub(change(path, None, ChangeKind::Conflicted), f[2]));
             }
             b'?' if rec.len() > 2 => {
                 st.unstaged
@@ -302,6 +315,7 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use strata_protocol::SubmoduleStatus;
 
     #[test]
     fn porcelain_v2_all_record_kinds() {
@@ -357,6 +371,25 @@ mod tests {
                 ("untracked dir/with space.txt", ChangeKind::Untracked),
             ]
         );
+    }
+
+    #[test]
+    fn porcelain_marks_submodules() {
+        let data = b"1 .M S.M. 160000 160000 160000 aaaa aaaa lib/dirty\x001 M. SC.. 160000 160000 160000 aaaa bbbb lib/moved\x001 .M N... 100644 100644 100644 aaaa aaaa plain.txt\0";
+        let p = parse_porcelain(data);
+        let u: Vec<(&str, Option<SubmoduleStatus>)> = p
+            .unstaged
+            .iter()
+            .map(|f| (f.path.as_str(), f.submodule))
+            .collect();
+        assert_eq!(
+            u,
+            vec![
+                ("lib/dirty", Some(SubmoduleStatus::Modified)),
+                ("plain.txt", None)
+            ]
+        );
+        assert_eq!(p.staged[0].submodule, Some(SubmoduleStatus::OutOfDate));
     }
 
     #[test]

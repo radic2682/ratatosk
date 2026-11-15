@@ -3,17 +3,24 @@
 //! files written outside the repository.
 
 mod diff;
+mod flow;
 mod fsops;
 mod git;
 mod graph;
 mod inspect;
+mod lfs;
 mod ops;
 mod rebase_i;
+mod rebase_merges;
 mod repo;
 mod server;
+mod sign;
 mod status;
+mod submodule;
 mod undo;
 mod watch;
+mod worktree;
+mod write_file;
 
 use std::io::{BufReader, BufWriter, Write};
 use std::sync::OnceLock;
@@ -63,6 +70,17 @@ fn main() {
             } else {
                 rebase_i::message_editor(dir, file)
             };
+            if let Err(e) = r {
+                eprintln!("strata: {e}");
+                std::process::exit(1);
+            }
+        }
+        // git runs this as its sequence editor while a rebase plan is made
+        Some("__rebase-capture") if args.len() == 3 => {
+            let r = rebase_merges::capture_editor(
+                std::path::Path::new(&args[1]),
+                std::path::Path::new(&args[2]),
+            );
             if let Err(e) = r {
                 eprintln!("strata: {e}");
                 std::process::exit(1);

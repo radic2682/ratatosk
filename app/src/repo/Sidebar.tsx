@@ -90,6 +90,8 @@ export interface SidebarProps {
   solo: string[];
   onClearFilter: () => void;
   offline: boolean;
+  /** Pull/merge requests (src/forge), after Stash; null when no forge serves the repo. */
+  forgeSection?: ReactNode;
 }
 
 /** L11: memoized so watcher events that don't touch refs skip the branch list. */
@@ -274,6 +276,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                 </div>
               ))}
             </Section>
+            {p.forgeSection}
           </>
         )}
       </div>

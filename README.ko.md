@@ -82,6 +82,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 - **충돌:** Merge, Rebase, Cherry-pick, Revert가 진행 중이면 계속, 건너뛰기, 중단 버튼이 있는 알림 줄이 뜹니다. 파일마다 우리 것이나 상대 것을 고를 수 있습니다.
 - **동기화:** Fetch(모든 원격, prune), Pull(기본, Fast-forward만, Merge, Rebase), 진행 상황과 취소가 되는 Push, Push가 거부되면 강제 Push(lease)를 고를 수 있습니다. 자동 Fetch는 설정에서 켭니다. 원격과 태그(주석 태그, Push, 원격에서 지우기)도 관리합니다.
 - **Stash:** 메시지를 붙이거나 고른 파일만 Stash합니다. 보기, 적용, Pop, 지우기, 모두 지우기를 합니다.
+- **Pull Request (선택):** 설정의 계정에서 GitHub(Enterprise 포함), GitLab(직접 운영하는 서버 포함), Gitea/Forgejo 계정을 연결하면 열린 Pull Request나 Merge Request를 CI 상태와 함께 보고, 내용을 읽고, 로컬 브랜치로 받고, 브랜치나 Push 직후에 새로 만들고, 열린 이슈를 볼 수 있습니다. 계정을 연결하기 전에는 네트워크를 쓰지 않습니다. 토큰은 운영체제의 자격 증명 저장소에만 둡니다.
 - **어디서나:** 우클릭 메뉴, 명령 팔레트(`Ctrl+P`), 단축키, Remote-SSH로 VS Code에서 열기, 저장소의 ssh 명령 복사를 지원합니다. 설정은 `Ctrl+,`로 엽니다.
 - **처음 쓸 때:** 화면을 짧게 안내하고, 서버 없이 둘러볼 수 있는 예제 저장소가 들어 있습니다(네트워크를 쓰지 않습니다). 앱을 다시 열면 지난번 탭을 다시 열지 묻고, 각 탭은 누를 때 다시 연결합니다.
 
@@ -115,7 +116,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 ## 필요한 것
 
 - **내 PC:** Windows 10 또는 11 (x64)과 기본 OpenSSH 클라이언트(`C:\Windows\System32\OpenSSH\ssh.exe`)가 필요합니다. 요즘 Windows에는 기본으로 깔려 있고, 없으면 설정 > 시스템 > 선택적 기능에서 설치합니다.
-- **서버:** x86_64 또는 ARM64(aarch64) Linux에 `git` 2.20 이상과 POSIX 셸이 있으면 됩니다. root 권한, 추가 패키지, 열린 포트, 인터넷 연결은 필요 없습니다. 올린 실행 파일은 서버에 있는 `sha256sum`, `shasum`, `openssl`, `busybox` 중 하나로 확인합니다.
+- **서버:** x86_64 또는 ARM64(aarch64) Linux에 `git` 2.20 이상과 POSIX 셸이 있으면 됩니다. root 권한, 추가 패키지, 열린 포트, 인터넷 연결은 필요 없습니다. 올린 실행 파일은 서버에 있는 `sha256sum`, `shasum`, `openssl`, `busybox` 중 하나로 확인합니다. 프로그램을 올리거나 실행할 수 없는 서버에서는 실행 파일 없는 방식으로 `sh`와 `git`만 씁니다([FAQ](docs/FAQ.ko.md) 참고).
 
 macOS와 Linux 데스크톱, 32비트 ARM 서버, Linux가 아닌 서버는 아직 지원하지 않습니다.
 
@@ -165,7 +166,7 @@ npm run tauri dev
 
 ## 보안과 개인 정보
 
-Strata에는 계정도, 사용 통계 수집도, 자체 서버도 없습니다. 내 SSH 클라이언트와 SSH 설정을 그대로 쓰고, 비밀번호나 OTP를 저장하지 않으며, 올린 서버 실행 파일은 해시를 확인한 뒤에 설치합니다. 서버 쪽 프로그램은 포트를 열지 않고 스스로 네트워크에 연결하지 않습니다. 업데이트에는 서명이 붙습니다. Gravatar 프로필 사진은 기본으로 꺼져 있습니다. 지키는 약속 전체와 취약점 알리는 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
+Strata에는 계정도, 사용 통계 수집도, 자체 서버도 없습니다. 내 SSH 클라이언트와 SSH 설정을 그대로 쓰고, 비밀번호나 OTP를 저장하지 않으며, 올린 서버 실행 파일은 해시를 확인한 뒤에 설치합니다. 서버 쪽 프로그램은 포트를 열지 않고 스스로 네트워크에 연결하지 않습니다. 업데이트에는 서명이 붙습니다. Gravatar 프로필 사진은 기본으로 꺼져 있습니다. Pull Request 기능은 계정을 연결해야 켜지고, 토큰은 운영체제의 자격 증명 저장소에만 둡니다. 지키는 약속 전체와 취약점 알리는 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
 
 ## 기여하기
 

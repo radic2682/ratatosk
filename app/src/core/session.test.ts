@@ -83,7 +83,7 @@ describe("reserved email domains", () => {
     expect(reservedEmail("a@mail.example.org")).toBe(true);
     expect(reservedEmail("a@host.invalid")).toBe(true);
     expect(reservedEmail("a@box.test")).toBe(true);
-    expect(reservedEmail("a@company.com")).toBe(false);
-    expect(reservedEmail("a@notexample.com")).toBe(false);
+    expect(reservedEmail("a@company.com")).toBe(false); // release-scan-allow
+    expect(reservedEmail("a@notexample.com")).toBe(false); // release-scan-allow
   });
 });

@@ -33,3 +33,12 @@ These are promises. A change that breaks one of them is a security bug.
 - The web view runs under a strict Content Security Policy: no remote scripts, no inline scripts, no frames. Tauri capabilities are limited to what the app uses.
 - Release updates are signed with minisign, and the app verifies the signature before installing an update. Signing keys are kept outside the repository and are used only by the release process.
 - Strata has no account, no telemetry and no analytics. Apart from your SSH connections, the only network request it makes by default is the update check against GitHub Releases. If you turn on profile photos (off by default), it also loads avatars from gravatar.com, which sends an MD5 hash of each visible commit author's email to Gravatar.
+
+**Pull requests, merge requests and issues (opt-in)**
+
+- This feature makes no network requests until you connect an account in Settings, Accounts. Detecting which forge a remote belongs to is done locally from the remote URL.
+- Once connected, the app's backend (Rust, not the web view, so the Content Security Policy is unchanged) talks only to the server of that account, and only for repositories whose remote is on that server: when a repository opens, when you refresh, open a pull request, create one or check one out. There is no background polling.
+- Requests use HTTPS (rustls with the system's trusted certificates). Plain `http://` is refused except for `localhost`, so a token never crosses a network in clear text. Redirects and pagination links are followed only within the same origin, so a token is never sent to another host.
+- Tokens are stored only in the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). They are never written to a file, never logged and never handed to the web view; the account list file in the app's config folder holds only the forge type, server address, login name and host aliases. If no credential store is available, connecting fails instead of falling back to a file.
+- Disconnecting an account deletes its token from the credential store. The token stays valid on the server until you revoke it there.
+- Pull request text, comments counts, branch names and CI results from the server are untrusted: descriptions are rendered as plain text with basic formatting, never as HTML, and links open in your browser only after you confirm.

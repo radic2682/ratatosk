@@ -28,7 +28,10 @@ fn four(env: &Env, name: &str) -> PathBuf {
 }
 
 fn plan(c: &mut Client, onto: &str) -> Vec<PlanCommit> {
-    match c.ok(Request::RebasePlan { onto: onto.into() }) {
+    match c.ok(Request::RebasePlan {
+        onto: onto.into(),
+        keep_merges: false,
+    }) {
         Response::RebasePlan { commits, .. } => commits,
         other => panic!("{other:?}"),
     }
@@ -84,6 +87,7 @@ fn rebase_i(c: &mut Client, steps: Vec<RebaseStep>) -> Result<Response, RpcError
     c.call(Request::RebaseInteractive {
         onto: "base".into(),
         steps,
+        keep_merges: false,
     })
 }
 
@@ -101,6 +105,7 @@ fn rebase_plan_lists_oldest_first_and_refuses_odd_shapes() {
     assert!(p[0].sha.starts_with(&p[0].short));
     match c.ok(Request::RebasePlan {
         onto: "base".into(),
+        keep_merges: false,
     }) {
         Response::RebasePlan {
             branch,
@@ -117,12 +122,14 @@ fn rebase_plan_lists_oldest_first_and_refuses_odd_shapes() {
     let err = c
         .call(Request::RebasePlan {
             onto: "nope".into(),
+            keep_merges: false,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::NotFound);
     assert!(c
         .call(Request::RebasePlan {
-            onto: "--exec=x".into()
+            onto: "--exec=x".into(),
+            keep_merges: false,
         })
         .is_err());
 
@@ -136,6 +143,7 @@ fn rebase_plan_lists_oldest_first_and_refuses_odd_shapes() {
     let err = c
         .call(Request::RebasePlan {
             onto: "base".into(),
+            keep_merges: false,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::BadRequest);
@@ -147,6 +155,7 @@ fn rebase_plan_lists_oldest_first_and_refuses_odd_shapes() {
     let err = c
         .call(Request::RebasePlan {
             onto: "base".into(),
+            keep_merges: false,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::BadRequest);
@@ -405,6 +414,7 @@ fn undo_commit_and_amend_keep_changes_staged() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     let second = head(&env, &r);
     let (u, rd) = undo_info(&mut c);
@@ -435,6 +445,7 @@ fn undo_commit_and_amend_keep_changes_staged() {
         amend: true,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     assert_ne!(head(&env, &r), second);
     let (u, _) = undo_info(&mut c);
@@ -452,6 +463,7 @@ fn undo_commit_and_amend_keep_changes_staged() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     assert!(undo_info(&mut c).1.is_none());
 
@@ -496,6 +508,7 @@ fn undo_survives_reconnect_and_root_commit() {
             amend: false,
             sign_off: false,
             no_verify: false,
+            sign: None,
         });
     }
     let mut c = env.serve(&[]);

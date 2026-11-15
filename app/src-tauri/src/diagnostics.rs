@@ -183,7 +183,29 @@ fn os_version() -> String {
         .unwrap_or_else(|| "Windows".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn os_version() -> String {
+    command_output(Path::new("/usr/bin/sw_vers"), &["-productVersion"])
+        .filter(|s| !s.is_empty())
+        .map(|v| format!("macOS {v}"))
+        .unwrap_or_else(|| "macOS".into())
+}
+
+#[cfg(target_os = "linux")]
+fn os_version() -> String {
+    // e.g. PRETTY_NAME="Ubuntu 24.04.1 LTS"
+    std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                .map(|v| v.trim_matches('"').to_string())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Linux".into())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn os_version() -> String {
     std::env::consts::OS.to_string()
 }

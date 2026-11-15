@@ -205,6 +205,8 @@ pub struct ConnectOptions {
     pub ssh_path: Option<PathBuf>,
     /// Handle to cancel this attempt from elsewhere.
     pub attempt: Option<Arc<Attempt>>,
+    /// Agent, agentless or auto (see [`crate::agentless`]).
+    pub mode: crate::agentless::ConnectMode,
 }
 
 impl ConnectOptions {
@@ -218,6 +220,7 @@ impl ConnectOptions {
             extra_ssh_args: Vec::new(),
             ssh_path: None,
             attempt: None,
+            mode: crate::agentless::ConnectMode::default(),
         }
     }
 }
@@ -608,50 +611,218 @@ fn closed_error() -> RpcError {
 
 // ───────────────────────── ssh executable ─────────────────────────
 
-/// `%SystemRoot%\System32\OpenSSH\ssh.exe`, else `ssh` found on PATH.
-pub fn find_ssh() -> Option<PathBuf> {
+/// Where the system ssh lives, tried before PATH.
+///
+/// Windows: `%SystemRoot%\System32\OpenSSH\ssh.exe`. macOS and Linux:
+/// `/usr/bin/ssh` (the system client; on macOS the one that knows the
+/// Keychain). A GUI app on macOS gets a minimal PATH, so the usual
+/// package-manager locations are listed after PATH as well.
+fn system_ssh_candidates() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        if let Some(root) = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")) {
-            let p = PathBuf::from(root)
-                .join("System32")
-                .join("OpenSSH")
-                .join("ssh.exe");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
+        std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("windir"))
+            .map(|root| {
+                vec![PathBuf::from(root)
+                    .join("System32")
+                    .join("OpenSSH")
+                    .join("ssh.exe")]
+            })
+            .unwrap_or_default()
     }
-    let name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|d| d.join(name))
-            .find(|p| p.is_file())
-    })
+    #[cfg(not(windows))]
+    {
+        vec![PathBuf::from("/usr/bin/ssh")]
+    }
 }
 
-fn msg_ssh_missing() -> String {
-    tr!(
-        "ssh를 찾지 못했습니다. Windows 설정의 선택적 기능에서 OpenSSH 클라이언트를 설치하세요.",
-        "Couldn't find ssh. Install OpenSSH Client from Optional features in Windows Settings."
-    )
-    .into()
+/// Fallbacks after PATH (macOS GUI apps don't see a shell's PATH).
+fn extra_ssh_candidates() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        Vec::new()
+    } else {
+        ["/usr/local/bin/ssh", "/opt/homebrew/bin/ssh", "/bin/ssh"]
+            .iter()
+            .map(PathBuf::from)
+            .collect()
+    }
+}
+
+/// The system ssh (see [`system_ssh_candidates`]), else `ssh` on PATH, else
+/// the usual package-manager locations.
+pub fn find_ssh() -> Option<PathBuf> {
+    if let Some(p) = system_ssh_candidates().into_iter().find(|p| p.is_file()) {
+        return Some(p);
+    }
+    let name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|d| d.join(name))
+                .find(|p| p.is_file())
+        })
+        .or_else(|| extra_ssh_candidates().into_iter().find(|p| p.is_file()))
+}
+
+pub(crate) fn msg_ssh_missing() -> String {
+    if cfg!(windows) {
+        tr!(
+            "ssh를 찾지 못했습니다. Windows 설정의 선택적 기능에서 OpenSSH 클라이언트를 설치하세요.",
+            "Couldn't find ssh. Install OpenSSH Client from Optional features in Windows Settings."
+        )
+        .into()
+    } else if cfg!(target_os = "macos") {
+        tr!(
+            "ssh를 찾지 못했습니다. /usr/bin/ssh가 있는지 확인하세요.",
+            "Couldn't find ssh. Check that /usr/bin/ssh exists."
+        )
+        .into()
+    } else {
+        tr!(
+            "ssh를 찾지 못했습니다. 패키지 관리자로 OpenSSH 클라이언트(openssh-client)를 설치하세요.",
+            "Couldn't find ssh. Install the OpenSSH client (openssh-client) with your package manager."
+        )
+        .into()
+    }
+}
+
+/// Sets up a helper process (ssh) the way every platform needs it:
+///
+/// - Windows: no console window. The caller puts it into a [`job::Job`].
+/// - macOS/Linux: its own session and process group (`setsid`), so it has no
+///   controlling terminal (ssh then asks through `SSH_ASKPASS`, never on a tty)
+///   and [`job::Job`] can kill it with everything it started (askpass,
+///   ProxyCommand helpers) in one `killpg`.
+/// - Linux also: `PR_SET_PDEATHSIG` = SIGKILL, so ssh dies with the app even
+///   when the app crashes. The signal follows the *thread* that spawned the
+///   child, so spawn through [`spawn_child`], which uses a thread that lives as
+///   long as the app. macOS has no equivalent: the exit hook (`prepare_exit`)
+///   and the job's drop kill the group, and on a crash ssh still sees stdin EOF.
+pub(crate) fn configure_child(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        #[cfg(target_os = "linux")]
+        // SAFETY: getpid has no preconditions.
+        let parent = unsafe { libc::getpid() };
+        // SAFETY: only async-signal-safe calls (setsid, prctl, getppid, _exit)
+        // run between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    if libc::prctl(
+                        libc::PR_SET_PDEATHSIG,
+                        libc::SIGKILL as libc::c_ulong,
+                        0,
+                        0,
+                        0,
+                    ) == -1
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    // The app died between fork and prctl: nobody will ever kill us.
+                    if libc::getppid() != parent {
+                        libc::_exit(1);
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Spawns a command set up with [`configure_child`]. On Linux the spawn
+/// happens on one long-lived thread (see there); elsewhere directly.
+pub(crate) fn spawn_child(cmd: Command) -> std::io::Result<Child> {
+    #[cfg(target_os = "linux")]
+    {
+        spawner::spawn(cmd)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut cmd = cmd;
+        cmd.spawn()
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod spawner {
+    //! `PR_SET_PDEATHSIG` fires when the thread that forked the child exits,
+    //! and the tokio blocking pool retires idle threads after a few seconds.
+    //! All helper processes are therefore forked by this one thread, which
+    //! lives as long as the app.
+
+    use std::process::{Child, Command};
+    use std::sync::{mpsc, OnceLock};
+
+    type Job = (Command, mpsc::Sender<std::io::Result<Child>>);
+
+    static TX: OnceLock<Option<mpsc::Sender<Job>>> = OnceLock::new();
+
+    pub fn spawn(mut cmd: Command) -> std::io::Result<Child> {
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("child-spawner".into())
+                .spawn(move || {
+                    for (mut cmd, reply) in rx {
+                        let _ = reply.send(cmd.spawn());
+                    }
+                })
+                .ok()
+                .map(|_| tx)
+        });
+        let Some(tx) = tx else {
+            // No spawner thread: the child then dies with this thread instead.
+            return cmd.spawn();
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if let Err(mpsc::SendError((c, _))) = tx.send((cmd, reply_tx)) {
+            cmd = c;
+            return cmd.spawn();
+        }
+        reply_rx
+            .recv()
+            .unwrap_or_else(|_| Err(std::io::Error::other("the spawner thread is gone")))
+    }
 }
 
 // ───────────────────────── child process plumbing ─────────────────────────
 
-mod job {
+pub(crate) mod job {
     //! One job object per session holds ssh and everything it starts
     //! (askpass, ProxyCommand/ProxyJump helpers). Those descendants inherit
     //! our stdout pipe, so while any of them lives we would never see EOF;
     //! terminating the job once ssh has exited closes them all. The job also
     //! kills its members when its last handle closes, so an app crash leaves
     //! nothing behind.
+    //!
+    //! macOS/Linux: the same idea with a process group. ssh is started as the
+    //! leader of its own session and group (`setsid`, see
+    //! [`configure_child`](super::configure_child)), its helpers inherit the
+    //! group, and terminating is one `killpg`. Dropping the job kills the group
+    //! too. The group id is forgotten after the first kill, so a later kill can
+    //! never hit a recycled id.
 
     #[cfg(windows)]
     pub struct Job(windows_sys::Win32::Foundation::HANDLE);
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    pub struct Job {
+        pgid: std::sync::atomic::AtomicI32,
+    }
+
+    #[cfg(not(any(windows, unix)))]
     pub struct Job;
 
     // SAFETY: a job handle is a process-wide kernel handle; any thread may use it.
@@ -692,9 +863,14 @@ mod job {
         /// False if Windows refused (e.g. a parent job that forbids nesting).
         pub fn adopt(&self, child: &std::process::Child) -> bool {
             use std::os::windows::io::AsRawHandle;
+            self.adopt_handle(child.as_raw_handle())
+        }
+
+        /// [`adopt`](Self::adopt) for a process handle from elsewhere (a pty child).
+        pub fn adopt_handle(&self, process: std::os::windows::io::RawHandle) -> bool {
             use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
             // SAFETY: both handles are valid for the duration of the call.
-            unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as _) != 0 }
+            unsafe { AssignProcessToJobObject(self.0, process as _) != 0 }
         }
 
         /// Kills everything still in the job.
@@ -717,7 +893,50 @@ mod job {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    impl Job {
+        pub fn new() -> Option<Job> {
+            Some(Job {
+                pgid: std::sync::atomic::AtomicI32::new(0),
+            })
+        }
+
+        /// The child must lead its own process group (`setsid` before exec).
+        pub fn adopt(&self, child: &std::process::Child) -> bool {
+            self.adopt_pid(child.id())
+        }
+
+        /// [`adopt`](Self::adopt) by pid (a pty child, which is a session leader).
+        pub fn adopt_pid(&self, pid: u32) -> bool {
+            match i32::try_from(pid) {
+                Ok(p) if p > 1 => {
+                    self.pgid.store(p, std::sync::atomic::Ordering::SeqCst);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        /// Kills everything still in the group (once).
+        pub fn terminate(&self) {
+            let p = self.pgid.swap(0, std::sync::atomic::Ordering::SeqCst);
+            if p > 1 {
+                // SAFETY: plain syscall; ESRCH (group already gone) is fine.
+                unsafe {
+                    libc::killpg(p, libc::SIGKILL);
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Job {
+        fn drop(&mut self) {
+            self.terminate();
+        }
+    }
+
+    #[cfg(not(any(windows, unix)))]
     impl Job {
         pub fn new() -> Option<Job> {
             None
@@ -910,7 +1129,8 @@ pub struct SessionMeta {
 pub struct Session {
     pub id: String,
     pub target: String,
-    writer: Mutex<Option<ChildStdin>>,
+    /// ssh's stdin, or the agentless engine's input (see [`crate::agentless`]).
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
     pending: Mutex<HashMap<u64, Pending>>,
     next_id: AtomicU64,
     child: Arc<Mutex<Child>>,
@@ -1003,10 +1223,7 @@ pub fn connect_with_id(
     cmd.args(&opts.extra_ssh_args);
     cmd.arg("--")
         .arg(&target.destination)
-        .arg(bootstrap_command(
-            &opts.version,
-            &bundled_checksums(&opts.server_dirs),
-        ));
+        .arg(remote_command(&opts));
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1025,27 +1242,18 @@ pub fn connect_with_id(
             .as_ref()
             .map(|a| a.register_attempt(&session_id))
             .unwrap_or_else(|| ap.token.clone());
-        cmd.env("SSH_ASKPASS", &ap.exe)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env("DISPLAY", "strata:0")
-            .env(askpass::ENV_PORT, ap.port.to_string())
-            .env(askpass::ENV_TOKEN, token)
-            .env(askpass::ENV_TARGET, opts.target.trim())
-            .env(askpass::ENV_SESSION, &session_id);
+        for (k, v) in askpass::ssh_env(ap, &token, opts.target.trim(), &session_id) {
+            cmd.env(k, v);
+        }
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    configure_child(&mut cmd);
 
     // Created before the spawn so ssh joins it as early as std allows.
     let job = Arc::new(job::Job::new());
     if job.is_none() {
         log::warn!("session {session_id}: could not create a job object");
     }
-    let mut child = cmd.spawn().map_err(|e| {
+    let mut child = spawn_child(cmd).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             msg_ssh_missing()
         } else {
@@ -1121,6 +1329,7 @@ pub fn connect_with_id(
 
     let mut reader = BufReader::new(stdout);
     let mut stdin = Some(stdin);
+    let mut agentless: Option<crate::agentless::LoopInfo> = None;
 
     // ── bootstrap: lines until STRATA_READY ──
     loop {
@@ -1135,12 +1344,37 @@ pub fn connect_with_id(
             }
             Ok(_) => attempt.touch(),
         }
+        // agentless mode switch: the sh loop is ready, or auto mode fell back
+        match crate::agentless::parse_boot_line(&String::from_utf8_lossy(&line)) {
+            Some(crate::agentless::BootLine::Ready(info)) => {
+                agentless = Some(info);
+                break;
+            }
+            Some(crate::agentless::BootLine::FellBack { reason }) => {
+                log::info!("session {session_id}: no agent ({reason}), agentless mode");
+                let w = stdin.as_mut().expect("stdin present until READY");
+                let payload = crate::agentless::loop_payload();
+                if w.write_all(&payload).and_then(|_| w.flush()).is_err() {
+                    drop(stdin.take());
+                    return Err(fail(&child).message());
+                }
+                continue;
+            }
+            Some(crate::agentless::BootLine::Failed { what }) => {
+                drop(stdin.take());
+                let _ = lock(&child).kill();
+                let _ = reap(&child, Duration::from_millis(1500));
+                return Err(msg_agentless_failed(&what));
+            }
+            None => {}
+        }
         match parse_boot_line(&String::from_utf8_lossy(&line)) {
             BootLine::Ready => break,
             BootLine::Other => continue,
             BootLine::Need { os, arch } => {
                 let path = match find_server_binary(&opts.server_dirs, &os, &arch) {
                     Ok(p) => p,
+                    Err(_) if no_upload_fallback(&opts, stdin.as_mut()) => continue,
                     Err(msg) => {
                         drop(stdin.take());
                         let _ = lock(&child).kill();
@@ -1150,6 +1384,7 @@ pub fn connect_with_id(
                 };
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
+                    Err(_) if no_upload_fallback(&opts, stdin.as_mut()) => continue,
                     Err(e) => {
                         drop(stdin.take());
                         let _ = lock(&child).kill();
@@ -1196,10 +1431,11 @@ pub fn connect_with_id(
     attempt.done.store(true, Ordering::SeqCst);
 
     // ── framed phase ──
+    let (writer, reader) = frame_transport(stdin.take(), reader, agentless, &session_id);
     let session = Arc::new(Session {
         id: session_id.clone(),
         target: opts.target.trim().to_string(),
-        writer: Mutex::new(stdin.take()),
+        writer: Mutex::new(writer),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         child,
@@ -1295,7 +1531,7 @@ fn stderr_thread_join(h: &std::thread::JoinHandle<()>) -> bool {
 fn reader_loop(
     session: Arc<Session>,
     sink: Arc<dyn SessionSink>,
-    mut reader: BufReader<ChildStdout>,
+    mut reader: Box<dyn Read + Send>,
     hello_tx: mpsc::Sender<Result<ServerMsg, String>>,
     stderr_thread: std::thread::JoinHandle<()>,
 ) {
@@ -1684,6 +1920,74 @@ pub fn default_server_dirs(resource_dir: Option<&Path>) -> Vec<PathBuf> {
         );
     }
     v
+}
+
+// ───────────────────────── agentless mode switch ─────────────────────────
+//
+// Everything mode-specific lives in `crate::agentless`; the session only
+// picks the remote command and, when the sh loop answered instead of
+// `strata serve`, reads and writes frames through the agentless engine.
+
+/// The remote command for the connect mode.
+fn remote_command(opts: &ConnectOptions) -> String {
+    use crate::agentless::{auto_bootstrap_command, loop_command, ConnectMode};
+    let agent = || bootstrap_command(&opts.version, &bundled_checksums(&opts.server_dirs));
+    match opts.mode {
+        ConnectMode::Agent => agent(),
+        ConnectMode::Agentless => loop_command(),
+        ConnectMode::Auto => {
+            let agent = agent();
+            auto_bootstrap_command(&agent).unwrap_or(agent)
+        }
+    }
+}
+
+/// In auto mode, tells the bootstrap to fall back instead of uploading
+/// (no bundled program for this server). False in the other modes.
+fn no_upload_fallback(opts: &ConnectOptions, stdin: Option<&mut ChildStdin>) -> bool {
+    if opts.mode != crate::agentless::ConnectMode::Auto {
+        return false;
+    }
+    stdin.is_some_and(|w| {
+        w.write_all(crate::agentless::NO_UPLOAD.as_bytes())
+            .and_then(|_| w.flush())
+            .is_ok()
+    })
+}
+
+/// Where frames go and come from: ssh itself, or the agentless engine.
+fn frame_transport(
+    stdin: Option<ChildStdin>,
+    stdout: BufReader<ChildStdout>,
+    agentless: Option<crate::agentless::LoopInfo>,
+    session_id: &str,
+) -> (Option<Box<dyn Write + Send>>, Box<dyn Read + Send>) {
+    match (agentless, stdin) {
+        (Some(info), Some(stdin)) => {
+            let (w, r) =
+                crate::agentless::start(Box::new(stdin), Box::new(stdout), info, session_id);
+            (Some(w), r)
+        }
+        (_, stdin) => (
+            stdin.map(|s| Box::new(s) as Box<dyn Write + Send>),
+            Box::new(stdout),
+        ),
+    }
+}
+
+fn msg_agentless_failed(what: &str) -> String {
+    let detail = match what {
+        "git" => "git not found on the server",
+        "tmp" => "no writable temporary directory on the server",
+        other => other,
+    };
+    with_details(
+        tr!(
+            "서버에서 git을 실행할 수 없습니다. 서버에 git이 설치되어 있는지 확인하세요.",
+            "Couldn't run git on the server. Check that git is installed there."
+        ),
+        detail,
+    )
 }
 
 #[cfg(test)]

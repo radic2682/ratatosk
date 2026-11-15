@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import {
   DEFAULT_ENV_FILE, bashCommand, buildSteps, distDir, fixedEnv, ghCreateArgs, ghUploadArgs, manifestEnv, parseArgs, parseEnvFile,
-  resolveSecrets, selectWindowsArtifacts, serverAssetName, sha256Line, uploadList,
+  macUpdaterAssetName, resolveSecrets, selectLinuxArtifacts, selectMacArtifacts, selectWindowsArtifacts, serverAssetName, sha256Line,
+  uploadList,
 } from './release-local.mjs'
 
 test('parses KEY=VALUE lines, comments, quotes, BOM and CRLF', () => {
@@ -46,11 +47,11 @@ test('the default env file sits outside the repo', () => {
 })
 
 test('dry run is the default; publishing needs --build', () => {
-  const base = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {} }
+  const base = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {}, linuxDir: null, macDir: null }
   assert.deepEqual(parseArgs([]), base)
   assert.deepEqual(parseArgs(['--dry-run']), base)
   assert.deepEqual(parseArgs(['--build', '--publish', '--clobber', '--draft', '--skip-checks', '--server-bin', 'x86_64=out/strata']),
-    { build: true, publish: true, clobber: true, draft: true, skipChecks: true, serverBins: { x86_64: 'out/strata' } })
+    { build: true, publish: true, clobber: true, draft: true, skipChecks: true, serverBins: { x86_64: 'out/strata' }, linuxDir: null, macDir: null })
   assert.deepEqual(parseArgs(['--server-bin=aarch64=/tmp/strata', '--server-bin', 'x86_64=C:\\out\\strata']).serverBins,
     { aarch64: '/tmp/strata', x86_64: 'C:\\out\\strata' })
   assert.throws(() => parseArgs(['--server-bin', 'out/strata']), /<arch>=<file>/u)
@@ -104,6 +105,9 @@ test('builds manifest env and gh arguments', () => {
   const windows = { nsis: 'a-setup.exe' }
   assert.deepEqual(manifestEnv({ dir, windows, tag: 'v0.1.0', pubDate: '2026-11-15T00:00:00Z' }), {
     STRATA_UPDATER_BUNDLE: join(dir, 'a-setup.exe'),
+    // Empty, so a stray value in the caller's environment can't add a platform.
+    STRATA_UPDATER_LINUX_BUNDLE: '',
+    STRATA_UPDATER_MAC_BUNDLE: '',
     STRATA_RELEASE_TAG: 'v0.1.0',
     GITHUB_REPOSITORY: 'radic2682/strata',
     STRATA_UPDATE_PUB_DATE: '2026-11-15T00:00:00Z',
@@ -137,4 +141,50 @@ test('build-server.sh runs under Git Bash on Windows, not WSL bash', () => {
   assert.equal(bashCommand(env, () => false, 'win32'), 'bash')
   assert.equal(bashCommand({ STRATA_BASH: 'B:\\bash.exe' }, () => true, 'win32'), 'B:\\bash.exe')
   assert.equal(bashCommand(env, () => true, 'linux'), 'bash')
+})
+
+test('--linux-dir and --mac-dir take a folder once', () => {
+  const opts = parseArgs(['--linux-dir', 'out/linux', '--mac-dir=out/mac'])
+  assert.equal(opts.linuxDir, 'out/linux')
+  assert.equal(opts.macDir, 'out/mac')
+  assert.throws(() => parseArgs(['--linux-dir']), /folder/u)
+  assert.throws(() => parseArgs(['--mac-dir', '--build']), /folder/u)
+  assert.throws(() => parseArgs(['--mac-dir', 'a', '--mac-dir', 'b']), /twice/u)
+})
+
+test('selects Linux and macOS artifacts for the exact version', () => {
+  const linux = selectLinuxArtifacts(
+    ['Strata_0.1.0_amd64.deb', 'Strata_0.1.0_amd64.AppImage', 'Strata_0.1.0_amd64.AppImage.sig', 'Strata_0.1.10_amd64.deb'],
+    '0.1.0',
+  )
+  assert.deepEqual(linux, { deb: 'Strata_0.1.0_amd64.deb', appimage: 'Strata_0.1.0_amd64.AppImage', appimageSig: 'Strata_0.1.0_amd64.AppImage.sig' })
+  assert.throws(() => selectLinuxArtifacts(['Strata_0.1.0_amd64.deb', 'Strata_0.1.0_amd64.AppImage'], '0.1.0'), /signature/u)
+  assert.throws(() => selectLinuxArtifacts(['Strata_0.1.0_amd64.AppImage', 'Strata_0.1.0_amd64.AppImage.sig'], '0.1.0'), /\.deb/u)
+
+  const mac = selectMacArtifacts(['Strata_0.1.0_universal.dmg', 'Strata.app.tar.gz', 'Strata.app.tar.gz.sig'], '0.1.0')
+  assert.deepEqual(mac, {
+    dmg: 'Strata_0.1.0_universal.dmg', updater: 'Strata.app.tar.gz', updaterSig: 'Strata.app.tar.gz.sig',
+    updaterAsset: 'Strata_0.1.0_universal.app.tar.gz',
+  })
+  assert.equal(macUpdaterAssetName('0.2.0'), 'Strata_0.2.0_universal.app.tar.gz')
+  assert.throws(() => selectMacArtifacts(['Strata_0.1.0_universal.dmg', 'Strata.app.tar.gz'], '0.1.0'), /signature/u)
+  assert.throws(() => selectMacArtifacts(['Strata_0.0.9_universal.dmg', 'Strata.app.tar.gz', 'Strata.app.tar.gz.sig'], '0.1.0'), /\.dmg/u)
+})
+
+test('extra platforms add their files before latest.json and their bundles to the manifest env', () => {
+  const windows = { nsis: 'a-setup.exe', nsisSig: 'a-setup.exe.sig', msi: null, msiSig: null }
+  const linux = { deb: 'l.deb', appimage: 'l.AppImage', appimageSig: 'l.AppImage.sig' }
+  const mac = { dmg: 'm.dmg', updaterAsset: 'Strata_0.1.0_universal.app.tar.gz' }
+  const files = uploadList({ windows, version: '0.1.0', linux, mac })
+  assert.deepEqual(files.slice(2, 8), ['l.deb', 'l.AppImage', 'l.AppImage.sig', 'm.dmg', 'Strata_0.1.0_universal.app.tar.gz', 'Strata_0.1.0_universal.app.tar.gz.sig'])
+  assert.equal(files.at(-1), 'latest.json')
+  const env = manifestEnv({ dir: 'D', windows, tag: 'v0.1.0', pubDate: 'p', linux, mac })
+  assert.equal(env.STRATA_UPDATER_LINUX_BUNDLE, join('D', 'l.AppImage'))
+  assert.equal(env.STRATA_UPDATER_MAC_BUNDLE, join('D', 'Strata_0.1.0_universal.app.tar.gz'))
+  const plain = manifestEnv({ dir: 'D', windows, tag: 'v0.1.0', pubDate: 'p' })
+  assert.equal(plain.STRATA_UPDATER_LINUX_BUNDLE, '')
+  assert.equal(plain.STRATA_UPDATER_MAC_BUNDLE, '')
+  const steps = buildSteps({ publish: false, clobber: false, skipChecks: true, serverBins: {}, hasBuildScript: true, linuxDir: 'L', macDir: 'M' })
+  assert.ok(steps.some((s) => s.includes('Linux') && s.includes('L')))
+  assert.ok(steps.some((s) => s.includes('latest.json') && s.includes('linux-x86_64') && s.includes('darwin-aarch64')))
 })

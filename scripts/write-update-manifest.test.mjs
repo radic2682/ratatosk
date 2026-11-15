@@ -34,3 +34,27 @@ test('rejects version drift, missing signatures, MSI bundles and bad dates', () 
   assert.throws(() => createUpdateManifest({ ...input, pubDate: 'yesterday' }), /RFC 3339/u)
   assert.throws(() => createUpdateManifest({ ...input, repository: 'no-slash' }), /owner\/name/u)
 })
+
+test('adds Linux and macOS entries when those bundles ship; macOS covers both architectures', () => {
+  const manifest = createUpdateManifest({
+    ...input,
+    extra: {
+      linux: { bundleName: 'Strata_0.1.0_amd64.AppImage', signature: 'linux-sig\n' },
+      mac: { bundleName: 'Strata_0.1.0_universal.app.tar.gz', signature: 'mac-sig' },
+    },
+  })
+  const base = 'https://github.com/radic2682/strata/releases/download/v0.1.0/'
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['darwin-aarch64', 'darwin-x86_64', 'linux-x86_64', 'windows-x86_64'])
+  assert.deepEqual(manifest.platforms['linux-x86_64'], { signature: 'linux-sig', url: `${base}Strata_0.1.0_amd64.AppImage` })
+  assert.deepEqual(manifest.platforms['darwin-x86_64'], { signature: 'mac-sig', url: `${base}Strata_0.1.0_universal.app.tar.gz` })
+  assert.deepEqual(manifest.platforms['darwin-aarch64'], manifest.platforms['darwin-x86_64'])
+  assert.deepEqual(Object.keys(createUpdateManifest({ ...input, extra: { linux: null, mac: undefined } }).platforms), ['windows-x86_64'])
+})
+
+test('rejects wrong Linux/macOS updater bundles', () => {
+  assert.throws(() => createUpdateManifest({ ...input, extra: { linux: { bundleName: 'Strata_0.1.0_amd64.deb', signature: 's' } } }), /AppImage/u)
+  assert.throws(() => createUpdateManifest({ ...input, extra: { mac: { bundleName: 'Strata_0.1.0_universal.dmg', signature: 's' } } }), /app\.tar\.gz/u)
+  assert.throws(() => createUpdateManifest({ ...input, extra: { mac: { bundleName: 'Strata.app.tar.gz', signature: 's' } } }), /version/u)
+  assert.throws(() => createUpdateManifest({ ...input, extra: { linux: { bundleName: 'Strata_0.1.0_amd64.AppImage', signature: ' ' } } }), /signature/u)
+  assert.throws(() => createUpdateManifest({ ...input, extra: { bsd: { bundleName: 'x', signature: 's' } } }), /Unknown/u)
+})

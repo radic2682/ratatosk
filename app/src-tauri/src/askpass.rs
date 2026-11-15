@@ -224,6 +224,36 @@ pub struct AskpassEnv {
     pub token: String,
 }
 
+/// Environment that makes ssh ask through us: `SSH_ASKPASS` (this exe),
+/// `SSH_ASKPASS_REQUIRE=force` (ssh ≥ 8.4 then uses askpass even with a tty
+/// and without `DISPLAY`), and where to reach the listener.
+///
+/// `DISPLAY` is set only on Windows, where OpenSSH builds before 8.4 behave
+/// as if it were required. On macOS/Linux the user's own `DISPLAY` (if any)
+/// is left alone: `force` doesn't need it, and a made-up value would leak into
+/// ProxyCommand helpers.
+pub fn ssh_env(
+    ap: &AskpassEnv,
+    token: &str,
+    target: &str,
+    session: &str,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut v: Vec<(&'static str, std::ffi::OsString)> = vec![
+        ("SSH_ASKPASS", ap.exe.clone().into_os_string()),
+        ("SSH_ASKPASS_REQUIRE", "force".into()),
+    ];
+    if cfg!(windows) {
+        v.push(("DISPLAY", "strata:0".into()));
+    }
+    v.extend([
+        (ENV_PORT, ap.port.to_string().into()),
+        (ENV_TOKEN, token.into()),
+        (ENV_TARGET, target.into()),
+        (ENV_SESSION, session.into()),
+    ]);
+    v
+}
+
 fn new_token() -> String {
     format!(
         "{}{}",
@@ -479,6 +509,11 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// a path with spaces (tested); the 8.3 short path, when the volume has one,
 /// is used anyway as cheap insurance for other builds. Without 8.3 names the
 /// long path is used as is.
+///
+/// macOS/Linux: ssh `exec`s the path directly (no shell), so spaces are fine.
+/// Inside an AppImage this is the binary in the mounted image, which exists
+/// while the app runs; ssh inherits the app's environment (the image's
+/// library path included), so the askpass process starts like the app did.
 pub fn askpass_exe_path() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     #[cfg(windows)]

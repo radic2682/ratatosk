@@ -71,6 +71,8 @@ pub enum ServerMsg {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
+// One per frame, moved once: boxing the answer would buy nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum RpcResult {
     Ok { value: Response },
     Err { error: RpcError },
@@ -169,12 +171,25 @@ pub enum Request {
         /// None = work tree.
         rev: Option<String>,
     },
-    /// Raw file contents, for image diffs. `rev`: None = work tree,
-    /// ":" = index, otherwise any revision. Capped at `max_bytes`.
+    /// Raw file contents, for image diffs and the merge editor. `rev`: None =
+    /// work tree, ":" = index, ":1" / ":2" / ":3" = the base / ours / theirs
+    /// stage of a conflicted path (NotFound when that stage is absent, e.g.
+    /// a file added on one side only), otherwise any revision. Capped at
+    /// `max_bytes`.
+    ///
+    /// Git LFS: when the stored content is an LFS pointer, the answer carries
+    /// `lfs` and, unless `raw`, `data` is the real (smudged) content when it
+    /// can be had: from the local LFS object store (no git-lfs needed), else
+    /// through `git lfs smudge` when git-lfs is installed (may download).
+    /// When neither works, `data` is the pointer text and `lfs.smudged` is
+    /// false; this never fails because git-lfs is missing.
     Blob {
         rev: Option<String>,
         path: String,
         max_bytes: u32,
+        /// Answer LFS pointer files as stored (no smudging).
+        #[serde(default)]
+        raw: bool,
     },
     Stage {
         paths: Vec<String>,
@@ -231,6 +246,14 @@ pub enum Request {
         /// `--no-verify`: skip pre-commit and commit-msg hooks.
         #[serde(default)]
         no_verify: bool,
+        /// Signing: None = whatever the repo config says (`commit.gpgSign`),
+        /// Some(true) = `-S` (the configured `user.signingKey`, gpg or ssh
+        /// per `gpg.format`), Some(false) = `--no-gpg-sign`. Nothing can be
+        /// prompted on the server: a key that needs a passphrase must already
+        /// be unlocked in gpg-agent / ssh-agent, else the commit fails with
+        /// GitFailed whose first line starts with "signing failed".
+        #[serde(default)]
+        sign: Option<bool>,
     },
     /// Contents of the file named by `commit.template`, if any.
     CommitTemplate,
@@ -264,10 +287,20 @@ pub enum Request {
     /// replay: the commits of `onto..HEAD`, oldest first, as `git rebase -i`
     /// lists them (merge commits and commits already in `onto` by patch are
     /// left out). Refused with BadRequest when HEAD is detached or the range
-    /// contains merges: `--rebase-merges` is not offered, and flattening
-    /// merges silently would rewrite history the user did not ask about.
+    /// contains merges, unless `keep_merges`: flattening merges silently
+    /// would rewrite history the user did not ask about.
+    ///
+    /// With `keep_merges`, the plan is git's own `git rebase -i
+    /// --rebase-merges` todo (obtained without starting a rebase; like a real
+    /// rebase it needs a clean work tree, else BadRequest): the answer's
+    /// `lines` is the whole todo in order and `commits` lists every commit it
+    /// names in todo order, merge commits included (`merge: true`). Merges and
+    /// the `label` / `reset` / `merge` / `update-ref` lines are kept verbatim
+    /// and cannot be edited.
     RebasePlan {
         onto: String,
+        #[serde(default)]
+        keep_merges: bool,
     },
     /// Runs `git rebase -i <onto>` with `steps` as the todo list; no editor
     /// ever opens. `steps` must name every commit of the current
@@ -276,9 +309,19 @@ pub enum Request {
     /// `fixup`. Streams progress. Stops with Conflict on conflicts, leaving
     /// the rebase in progress; `Operation` continue/skip/abort finish it and
     /// keep applying the remaining reword/squash messages.
+    ///
+    /// With `keep_merges` (`--rebase-merges`, against a `keep_merges` plan):
+    /// `steps` name every non-merge commit (merge commits must be left out;
+    /// they are replayed as planned). A commit may only move within its
+    /// linear segment (`PlanLine.segment`): the segments of `steps`, in
+    /// order, must never go back. Within each segment the usual rules apply
+    /// (the first non-drop step cannot be squash/fixup). Anything else is
+    /// BadRequest.
     RebaseInteractive {
         onto: String,
         steps: Vec<RebaseStep>,
+        #[serde(default)]
+        keep_merges: bool,
     },
     CreateTag {
         name: String,
@@ -413,6 +456,160 @@ pub enum Request {
     Redo {
         id: u64,
     },
+    /// `git submodule update [--init] [--recursive] -- <paths>` (all
+    /// submodules when `paths` is empty). Streams progress; may fetch.
+    SubmoduleUpdate {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        init: bool,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// `git submodule sync [--recursive] -- <paths>`: copies the URLs from
+    /// `.gitmodules` into the local config (all when `paths` is empty).
+    SubmoduleSync {
+        #[serde(default)]
+        paths: Vec<String>,
+        #[serde(default)]
+        recursive: bool,
+    },
+    /// The repository's worktrees (answered with `Response::Worktrees`).
+    /// Open one with `OpenRepo` on its path.
+    Worktrees,
+    /// `git worktree add`. `path`: absolute, `~/…`, or relative to the open
+    /// work tree root (bare repositories: to the git dir). With `new_branch`,
+    /// creates branch `branch` (required) at `start` (default HEAD); else
+    /// checks out `branch` (an existing branch or any commit-ish), or with
+    /// `branch: None` a detached HEAD at `start` (default HEAD).
+    WorktreeAdd {
+        path: String,
+        #[serde(default)]
+        branch: Option<String>,
+        #[serde(default)]
+        new_branch: bool,
+        #[serde(default)]
+        start: Option<String>,
+    },
+    /// `git worktree remove [--force] <path>`. The worktree open right now
+    /// cannot be removed (BadRequest), nor the main one (git refuses).
+    WorktreeRemove {
+        path: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// `git worktree prune`: forgets worktrees whose directory is gone.
+    WorktreePrune,
+    /// Git LFS locks on the remote (`git lfs locks --verify`), answered with
+    /// `Response::LfsLocks`. NotFound when git-lfs is not installed or the
+    /// remote does not support the locking API.
+    LfsLocks,
+    /// `git lfs lock <path>`; same NotFound rules as `LfsLocks`.
+    LfsLock {
+        path: String,
+    },
+    /// `git lfs unlock [--force] <path>`; same NotFound rules as `LfsLocks`.
+    LfsUnlock {
+        path: String,
+        #[serde(default)]
+        force: bool,
+    },
+    /// Writes a work-tree file (the merge editor's result) and, with
+    /// `stage`, stages it (`git add`). The path must stay inside the work
+    /// tree: no `..`, no `.git`, and no symlink on the way or at the file
+    /// itself. An existing file keeps its mode; missing parent directories
+    /// are created. Answers `Done`.
+    WriteFile {
+        path: String,
+        /// The new contents, base64 (standard alphabet, padding optional).
+        content_base64: String,
+        #[serde(default)]
+        stage: bool,
+    },
+    /// The gitflow setup (answered with `Response::FlowConfig`): Strata's
+    /// own `strata.flow.*` config, else an existing git-flow (`gitflow.*`)
+    /// setup, else none.
+    FlowConfig,
+    /// Sets up gitflow without the git-flow tool: stores the branch names
+    /// and prefixes in `strata.flow.*` (local git config) and creates
+    /// `develop` from `main` when it does not exist (`main` must).
+    FlowInit {
+        main: String,
+        develop: String,
+        #[serde(default)]
+        prefixes: FlowPrefixes,
+    },
+    /// Creates and checks out `<prefix><name>`: features and releases start
+    /// from develop, hotfixes from main (or from `base` when given).
+    /// Journaled for undo (kind `flowStart`).
+    FlowStart {
+        kind: FlowKind,
+        name: String,
+        #[serde(default)]
+        base: Option<String>,
+    },
+    /// Finishes `<prefix><name>` with plain git. Feature: merge `--no-ff`
+    /// into develop. Release / hotfix: merge `--no-ff` into main, tag it
+    /// `<versionTag prefix><name>` (annotated; `tag_message`, default
+    /// "Release <name>" / "Hotfix <name>"), then merge `--no-ff` into
+    /// develop. Ends on develop; with `delete_branch` the branch is deleted
+    /// (`-d`). Needs a clean work tree. Steps already done (branch already
+    /// merged, tag already there) are skipped, so after a Conflict (the
+    /// merge is left in progress) resolve, commit, and send it again.
+    /// Journaled for undo (kind `flowFinish`) when it completes.
+    FlowFinish {
+        kind: FlowKind,
+        name: String,
+        #[serde(default)]
+        tag_message: Option<String>,
+        #[serde(default)]
+        delete_branch: bool,
+    },
+}
+
+/// Gitflow branch kinds.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FlowKind {
+    Feature,
+    Release,
+    Hotfix,
+}
+
+/// Gitflow branch-name prefixes; each left out takes the git-flow default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FlowPrefixes {
+    /// Default "feature/".
+    pub feature: String,
+    /// Default "release/".
+    pub release: String,
+    /// Default "hotfix/".
+    pub hotfix: String,
+    /// Prepended to release / hotfix names for their tags. Default "".
+    pub version_tag: String,
+}
+
+impl Default for FlowPrefixes {
+    fn default() -> Self {
+        FlowPrefixes {
+            feature: "feature/".into(),
+            release: "release/".into(),
+            hotfix: "hotfix/".into(),
+            version_tag: String::new(),
+        }
+    }
+}
+
+/// Answer to `FlowConfig`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowConfig {
+    pub main: String,
+    pub develop: String,
+    pub prefixes: FlowPrefixes,
+    /// "strata" (`strata.flow.*`) or "gitflow" (read from git-flow's config).
+    pub source: String,
 }
 
 /// One line of an interactive rebase todo list.
@@ -452,6 +649,45 @@ pub struct PlanCommit {
     pub author: String,
     /// Unix seconds (author time).
     pub time: i64,
+    /// A merge commit of a `keep_merges` plan: replayed as planned, never
+    /// listed in `RebaseInteractive.steps`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub merge: bool,
+}
+
+/// One line of a `keep_merges` rebase plan (git's `--rebase-merges` todo).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanLine {
+    pub kind: PlanLineKind,
+    /// The todo line as git wrote it (picks are rewritten from `steps`;
+    /// every other line is replayed exactly like this).
+    pub line: String,
+    /// Full id of the commit a `pick` or `merge` line names.
+    #[serde(default)]
+    pub sha: Option<String>,
+    /// Linear segment: consecutive picks share one, and every non-pick line
+    /// starts a new one. Commits can only be reordered within a segment.
+    pub segment: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanLineKind {
+    /// An editable commit (the only kind `steps` can change).
+    Pick,
+    Label,
+    Reset,
+    /// Recreates a merge commit (`merge -C <sha> <label>`).
+    Merge,
+    /// `update-ref` (from `rebase.updateRefs`).
+    UpdateRef,
+    /// Anything else git put in the todo, replayed verbatim.
+    Other,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// One entry of the undo (or redo) history.
@@ -499,6 +735,11 @@ pub enum UndoKind {
     StashDrop,
     CreateTag,
     DeleteTag,
+    /// Undo switches back and deletes the new gitflow branch.
+    FlowStart,
+    /// Undo restores the flow branch (if deleted), moves main / develop back,
+    /// deletes the tag and switches back to the flow branch.
+    FlowFinish,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -638,8 +879,12 @@ pub enum Response {
     Blob {
         /// Base64.
         data: String,
+        /// Full size of what `data` holds (the real file when smudged).
         size: u64,
         truncated: bool,
+        /// Present when the stored content is a Git LFS pointer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lfs: Option<LfsBlob>,
     },
     Template {
         text: Option<String>,
@@ -656,11 +901,26 @@ pub enum Response {
         branch: String,
         /// Oldest first, as a todo list.
         commits: Vec<PlanCommit>,
+        /// `keep_merges` plans only: the whole todo, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<PlanLine>,
     },
     /// Answer to `UndoInfo`: the entries `Undo`/`Redo` would act on next.
     Undo {
         undo: Option<UndoEntry>,
         redo: Option<UndoEntry>,
+    },
+    /// Answer to `Worktrees`, in `git worktree list` order (main first).
+    Worktrees {
+        worktrees: Vec<Worktree>,
+    },
+    /// Answer to `LfsLocks`.
+    LfsLocks {
+        locks: Vec<LfsLockInfo>,
+    },
+    /// Answer to `FlowConfig`; None = gitflow is not set up.
+    FlowConfig {
+        config: Option<FlowConfig>,
     },
     /// Mutations answer with this; the frontend refreshes from events.
     Done {
@@ -694,6 +954,13 @@ pub struct RepoInfo {
     /// Bare repository: no work tree, so no staging or commits from the UI.
     #[serde(default)]
     pub bare: bool,
+    /// Top-level submodules (same list as `Refs.submodules`).
+    #[serde(default)]
+    pub submodules: Vec<Submodule>,
+    /// Git LFS, when the repository uses it (`filter=lfs` in an attributes
+    /// file, or an LFS object store); None otherwise.
+    #[serde(default)]
+    pub lfs: Option<LfsInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -704,6 +971,132 @@ pub struct Refs {
     pub remotes: Vec<Remote>,
     pub tags: Vec<Tag>,
     pub stashes: Vec<Stash>,
+    /// Top-level submodules (gitlinks in the index), by path. Nested ones:
+    /// open the submodule (`OpenRepo` on its path) and ask there.
+    #[serde(default)]
+    pub submodules: Vec<Submodule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Submodule {
+    /// Relative to the work tree root.
+    pub path: String,
+    /// Name in `.gitmodules` (usually the path).
+    pub name: String,
+    /// The local config's URL once initialized, else `.gitmodules`'.
+    pub url: Option<String>,
+    /// Commit the superproject records (the index's gitlink).
+    pub recorded_sha: Option<String>,
+    /// Commit checked out in the submodule; None when not initialized.
+    pub head_sha: Option<String>,
+    pub status: SubmoduleStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SubmoduleStatus {
+    /// Not checked out (`git submodule update --init` fixes it).
+    Uninitialized,
+    Clean,
+    /// Checked-out commit matches, but its work tree has changes
+    /// (tracked or untracked).
+    Modified,
+    /// A different commit is checked out than the superproject records
+    /// (takes precedence over `modified`).
+    OutOfDate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Worktree {
+    /// Absolute path, as git reports it.
+    pub path: String,
+    /// Short branch name; None when detached (or bare).
+    pub branch: Option<String>,
+    /// Checked-out commit; None for a bare entry or an unborn branch.
+    pub head: Option<String>,
+    #[serde(default)]
+    pub detached: bool,
+    /// The main entry of a bare repository.
+    #[serde(default)]
+    pub bare: bool,
+    pub locked: bool,
+    #[serde(default)]
+    pub lock_reason: Option<String>,
+    /// Its directory is gone; `WorktreePrune` would forget it.
+    pub prunable: bool,
+    /// The main worktree (first in git's list).
+    pub is_main: bool,
+    /// The one open right now.
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsInfo {
+    /// `git lfs` runs on the server.
+    pub installed: bool,
+    /// Patterns with `filter=lfs`, from `.gitattributes` files (nested ones
+    /// prefixed with their directory) and `info/attributes`.
+    pub tracked_patterns: Vec<String>,
+}
+
+/// The LFS pointer behind a `Blob` answer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsBlob {
+    /// sha256 of the real content.
+    pub oid: String,
+    /// Size of the real content.
+    pub size: u64,
+    /// `data` is the real content (else it is the pointer text).
+    pub smudged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LfsLockInfo {
+    pub id: String,
+    pub path: String,
+    pub owner: Option<String>,
+    /// RFC 3339, as the LFS server reports it.
+    pub locked_at: Option<String>,
+    /// Held by the current user (None when the server could not say).
+    pub ours: Option<bool>,
+}
+
+/// A commit's signature, from `git log --format=%G?`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureInfo {
+    pub status: SignatureStatus,
+    /// `%GS`: who signed, per the key.
+    #[serde(default)]
+    pub signer: Option<String>,
+    /// `%GK`: the key id / fingerprint.
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SignatureStatus {
+    /// `G`: good and trusted.
+    Good,
+    /// `U`: good, but the key is not trusted.
+    Untrusted,
+    /// `B`: the signature does not match.
+    Bad,
+    /// `E`: cannot be checked (key not available, no gpg, no allowed
+    /// signers file for ssh signatures).
+    UnknownKey,
+    /// `X` / `Y`: the signature or the key has expired.
+    Expired,
+    /// `R`: made by a revoked key.
+    Revoked,
+    /// Not signed.
+    None,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -971,6 +1364,10 @@ pub struct CommitDetail {
     /// True when `files` was cut short (commits touching a huge number of files).
     #[serde(default)]
     pub files_truncated: bool,
+    /// Status `none` for an unsigned commit; None only when it could not be
+    /// checked.
+    #[serde(default)]
+    pub signature: Option<SignatureInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -983,6 +1380,14 @@ pub struct FileChange {
     /// None for binary files.
     pub added: Option<u32>,
     pub removed: Option<u32>,
+    /// Stored as a Git LFS pointer (`filter=lfs` per the work tree's
+    /// attributes). Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lfs: bool,
+    /// Set (in `Status`) when the path is a submodule: its state. Left out
+    /// for ordinary files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submodule: Option<SubmoduleStatus>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1021,6 +1426,10 @@ pub struct FileDiff {
     /// True when cut short because the diff was huge.
     pub truncated: bool,
     pub hunks: Vec<Hunk>,
+    /// A Git LFS file: the hunks compare pointer texts; fetch both sides
+    /// with `Blob` for the real contents. Left out when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lfs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1195,6 +1604,7 @@ mod tests {
                 action: RebaseAction::Reword,
                 message: Some("m".into()),
             }],
+            keep_merges: false,
         })
         .unwrap();
         assert_eq!(v["type"], "rebaseInteractive");
@@ -1224,9 +1634,115 @@ mod tests {
             head_sha: "h".into(),
             branch: "b".into(),
             commits: vec![],
+            lines: vec![],
         })
         .unwrap();
         assert_eq!(v["ontoSha"], "o");
+        assert!(v.get("lines").is_none());
+    }
+
+    #[test]
+    fn additions_are_optional_on_the_wire() {
+        // requests from older clients still parse, with the new fields off
+        let r: Request =
+            serde_json::from_str(r#"{"type":"commit","message":"m","amend":false}"#).unwrap();
+        assert!(matches!(r, Request::Commit { sign: None, .. }));
+        let r: Request =
+            serde_json::from_str(r#"{"type":"blob","rev":":2","path":"a","maxBytes":9}"#).unwrap();
+        assert!(matches!(r, Request::Blob { raw: false, .. }));
+        let r: Request = serde_json::from_str(r#"{"type":"rebasePlan","onto":"main"}"#).unwrap();
+        assert!(matches!(
+            r,
+            Request::RebasePlan {
+                keep_merges: false,
+                ..
+            }
+        ));
+        let r: Request = serde_json::from_str(r#"{"type":"submoduleSync"}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::SubmoduleSync {
+                paths: vec![],
+                recursive: false
+            }
+        );
+        let r: Request = serde_json::from_str(
+            r#"{"type":"flowInit","main":"main","develop":"dev","prefixes":{"feature":"f/"}}"#,
+        )
+        .unwrap();
+        match r {
+            Request::FlowInit { prefixes, .. } => {
+                assert_eq!(prefixes.feature, "f/");
+                assert_eq!(prefixes.release, "release/");
+                assert_eq!(prefixes.version_tag, "");
+            }
+            other => panic!("{other:?}"),
+        }
+        let v = serde_json::to_value(Request::WriteFile {
+            path: "a".into(),
+            content_base64: "eA==".into(),
+            stage: true,
+        })
+        .unwrap();
+        assert_eq!(v["contentBase64"], "eA==");
+        let v = serde_json::to_value(Request::FlowFinish {
+            kind: FlowKind::Hotfix,
+            name: "1.0.1".into(),
+            tag_message: None,
+            delete_branch: true,
+        })
+        .unwrap();
+        assert_eq!(v["kind"], "hotfix");
+        assert_eq!(v["deleteBranch"], true);
+        // old answers still parse; empty additions stay off the wire
+        let fc: FileChange = serde_json::from_str(
+            r#"{"path":"a","oldPath":null,"kind":"modified","added":1,"removed":0}"#,
+        )
+        .unwrap();
+        assert!(!fc.lfs && fc.submodule.is_none());
+        let v = serde_json::to_value(&fc).unwrap();
+        assert!(v.get("lfs").is_none() && v.get("submodule").is_none());
+        let fc = FileChange {
+            submodule: Some(SubmoduleStatus::OutOfDate),
+            lfs: true,
+            ..fc
+        };
+        let v = serde_json::to_value(&fc).unwrap();
+        assert_eq!(v["submodule"], "outOfDate");
+        assert_eq!(v["lfs"], true);
+        let info: RepoInfo = serde_json::from_str(
+            r#"{"root":"/r","name":"r","headBranch":null,"headSha":null,"commitCount":0,
+                "fileCount":0,"watchMode":"poll"}"#,
+        )
+        .unwrap();
+        assert!(info.submodules.is_empty() && info.lfs.is_none());
+        let v = serde_json::to_value(SignatureInfo {
+            status: SignatureStatus::UnknownKey,
+            signer: None,
+            key: Some("K".into()),
+        })
+        .unwrap();
+        assert_eq!(v["status"], "unknownKey");
+        let v = serde_json::to_value(PlanLine {
+            kind: PlanLineKind::UpdateRef,
+            line: "update-ref refs/heads/x".into(),
+            sha: None,
+            segment: 2,
+        })
+        .unwrap();
+        assert_eq!(v["kind"], "updateRef");
+        let v = serde_json::to_value(Response::Blob {
+            data: String::new(),
+            size: 0,
+            truncated: false,
+            lfs: None,
+        })
+        .unwrap();
+        assert!(v.get("lfs").is_none());
+        assert_eq!(
+            serde_json::to_value(UndoKind::FlowFinish).unwrap(),
+            "flowFinish"
+        );
     }
 
     #[test]

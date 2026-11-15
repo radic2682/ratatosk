@@ -10,9 +10,9 @@ Do not edit it by hand; run the script again after changing dependencies.
 ## Contents
 
 - Strata server (`strata`, runs on SSH hosts): 130 packages
-- Strata desktop app: Rust: 279 packages
+- Strata desktop app: Rust: 297 packages
 - Strata desktop app: JavaScript: 14 packages
-- License texts: 48
+- License texts: 50
 
 ## Strata server (`strata`, runs on SSH hosts)
 
@@ -204,6 +204,7 @@ Rust crates linked into the Windows app.
 
 - allocator-api2 0.2.21 (https://github.com/zakarumych/allocator-api2)
 - anyhow 1.0.104 (https://github.com/dtolnay/anyhow)
+- base64 0.22.1 (https://github.com/marshallpierce/rust-base64)
 - base64 0.23.1 (https://github.com/marshallpierce/rust-base64)
 - bitflags 2.13.2 (https://github.com/bitflags/bitflags)
 - block-buffer 0.10.4 (https://github.com/RustCrypto/utils)
@@ -251,6 +252,8 @@ Rust crates linked into the Windows app.
 - itoa 1.0.19 (https://github.com/dtolnay/itoa)
 - jsonptr 0.7.1 (https://github.com/chanced/jsonptr)
 - keyboard-types 0.8.3 (https://github.com/rust-windowing/keyboard-types)
+- keyring 3.6.3 (https://github.com/hwchen/keyring-rs.git)
+- lazy_static 1.5.1 (https://github.com/rust-lang-nursery/lazy-static.rs)
 - libc 0.2.191 (https://github.com/rust-lang/libc)
 - lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
 - log 0.4.35 (https://github.com/rust-lang/log)
@@ -300,7 +303,9 @@ Rust crates linked into the Windows app.
 - syn 3.0.10 (https://github.com/dtolnay/syn)
 - tempfile 3.27.0 (https://github.com/Stebalien/tempfile)
 - tendril 0.5.1 (https://github.com/servo/html5ever)
+- thiserror 1.0.69 (https://github.com/dtolnay/thiserror)
 - thiserror 2.0.21 (https://github.com/dtolnay/thiserror)
+- thiserror-impl 1.0.69 (https://github.com/dtolnay/thiserror)
 - thiserror-impl 2.0.21 (https://github.com/dtolnay/thiserror)
 - time 0.3.55 (https://github.com/time-rs/time)
 - time-core 0.1.9 (https://github.com/time-rs/time)
@@ -320,6 +325,7 @@ Rust crates linked into the Windows app.
 - web-time 1.1.0 (https://github.com/daxpedda/web-time)
 - windows 0.62.2 (https://github.com/microsoft/windows-rs)
 - windows_x86_64_msvc 0.52.6 (https://github.com/microsoft/windows-rs)
+- windows_x86_64_msvc 0.53.1 (https://github.com/microsoft/windows-rs)
 - windows-collections 0.3.2 (https://github.com/microsoft/windows-rs)
 - windows-core 0.62.2 (https://github.com/microsoft/windows-rs)
 - windows-future 0.3.2 (https://github.com/microsoft/windows-rs)
@@ -331,8 +337,10 @@ Rust crates linked into the Windows app.
 - windows-result 0.4.1 (https://github.com/microsoft/windows-rs)
 - windows-strings 0.5.1 (https://github.com/microsoft/windows-rs)
 - windows-sys 0.59.0 (https://github.com/microsoft/windows-rs)
+- windows-sys 0.60.2 (https://github.com/microsoft/windows-rs)
 - windows-sys 0.61.2 (https://github.com/microsoft/windows-rs)
 - windows-targets 0.52.6 (https://github.com/microsoft/windows-rs)
+- windows-targets 0.53.5 (https://github.com/microsoft/windows-rs)
 - windows-threading 0.2.1 (https://github.com/microsoft/windows-rs)
 - windows-version 0.1.7 (https://github.com/microsoft/windows-rs)
 
@@ -348,6 +356,7 @@ Rust crates linked into the Windows app.
 - derive_more-impl 2.1.1 (https://github.com/JelteF/derive_more)
 - dom_query 0.28.0 (https://github.com/niklak/dom_query)
 - fern 0.7.1 (https://github.com/daboross/fern)
+- filedescriptor 0.8.3 (https://github.com/wezterm/wezterm)
 - generic-array 0.14.7 (https://github.com/fizyk20/generic-array.git)
 - http-body 1.1.0 (https://github.com/hyperium/http-body)
 - http-body-util 0.1.5 (https://github.com/hyperium/http-body)
@@ -358,12 +367,14 @@ Rust crates linked into the Windows app.
 - minisign-verify 0.3.0 (https://github.com/jedisct1/rust-minisign-verify)
 - mio 1.2.5 (https://github.com/tokio-rs/mio)
 - new_debug_unreachable 1.0.6 (https://github.com/mbrubeck/rust-debug-unreachable)
+- nix 0.28.0 (https://github.com/nix-rust/nix)
 - open 5.4.5 (https://github.com/Byron/open-rs)
 - phf 0.13.1 (https://github.com/rust-phf/rust-phf)
 - phf_generator 0.13.1 (https://github.com/rust-phf/rust-phf)
 - phf_macros 0.13.1 (https://github.com/rust-phf/rust-phf)
 - phf_shared 0.13.1 (https://github.com/rust-phf/rust-phf)
 - plist 1.10.3 (https://github.com/ebarnard/rust-plist/)
+- portable-pty 0.9.0 (https://github.com/wezterm/wezterm)
 - precomputed-hash 0.1.1 (https://github.com/emilio/precomputed-hash)
 - quick-xml 0.42.0 (https://github.com/tafia/quick-xml)
 - schemars 0.8.22 (https://github.com/GREsau/schemars)
@@ -391,6 +402,7 @@ Rust crates linked into the Windows app.
 - webview2-com-macros 0.8.1 (https://github.com/wravery/webview2-rs)
 - webview2-com-sys 0.39.1 (https://github.com/wravery/webview2-rs)
 - winnow 1.0.5 (https://github.com/winnow-rs/winnow)
+- winreg 0.10.1 (https://github.com/gentoo90/winreg-rs)
 - zip 9.5.1 (https://github.com/zip-rs/zip2)
 - zmij 1.0.23 (https://github.com/dtolnay/zmij)
 
@@ -460,6 +472,16 @@ Rust crates linked into the Windows app.
 - memchr 2.8.3 (https://github.com/BurntSushi/memchr)
 - winapi-util 0.1.11 (https://github.com/BurntSushi/winapi-util)
 
+### MIT/Apache-2.0
+
+- bitflags 1.3.2 (https://github.com/bitflags/bitflags)
+- bs58 0.5.1 (https://github.com/Nullus157/bs58-rs)
+- downcast-rs 1.2.1 (https://github.com/marcianx/downcast-rs)
+- ident_case 1.0.1 (https://github.com/TedDriggs/ident_case)
+- json-patch 4.2.0 (https://github.com/idubrov/json-patch)
+- shell-words 1.1.1 (https://github.com/tmiasko/shell-words)
+- winapi 0.3.9 (https://github.com/retep998/winapi-rs)
+
 ### MPL-2.0
 
 - cssparser 0.37.0 (https://github.com/servo/rust-cssparser)
@@ -473,12 +495,6 @@ Rust crates linked into the Windows app.
 - alloc-no-stdlib 3.0.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
 - alloc-stdlib 0.3.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
 - subtle 2.6.1 (https://github.com/dalek-cryptography/subtle)
-
-### MIT/Apache-2.0
-
-- bs58 0.5.1 (https://github.com/Nullus157/bs58-rs)
-- ident_case 1.0.1 (https://github.com/TedDriggs/ident_case)
-- json-patch 4.2.0 (https://github.com/idubrov/json-patch)
 
 ### Apache-2.0
 
@@ -534,6 +550,14 @@ Rust crates linked into the Windows app.
 ### Apache-2.0 AND MIT
 
 - dpi 0.1.2 (https://github.com/rust-windowing/winit)
+
+### Apache-2.0/MIT
+
+- shared_library 0.1.9 (https://github.com/tomaka/shared_library/)
+
+### BSD-2-Clause OR Apache-2.0
+
+- serial2 0.2.39 (https://github.com/de-vri-es/serial2-rs)
 
 ### BSD-3-Clause AND MIT
 
@@ -687,7 +711,9 @@ Used by:
 - tauri-runtime 2.12.2
 - tauri-runtime-wry 2.12.3
 - tauri-utils 2.10.2
+- thiserror 1.0.69
 - thiserror 2.0.21
+- thiserror-impl 1.0.69
 - thiserror-impl 2.0.21
 - time 0.3.55
 - time-core 0.1.9
@@ -882,6 +908,7 @@ Used by:
 - arc-swap 1.9.5
 - arrayvec 0.7.8
 - atomic-waker 1.1.2
+- base64 0.22.1
 - base64 0.23.1
 - bit-set 0.8.0
 - bit-vec 0.8.0
@@ -904,6 +931,7 @@ Used by:
 - defmt-parser 1.1.0
 - digest 0.10.7
 - displaydoc 0.2.7
+- downcast-rs 1.2.1
 - encoding_rs 0.8.44
 - equivalent 1.0.3
 - errno 0.3.15
@@ -927,6 +955,7 @@ Used by:
 - indexmap 1.9.3
 - indexmap 2.14.2
 - keyboard-types 0.8.3
+- lazy_static 1.5.1
 - linux-raw-sys 0.12.1
 - lock_api 0.4.14
 - log 0.4.35
@@ -954,6 +983,8 @@ Used by:
 - servo_arc 0.4.3
 - sha1dc 0.1.5
 - sha2 0.10.9
+- shared_library 0.1.9
+- shell-words 1.1.1
 - siphasher 1.0.4
 - smallvec 1.16.5
 - socket2 0.6.5
@@ -1194,6 +1225,7 @@ Used by:
 - futures-util 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - http 1.5.0: Copyright 2017 http-rs authors
 - jsonptr 0.7.1: Copyright 2024 Chance Dinkins
+- keyring 3.6.3: Copyright [2017] [keyring developers]
 - memmap2 0.9.12: Copyright [2015] [Dan Burkert]
 - notify-types 2.3.0: Copyright 2023 Notify Contributors
 - powerfmt 0.2.1: Copyright 2023 Jacob Pratt et al.
@@ -1204,6 +1236,7 @@ Used by:
 - web-time 1.1.0: Copyright 2023 dAxpeDDa
 - windows 0.62.2: Copyright (c) Microsoft Corporation.
 - windows_x86_64_msvc 0.52.6: Copyright (c) Microsoft Corporation.
+- windows_x86_64_msvc 0.53.1: Copyright (c) Microsoft Corporation.
 - windows-collections 0.3.2: Copyright (c) Microsoft Corporation.
 - windows-core 0.62.2: Copyright (c) Microsoft Corporation.
 - windows-future 0.3.2: Copyright (c) Microsoft Corporation.
@@ -1215,8 +1248,10 @@ Used by:
 - windows-result 0.4.1: Copyright (c) Microsoft Corporation.
 - windows-strings 0.5.1: Copyright (c) Microsoft Corporation.
 - windows-sys 0.59.0: Copyright (c) Microsoft Corporation.
+- windows-sys 0.60.2: Copyright (c) Microsoft Corporation.
 - windows-sys 0.61.2: Copyright (c) Microsoft Corporation.
 - windows-targets 0.52.6: Copyright (c) Microsoft Corporation.
+- windows-targets 0.53.5: Copyright (c) Microsoft Corporation.
 - windows-threading 0.2.1: Copyright (c) Microsoft Corporation.
 - windows-version 0.1.7: Copyright (c) Microsoft Corporation.
 
@@ -1432,6 +1467,7 @@ Used by:
 - hex 0.4.3
 - json-patch 4.2.0
 - tao 0.37.2
+- winapi 0.3.9
 
 ```text
 Apache License
@@ -4012,7 +4048,38 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 14. BSD-3-Clause
+### 14. BSD-2-Clause
+
+Used by:
+
+- serial2 0.2.39: Copyright (c) 2021, Maarten de Vries <maarten@de-vri.es>
+
+```text
+BSD 2-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 15. BSD-3-Clause
 
 Used by:
 
@@ -4035,7 +4102,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 15. BSD-3-Clause
+### 16. BSD-3-Clause
 
 Used by:
 
@@ -4069,7 +4136,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 16. BSD-3-Clause
+### 17. BSD-3-Clause
 
 Used by:
 
@@ -4107,7 +4174,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 17. CC0-1.0
+### 18. CC0-1.0
 
 Used by:
 
@@ -4238,7 +4305,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### 18. CC0-1.0
+### 19. CC0-1.0
 
 Used by:
 
@@ -4288,7 +4355,7 @@ For these and/or other purposes and motivations, and without any expectation of 
      d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
 ```
 
-### 19. ISC
+### 20. ISC
 
 Used by:
 
@@ -4310,7 +4377,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 20. ISC
+### 21. ISC
 
 Used by:
 
@@ -4334,7 +4401,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 21. ISC
+### 22. ISC
 
 Used by:
 
@@ -4353,7 +4420,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 22. ISC
+### 23. ISC
 
 Used by:
 
@@ -4379,7 +4446,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 ```
 
-### 23. ISC
+### 24. ISC
 
 Used by:
 
@@ -4401,7 +4468,7 @@ Used by:
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 24. License choice notice
+### 25. License choice notice
 
 Used by:
 
@@ -4423,7 +4490,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-### 25. License choice notice
+### 26. License choice notice
 
 Used by:
 
@@ -4440,7 +4507,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### 26. License choice notice
+### 27. License choice notice
 
 Used by:
 
@@ -4458,7 +4525,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 ```
 
-### 27. License choice notice
+### 28. License choice notice
 
 Used by:
 
@@ -4471,7 +4538,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### 28. MIT
+### 29. MIT
 
 Used by:
 
@@ -4506,6 +4573,7 @@ Used by:
 - dirs 7.0.0: Copyright (c) 2018-2019 dirs-rs contributors
 - dirs-sys 0.5.0: Copyright (c) 2018-2019 dirs-rs contributors
 - displaydoc 0.2.7
+- downcast-rs 1.2.1: Copyright (c) 2020 Ashish Myles and contributors
 - dtoa 1.0.11
 - dyn-clone 1.0.20
 - equivalent 1.0.3: Copyright (c) 2016--2023
@@ -4595,6 +4663,8 @@ Used by:
 - ipnet 2.12.2: Copyright 2017 Juniper Networks, Inc.
 - itoa 1.0.19
 - keyboard-types 0.8.3: Copyright (c) 2017 Pyfisch
+- keyring 3.6.3: Copyright (c) 2016 keyring Developers
+- lazy_static 1.5.1
 - libc 0.2.191: Copyright (c) The Rust Project Developers
 - linux-raw-sys 0.12.1
 - lock_api 0.4.14: Copyright (c) 2016 The Rust Project Developers
@@ -4644,6 +4714,8 @@ Used by:
 - servo_arc 0.4.3
 - sha1dc 0.1.5: Copyright (c) 2017 Marc Stevens (Cryptology Group, Centrum Wiskunde & Informatica); Copyright (c) 2017 Dan Shumow (Microsoft Research); Copyright (c) 2026 Sam Reis
 - sha2 0.10.9: Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov
+- shared_library 0.1.9: Copyright (c) 2017 Pierre Krieger
+- shell-words 1.1.1: Copyright (c) 2016 Tomasz Miąsko
 - siphasher 1.0.4
 - slab 0.4.12: Copyright (c) 2019 Carl Lerche
 - smallvec 1.16.5: Copyright (c) 2018 The Servo Project Developers
@@ -4656,7 +4728,9 @@ Used by:
 - synstructure 0.14.0: Copyright 2016 Nika Layzell
 - tempfile 3.27.0: Copyright (c) 2015 Steven Allen
 - tendril 0.5.1: Copyright (c) 2015 Keegan McAllister
+- thiserror 1.0.69
 - thiserror 2.0.21
+- thiserror-impl 1.0.69
 - thiserror-impl 2.0.21
 - time 0.3.55: Copyright (c) Jacob Pratt et al.
 - time-core 0.1.9: Copyright (c) Jacob Pratt et al.
@@ -4684,7 +4758,9 @@ Used by:
 - uuid 1.29.2: Copyright (c) 2014 The Rust Project Developers; Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
 - want 0.3.2: Copyright (c) 2018-2019 Sean McArthur
 - web_atoms 0.2.6: Copyright (c) 2014 The html5ever Project Developers
+- winapi 0.3.9: Copyright (c) 2015-2018 The winapi-rs Developers
 - winnow 1.0.5
+- winreg 0.10.1: Copyright (c) 2015 Igor Shaula
 - zeroize 1.9.1: Copyright (c) 2018-2026 The RustCrypto Project Developers
 - zeroize_derive 1.5.0: Copyright (c) 2019-2026 The RustCrypto Project Developers
 - zmij 1.0.23
@@ -4715,7 +4791,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 29. MIT
+### 30. MIT
 
 Used by:
 
@@ -4730,6 +4806,7 @@ Used by:
 - defmt 0.3.101 (standard text)
 - faster-hex 0.10.1: Copyright (c) 2018 Nervos Foundation
 - fdeflate 0.3.7
+- filedescriptor 0.8.3: Copyright (c) 2018 Wez Furlong
 - ico 0.6.0: Copyright (c) 2018 Matthew D. Steele
 - ident_case 1.0.1
 - infer 0.22.0: Copyright (c) 2019 Bojan
@@ -4738,6 +4815,7 @@ Used by:
 - miniz_oxide 0.8.9: Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln
 - miniz_oxide 0.9.1: Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln
 - muda 0.20.0: Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+- portable-pty 0.9.0: Copyright (c) 2018 Wez Furlong
 - precomputed-hash 0.1.1: Copyright (c) 2017 Emilio Cobos Álvarez
 - raw-window-handle 0.6.2: Copyright (c) 2019 Osspial
 - react 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
@@ -4797,11 +4875,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 30. MIT
+### 31. MIT
 
 Used by:
 
 - aho-corasick 1.1.5: Copyright (c) 2015 Andrew Gallant
+- base64 0.22.1: Copyright (c) 2015 Alice Maz
 - base64 0.23.1: Copyright (c) 2025 Alice Maz, Marshall Pierce
 - bstr 1.13.1: Copyright (c) 2018-2019 Andrew Gallant
 - byteorder 1.5.0: Copyright (c) 2015 Andrew Gallant
@@ -4819,6 +4898,7 @@ Used by:
 - jiff-tzdb 0.1.10: Copyright (c) 2015 Andrew Gallant
 - jiff-tzdb-platform 0.1.3: Copyright (c) 2015 Andrew Gallant
 - memchr 2.8.3: Copyright (c) 2015 Andrew Gallant
+- nix 0.28.0: Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - phf 0.13.1: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 - phf_generator 0.13.1: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
 - phf_macros 0.13.1: Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -4853,7 +4933,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### 31. MIT
+### 32. MIT
 
 Used by:
 
@@ -4861,6 +4941,7 @@ Used by:
 - @types/unist 3.0.3: Copyright (c) Microsoft Corporation.
 - windows 0.62.2: Copyright (c) Microsoft Corporation.
 - windows_x86_64_msvc 0.52.6: Copyright (c) Microsoft Corporation.
+- windows_x86_64_msvc 0.53.1: Copyright (c) Microsoft Corporation.
 - windows-collections 0.3.2: Copyright (c) Microsoft Corporation.
 - windows-core 0.62.2: Copyright (c) Microsoft Corporation.
 - windows-future 0.3.2: Copyright (c) Microsoft Corporation.
@@ -4872,8 +4953,10 @@ Used by:
 - windows-result 0.4.1: Copyright (c) Microsoft Corporation.
 - windows-strings 0.5.1: Copyright (c) Microsoft Corporation.
 - windows-sys 0.59.0: Copyright (c) Microsoft Corporation.
+- windows-sys 0.60.2: Copyright (c) Microsoft Corporation.
 - windows-sys 0.61.2: Copyright (c) Microsoft Corporation.
 - windows-targets 0.52.6: Copyright (c) Microsoft Corporation.
+- windows-targets 0.53.5: Copyright (c) Microsoft Corporation.
 - windows-threading 0.2.1: Copyright (c) Microsoft Corporation.
 - windows-version 0.1.7: Copyright (c) Microsoft Corporation.
 
@@ -4899,7 +4982,7 @@ MIT License
     SOFTWARE
 ```
 
-### 32. MIT
+### 33. MIT
 
 Used by:
 
@@ -4969,7 +5052,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### 33. MIT
+### 34. MIT
 
 Used by:
 
@@ -5006,7 +5089,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 34. MIT
+### 35. MIT
 
 Used by:
 
@@ -5036,7 +5119,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 35. MIT
+### 36. MIT
 
 Used by:
 
@@ -5069,7 +5152,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 36. MIT
+### 37. MIT
 
 Used by:
 
@@ -5116,7 +5199,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### 37. MIT
+### 38. MIT
 
 Used by:
 
@@ -5164,7 +5247,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 38. MIT
+### 39. MIT
 
 Used by:
 
@@ -5187,7 +5270,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 39. MIT
+### 40. MIT
 
 Used by:
 
@@ -5221,7 +5304,7 @@ derived from the "nipper" project (https://github.com/importcjj/nipper),
 developed by Chen Jiaju, licensed under the MIT License and the Apache License 2.0 (dual licensed).
 ```
 
-### 40. MIT
+### 41. MIT
 
 Used by:
 
@@ -5271,7 +5354,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-### 41. MIT
+### 42. MIT
 
 Used by:
 
@@ -5301,7 +5384,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### 42. MIT
+### 43. MIT
 
 Used by:
 
@@ -5349,7 +5432,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 43. MIT
+### 44. MIT
 
 Used by:
 
@@ -5412,7 +5495,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 44. MPL-2.0
+### 45. MPL-2.0
 
 Used by:
 
@@ -5798,7 +5881,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 45. MPL-2.0
+### 46. MPL-2.0
 
 Used by:
 
@@ -6180,7 +6263,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 46. OFL-1.1
+### 47. OFL-1.1
 
 Used by:
 
@@ -6281,7 +6364,27 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### 47. Unlicense
+### 48. Other
+
+Used by:
+
+- serial2 0.2.39: Copyright 2021, Maarten de Vries <maarten@de-vri.es>
+
+```text
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
+### 49. Unlicense
 
 Used by:
 
@@ -6324,7 +6427,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-### 48. Zlib
+### 50. Zlib
 
 Used by:
 

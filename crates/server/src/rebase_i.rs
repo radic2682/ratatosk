@@ -79,8 +79,8 @@ fn rev_parse(root: &Path, rev: &str) -> Result<Option<String>, RpcError> {
         .filter(|s| !s.is_empty()))
 }
 
-/// The commits `git rebase -i <onto>` would list, oldest first.
-pub fn plan_for(root: &Path, onto: &str) -> Result<Plan, RpcError> {
+/// The branch being rebased, HEAD and `onto`, resolved: (branch, head, onto).
+pub fn resolve(root: &Path, onto: &str) -> Result<(String, String, String), RpcError> {
     check_rev("onto", onto)?;
     let branch = {
         let out = git::run(git::read_cmd(root).args(["symbolic-ref", "-q", "HEAD"]))?;
@@ -96,6 +96,12 @@ pub fn plan_for(root: &Path, onto: &str) -> Result<Plan, RpcError> {
         code: ErrorCode::NotFound,
         message: format!("no commit {onto}"),
     })?;
+    Ok((branch, head_sha, onto_sha))
+}
+
+/// The commits `git rebase -i <onto>` would list, oldest first.
+pub fn plan_for(root: &Path, onto: &str) -> Result<Plan, RpcError> {
+    let (branch, head_sha, onto_sha) = resolve(root, onto)?;
     let range = format!("{onto_sha}..{head_sha}");
     let merges = git::run_ok(
         git::read_cmd(root).args(["rev-list", "--merges", "--count", &range, "--"]),
@@ -137,6 +143,7 @@ pub fn plan_for(root: &Path, onto: &str) -> Result<Plan, RpcError> {
             author: f[2].to_string(),
             time: f[3].parse().unwrap_or(0),
             summary: f[4].to_string(),
+            merge: false,
         });
         if commits.len() > MAX_PLAN {
             return Err(bad(format!(
@@ -154,7 +161,7 @@ pub fn plan_for(root: &Path, onto: &str) -> Result<Plan, RpcError> {
 
 /// Checks `steps` against the plan and builds the todo text and the
 /// messages keyed by the step whose commit git will edit.
-fn build(
+pub fn build(
     plan: &Plan,
     steps: &[RebaseStep],
 ) -> Result<(String, BTreeMap<String, String>), RpcError> {
@@ -262,7 +269,7 @@ fn build(
     Ok((todo, messages))
 }
 
-fn state_dir(git_dir: &Path) -> PathBuf {
+pub fn state_dir(git_dir: &Path) -> PathBuf {
     git_dir.join(STATE_DIR)
 }
 
@@ -274,7 +281,7 @@ pub fn cleanup(git_dir: &Path) {
 }
 
 /// A word for `sh`, which runs git's editor commands.
-fn sh_quote(s: &str) -> String {
+pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
@@ -298,7 +305,7 @@ fn with_editors(c: &mut Command, dir: &Path) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn comment_setting(root: &Path) -> Option<String> {
+pub fn comment_setting(root: &Path) -> Option<String> {
     ["core.commentString", "core.commentChar"]
         .iter()
         .find_map(|k| {
@@ -314,6 +321,7 @@ pub fn run(
     git_dir: &Path,
     onto: &str,
     steps: &[RebaseStep],
+    keep_merges: bool,
     stream: Stream,
 ) -> Result<Option<String>, RpcError> {
     if let Some(op) = status::operation(git_dir) {
@@ -321,8 +329,15 @@ pub fn run(
             "a {op} is in progress; finish or abort it first"
         )));
     }
-    let plan = plan_for(root, onto)?;
-    let (todo, messages) = build(&plan, steps)?;
+    let (plan, todo, messages) = if keep_merges {
+        let mp = crate::rebase_merges::plan(root, git_dir, onto)?;
+        let (todo, messages) = crate::rebase_merges::build(&mp, steps)?;
+        (mp.plan, todo, messages)
+    } else {
+        let plan = plan_for(root, onto)?;
+        let (todo, messages) = build(&plan, steps)?;
+        (plan, todo, messages)
+    };
     let dir = state_dir(git_dir);
     let _ = std::fs::remove_dir_all(&dir);
     let write = || -> std::io::Result<()> {
@@ -341,6 +356,9 @@ pub fn run(
     write().map_err(|e| git::internal(format!("cannot write the rebase plan\n{e}")))?;
     let mut c = git::cmd(root);
     c.args(["-c", "commit.cleanup=whitespace", "rebase", "-i"]);
+    if keep_merges {
+        c.arg("--rebase-merges");
+    }
     if git::version() >= (2, 26) {
         // a commit that becomes empty after reordering is dropped, not a stop
         c.arg("--empty=drop");
@@ -519,6 +537,7 @@ mod tests {
                     summary: String::new(),
                     author: String::new(),
                     time: 0,
+                    merge: false,
                 })
                 .collect(),
         }

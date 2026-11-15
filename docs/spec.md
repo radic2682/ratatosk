@@ -1,6 +1,7 @@
 # Strata — spec v0.1 (working name)
 
-A desktop Git GUI for repositories that live on SSH servers. Windows first.
+A desktop Git GUI for repositories that live on SSH servers. Windows first; macOS and Linux
+builds too (see docs/BUILD_MACOS.md, Test environment).
 Wins on three things: fast on huge repos, live updates, a graph as nice as GitKraken's.
 Selling point for locked-down company networks: one small binary on the server,
 no ports, no forwarding, no node, no outbound traffic.
@@ -9,6 +10,7 @@ no ports, no forwarding, no node, no outbound traffic.
 
 ```
 crates/protocol   wire contract (Rust). THE source of truth for messages.
+crates/graph-core commit ordering and lane layout, shared by the server and agentless mode
 crates/server     `strata` binary; `strata serve` runs on the remote host
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap, askpass, bridge
 app/src           React + TypeScript UI
@@ -57,8 +59,8 @@ scripts/          build helpers (server musl build runs inside WSL)
 - `RebasePlan { onto }` → `RebasePlan { ontoSha, headSha, branch, commits: [PlanCommit { sha, short,
   summary, author, time }] }`: the commits of `onto..HEAD`, oldest first, as `git rebase -i` lists
   them (merges and commits already in `onto` by patch left out). BadRequest when HEAD is detached
-  or the range has merge commits (`--rebase-merges` is not offered; flattening merges silently is
-  worse than refusing).
+  or the range has merge commits without `keepMerges` (flattening merges silently is worse than
+  refusing).
 - `RebaseInteractive { onto, steps: [RebaseStep { sha, action: pick|reword|squash|fixup|drop,
   message? }] }` → `Done`, streaming `Progress`. Steps name every planned commit once, in the new
   order (else Conflict: reload the plan). The first non-drop step cannot be squash/fixup; reword
@@ -73,13 +75,68 @@ scripts/          build helpers (server musl build runs inside WSL)
 - Conflicts: Conflict, the rebase stays in progress. `Operation` continue/skip keep supplying the
   remaining messages (only when the state's recorded HEAD matches `rebase-merge/orig-head`); the
   state directory is removed once no rebase is in progress.
+- Keeping merges: `RebasePlan { onto, keepMerges: true }` answers git's own `--rebase-merges`
+  todo: `lines: [PlanLine { kind: pick|label|reset|merge|updateRef|other, line, sha?, segment }]`
+  plus `commits` in todo order, merge commits included (`merge: true`). The todo is captured by
+  running `git rebase -i --rebase-merges --no-autostash` with `core.hooksPath` pointing at nothing
+  and `GIT_SEQUENCE_EDITOR=strata __rebase-capture <file>`, which copies the todo out and empties
+  it, so git stops ("nothing to do") before touching HEAD, index or work tree; it runs under the
+  write lock and, like any rebase, needs a clean work tree (else BadRequest).
+  `RebaseInteractive { …, keepMerges: true }` takes steps for every non-merge commit only (a
+  merge in `steps` is BadRequest); a commit may only move within its `segment` (consecutive picks;
+  every other todo line starts a new one), and each segment follows the usual rules. Non-pick
+  lines are written back verbatim; git runs with `--rebase-merges`. Undo as any interactive
+  rebase.
+
+### More git features (protocol)
+
+- Submodules: `RepoInfo.submodules` and `Refs.submodules` = `[Submodule { path, name, url?,
+  recordedSha?, headSha?, status: uninitialized|clean|modified|outOfDate }]` (top level only;
+  open a submodule with `OpenRepo` on its path to see its own). Built from `.gitmodules`, the local
+  config, the index's gitlinks, each submodule's HEAD and the porcelain `S<c><m><u>` field (no
+  `git submodule status`, which fails on a stray gitlink). `Status` marks submodule entries with
+  `FileChange.submodule` (the same states; left out for files). `SubmoduleUpdate { paths, init,
+  recursive }` (streams, may fetch) and `SubmoduleSync { paths, recursive }` → `Done`; empty
+  `paths` = all.
+- Worktrees: `Worktrees` → `Worktrees { worktrees: [Worktree { path, branch?, head?, detached,
+  bare, locked, lockReason?, prunable, isMain, isCurrent }] }`. `WorktreeAdd { path, branch?,
+  newBranch, start? }` (relative paths against the work tree root; streams), `WorktreeRemove {
+  path, force }` (not the open one), `WorktreePrune` → `Done`. These also work in a bare repo.
+- Git LFS (never fails without git-lfs): `RepoInfo.lfs = { installed, trackedPatterns }` or null
+  when the repo does not use LFS. `FileChange.lfs` (Status, CommitDetail, Compare) from `git
+  check-attr filter`; `FileDiff.lfs` when the hunks are pointer texts. `Blob` (unless `raw`)
+  replaces a pointer by the real content, from the local object store (`lfs.storage` or
+  `<common dir>/lfs/objects`) or `git lfs smudge` when installed, capped by `maxBytes`, and adds
+  `lfs: { oid, size, smudged }`. `LfsLocks` → `LfsLocks { locks: [LfsLockInfo { id, path, owner?,
+  lockedAt?, ours? }] }`, `LfsLock { path }`, `LfsUnlock { path, force }`: NotFound without
+  git-lfs or when the LFS endpoint (lfs.url, `.lfsconfig`, the remote's lfsurl/url) is not an
+  http(s)/ssh server.
+- Signing: `Commit.sign` null = repo config, true = `-S`, false = `--no-gpg-sign`. Git runs in its
+  own session without a controlling terminal, so a key needing a passphrase fails instead of
+  hanging; the error's first line starts with "signing failed". `CommitDetail.signature = {
+  status: good|untrusted|bad|unknownKey|expired|revoked|none, signer?, key? }` from `%G?/%GS/%GK`
+  (no git run for unsigned commits).
+- Merge editor: `Blob` revs `:1`/`:2`/`:3` = base/ours/theirs of a conflicted path (NotFound when
+  that stage is absent). `WriteFile { path, contentBase64, stage }` → `Done`: inside the work tree
+  only (no `..`, no `.git`, no symlink on the way or at the file), temp file + rename, the old
+  mode kept, `git add` when `stage`.
+- Gitflow with plain git: `FlowConfig` → `FlowConfig { config: { main, develop, prefixes: {
+  feature, release, hotfix, versionTag }, source: strata|gitflow }? }` (`strata.flow.*`, else
+  git-flow's `gitflow.*`). `FlowInit { main, develop, prefixes }` stores `strata.flow.*` and
+  creates develop from main. `FlowStart { kind: feature|release|hotfix, name, base? }` checks out
+  `<prefix><name>` from develop (hotfix: main). `FlowFinish { kind, name, tagMessage?,
+  deleteBranch }`: feature → `merge --no-ff` into develop; release/hotfix → into main, annotated
+  tag `<versionTag><name>`, then into develop; ends on develop. Clean work tree needed; steps
+  already done are skipped, so after a Conflict: resolve, commit, finish again. Start and a
+  completed finish are journaled (`flowStart`, `flowFinish`): undo restores the deleted branch,
+  switches back to it, moves main/develop back and deletes the tag.
 
 ### Undo / redo (protocol)
 
 - `UndoInfo` → `Undo { undo: UndoEntry?, redo: UndoEntry? }`, where `UndoEntry { id, label, kind,
   time, detail?, blocked? }`. `kind`: commit, amend, checkout, createBranch, deleteBranch,
   renameBranch, reset, merge, cherryPick, revert, rebase, interactiveRebase, stashDrop, createTag,
-  deleteTag. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
+  deleteTag, flowStart, flowFinish. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
   The UI re-asks after each mutation and on `RefsChanged`.
 - `Undo { id }` / `Redo { id }` → `Done`. `id` must be the top entry (else Conflict).
 - Journal: per repository, in memory and in `<git dir>/strata-undo.json` (survives reconnects),
@@ -98,8 +155,18 @@ scripts/          build helpers (server musl build runs inside WSL)
 
 ## Connection (app backend)
 
-- Uses the system `ssh.exe` (C:\Windows\System32\OpenSSH\ssh.exe), so `~/.ssh/config`,
-  ProxyJump, agents, keys all work exactly as in a terminal.
+- Uses the system ssh, so `~/.ssh/config`, ProxyJump, agents, keys all work exactly as in
+  a terminal. Windows: `%SystemRoot%\System32\OpenSSH\ssh.exe`; macOS/Linux: `/usr/bin/ssh`;
+  then `ssh` on PATH, then `/usr/local/bin`, `/opt/homebrew/bin`, `/bin` (a macOS GUI app
+  gets a minimal PATH).
+- Child processes (Windows stays the primary platform):
+  - Windows: no console window; ssh and everything it starts (askpass, ProxyCommand) sit in a
+    job object with kill-on-close, terminated once ssh exits and when the app dies.
+  - macOS/Linux: ssh runs `setsid` (its own session and process group, no controlling tty, so
+    it always asks through askpass); killing the group replaces the job. Linux also sets
+    `PR_SET_PDEATHSIG` = SIGKILL, with all helpers forked by one long-lived thread (the signal
+    follows the forking thread). macOS has no equivalent: the exit hook and the job's drop kill
+    the group, and on a crash ssh still gets stdin EOF.
 - One ssh process per connected host does everything: version check, upload when
   missing, then `exec strata serve`. Bootstrap script (sent as the remote command):
 
@@ -137,9 +204,62 @@ scripts/          build helpers (server musl build runs inside WSL)
 - Prompts (host key, password, OTP, passphrase) go through `SSH_ASKPASS` with
   `SSH_ASKPASS_REQUIRE=force`: the askpass program is the app's own exe in askpass
   mode; it relays the prompt to the running app over a loopback socket guarded by a
-  random token, the UI shows a dialog, the answer is printed to stdout.
+  random token, the UI shows a dialog, the answer is printed to stdout. `DISPLAY` is set
+  (to a dummy) only on Windows; on macOS/Linux `force` doesn't need it (OpenSSH ≥ 8.4).
 - Hosts list: parse `~/.ssh/config` `Host` entries without wildcards. Also allow a
   free-form target `user@host[:port]`.
+
+### Agentless mode (app backend)
+
+For servers where uploading a program is forbidden or cannot work. The server needs only
+`sh` and `git`; Strata is slower there but the UI is the same. Code: `app/src-tauri/src/agentless/`.
+
+- Per-host setting, sent as `connect { mode }`: `agent` (upload `strata serve`, failures are
+  errors), `agentless` (never upload) or `auto` (default: try the agent, fall back in the same
+  ssh session, so there is one login and one OTP). In auto the bootstrap above falls back,
+  printing `STRATA_AGENTLESS <reason>`, when the version directory cannot be created (`mkdir`),
+  the upload cannot be written (`write`; the rest of the upload is drained first), there is no
+  checksum tool (`nosum`), the app has no binary for the server's OS/CPU (it answers
+  `STRATA_NEED` with `agentless` instead of a size: `noarch`), installing fails (`install`), or
+  the binary does not run (`strata --version` fails: noexec home, exec policy; `noexec`). A
+  checksum mismatch stays an error. Agentless mode runs `echo STRATA_AGENTLESS chosen`.
+- After `STRATA_AGENTLESS` the app writes `<length>\n<script>`: one line of POSIX sh, a
+  request loop (`agentless/script.rs`) that prints `STRATA_SH 1 <os> <arch> <git --version>`
+  when ready (`STRATA_SH_FAIL git|tmp` when it cannot run). Sending it on stdin keeps the
+  command line short; it is the app's own code, like the agent binary.
+- Loop protocol, one request at a time: `Q <op> <nargs> <payload bytes>\n`, then one line per
+  argument (`=text` for printable ASCII without `\`, else `%` + `printf %b` escapes: `\\`,
+  `\0ooo`), then the payload as the op's stdin (patches, commit and tag messages). Answer:
+  `R <rc> <stdout bytes> <stderr bytes>\n` + both outputs. Streaming ops (commit, merge,
+  cherry-pick/revert, rebase, continue/abort, fetch, pull, push, clone) send `P <n>\n<bytes>`
+  chunks of stderr every 0.2 s and `D\n`; the app answers `C\n` (cancel: the git process is
+  sent SIGTERM) or `J\n`, then gets an `E` line shaped like `R`. A commit is cancelled after
+  10 minutes (a hook waiting for input).
+- Safety: opcodes map, through a `case` over literal names, to fixed command lines. Request
+  data only ever reaches them as positional parameters expanded inside double quotes; the
+  loop never uses `eval`, globbing is off, and paths are passed after `--` (as
+  `:(literal)` pathspecs). Revisions and names git could read as options are refused by the
+  app first (same checks as `strata serve`). Tests fuzz the argument encoding and run hostile
+  file names, messages and ignore patterns through a live loop.
+- The app side (`agentless/engine.rs`) speaks the normal protocol to the session: `Hello`
+  has `serverVersion: "agentless"`, `pid: 0`, `arch` from `uname -m`; `RepoInfo.watchMode` is
+  `poll (agentless)`. The graph is laid out on the client from `git rev-list --parents
+  --timestamp` with the server's own code (`crates/graph-core`), so pages are identical to
+  agent mode (a live test compares git.git pages); author lines are fetched per page, all
+  messages once on the first Search. Requests run one at a time; a Ping during a long one is
+  answered locally.
+- On the server the loop keeps one private temporary directory (`mktemp -d`, mode 700) for
+  op outputs and patches, removed when the session ends. Strata itself writes nothing else there.
+- Live updates: while idle, every 3 s (at most 10% of the time: slow repos back off up to
+  60 s, and after every mutation) one `poll` op returns the refs snapshot, `git status
+  --porcelain=v2`, `git diff --numstat` and the index checksum: changed refs rebuild the graph
+  (`RefsChanged`), a changed index sends `IndexChanged`, changed status or line counts send
+  `WorkTreeChanged` with up to 20 paths. An edit that keeps a file's line counts is not seen.
+- Not available (BadRequest "not available in agentless mode"): interactive rebase plans,
+  undo/redo (`UndoInfo` answers no entries), worktrees, submodule and LFS commands, gitflow,
+  `WriteFile`. Untracked files show no line counts; `Blob` does not smudge LFS pointers.
+- Measured on git.git (83k commits, WSL test server, debug build): agent open + first page
+  0.65 s, agentless 1.83 s (connect about 0.25 s in both).
 
 ## Bridge: Tauri commands and events (app/src-tauri ⇄ app/src)
 
@@ -150,7 +270,7 @@ Commands (`invoke`):
 | command | args | returns |
 |---|---|---|
 | `list_hosts` | – | `HostEntry[]` = `{ alias, hostname?, user?, port?, proxyJump? }` |
-| `connect` | `{ target: string }` (alias or user@host:port) | `{ sessionId: string, hello: ServerMsg(hello) }` |
+| `connect` | `{ target: string, mode?: "agent" \| "agentless" \| "auto" }` (alias or user@host:port; mode defaults to `auto`, see Agentless mode) | `{ sessionId: string, hello: ServerMsg(hello) }` (`hello.serverVersion` is `"agentless"` when the session runs without the server binary) |
 | `disconnect` | `{ sessionId }` | – |
 | `rpc` | `{ sessionId, req: Request, clientId?: string }` | `Response` (rejects with `RpcError` JSON; code `disconnected` when the session is gone) |
 | `cancel` | `{ sessionId, clientId }` (or `requestId`) | – |
@@ -160,6 +280,12 @@ Commands (`invoke`):
 | `install_update` | – | – (relaunches) |
 | `answer_prompt` | `{ promptId, answer: string \| null }` (null = cancel) | – |
 | `window_control` | `{ action: "minimize" \| "toggleMaximize" \| "close" }` | – |
+| `platform` | – | `{ os: "windows" \| "macos" \| "linux", arch, titleBar: "custom" \| "overlay", trafficLightInset: number }` |
+| `terminal_open` | `{ target, cwd, cols, rows }` | `{ terminalId }` (see Terminal) |
+| `terminal_write` | `{ terminalId, data }` (base64) | – |
+| `terminal_resize` | `{ terminalId, cols, rows }` | – |
+| `terminal_close` | `{ terminalId }` | – (idempotent) |
+| `forge_*` | see Forge integration | rejects with `ForgeError` `{ code, message, detail?, retryAfter? }` |
 
 `rpc` with a streaming request (fetch/pull/push/merge) resolves when git finishes;
 progress lines arrive as events meanwhile.
@@ -174,8 +300,102 @@ Events (`listen`):
 | `strata://prompt-closed` | `{ promptId }` |
 | `strata://update-progress` | `{ downloaded, total?, done }` |
 | `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` |
+| `strata://terminal` | `{ terminalId, data: string }` (base64 output) or `{ terminalId, exit: { code: number \| null } }` |
 
 Connect rejections and `closed` details are strings shaped `headline\n\ndetails`: the UI shows the headline and puts the rest under 자세히.
+
+### Window chrome per platform
+
+`platform` tells the UI what to draw. Windows and Linux: no OS decorations, the UI draws its
+title bar, a drag region and minimize/maximize/close (`window_control`) — `titleBar: "custom"`.
+macOS (`tauri.macos.conf.json`): `titleBarStyle: Overlay` with a hidden title, so the OS draws
+the traffic lights over the page's top-left corner — `titleBar: "overlay"`; the UI draws no window
+buttons, keeps `trafficLightInset` px free at the left of its top bar and keeps that bar a drag
+region (`data-tauri-drag-region`). Linux bundles come from `tauri.linux.conf.json` (deb, AppImage).
+Browser shortcuts: WebView2 binds Ctrl+P/F5/Ctrl+F…, so Windows release builds turn them off;
+WebKitGTK and WKWebView bind none of these without an app menu.
+
+### Terminal
+
+An interactive login shell on the repo's host, in the repo folder: a second ssh process per
+terminal inside a pseudo terminal (ConPTY on Windows, a pty on macOS/Linux, via `portable-pty`).
+
+- Command: `ssh -tt -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=15
+  -o RemoteCommand=none -o ClearAllForwardings=yes -o ForwardX11=no [-p port] -- <dest>
+  "sh -c 'cd -- <dir>; exec \"${SHELL:-/bin/sh}\" -l'"`, `TERM=xterm-256color`. The rest of
+  the user's ssh config applies as in their own terminal (agent forwarding included).
+- `<dir>`: a double-quoted word; plain paths as they are (`~`/`~/x` start at `$HOME`),
+  anything else as `"$(printf "\ooo…")"` octal escapes, so the script never holds a single
+  quote or a backslash-escape that the login shell (bash, zsh, fish, csh) would read inside
+  the outer quotes. Newline, CR and NUL are refused. A folder that can't be entered leaves the
+  shell in the login directory (sh prints why); an empty `cwd` opens the login directory.
+- Prompts go through the askpass relay like connections (`strata://prompt`,
+  `sessionTarget` = the target); cancelling one closes the terminal.
+- `terminal_open` resolves once ssh is started, not logged in: login errors appear as output,
+  followed by `exit`. `terminal_write` is a non-async command (runs in call order) that only
+  queues bytes for a writer thread; at most 1 MB per call. `cols`/`rows` are clamped to 1–1000.
+- Output: raw bytes, batched (whatever arrives within 8 ms of the first chunk, at most 256 KB)
+  and base64-encoded, so UTF-8 split across reads arrives intact: feed the decoded bytes to
+  xterm.js (`term.write(Uint8Array)`). Escape sequences are passed through as is; xterm.js
+  answers terminal queries itself via `onData` → `terminal_write`. Exception: ConPTY's first
+  cursor-position query (`ESC[6n`) is answered by the backend and not forwarded.
+- `exit` is the last event for a terminal: `code` is the shell's exit status, or null when the
+  terminal was closed (`terminal_close`) or killed by a signal. The id is gone afterwards
+  (`terminal_write`/`terminal_resize` then reject).
+- Lifetime: Windows: job object (kill-on-close). macOS/Linux: ssh leads its pty session;
+  closing kills the process group, and if the app dies the pty master closes and the kernel
+  hangs up the session. All terminals are closed on page reload and app exit.
+- UI side (to do, xterm.js): listen to `strata://terminal` before `terminal_open` (or buffer
+  by id) so no output is lost; send `onData` as base64 UTF-8 and `onBinary` as base64 bytes;
+  call `terminal_resize` from the fit addon; on tab close call `terminal_close`.
+
+## Forge integration (pull/merge requests, issues)
+
+Opt-in: no request until the user connects an account (설정 → 계정). Backend module
+`app/src-tauri/src/forge` (reqwest + rustls, OS trust store, system proxy); UI `app/src/forge`.
+Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`), `gitlab`
+(`<base>/api/v4`, relative URL roots work), `gitea` (Gitea and Forgejo, `<base>/api/v1`).
+
+- Accounts: `{ id, kind, baseUrl, login, hosts[] }` in `<app config>/forge-accounts.json`; the
+  token only in the OS credential store (`keyring`, service `strata-forge`, user = account id).
+  `hosts` are extra remote host names (ssh aliases) that mean the account's server.
+- Base URLs: https only (http just for loopback); no user info, query or fragment.
+- Remote matching (no network): scp-like, `ssh://`, `https://` and `git://` URLs; host =
+  the account's host, its public aliases (ssh.github.com, altssh.gitlab.com) or a mapped host;
+  path `owner/repo` (GitLab: any depth), a GitLab relative URL root is dropped from https URLs.
+- HTTP: 10 s connect / 30 s total timeouts, 8 MB body cap, redirects and `Link: rel="next"`
+  pages followed only on the same origin, up to 4 pages of 50. Rate limits (429, or 403 with
+  remaining 0): a reset within 2 s is waited out once, otherwise `rateLimited` with
+  `retryAfter` seconds. GET retried once on 502–504. Server error text goes to `detail` with
+  the token scrubbed.
+- Lists fetch CI state only for the first 10 open items (GitHub: check runs + statuses;
+  GitLab: the MR's head pipeline; Gitea: combined commit status).
+
+| command | args | returns |
+|---|---|---|
+| `forge_accounts` | – | `Account[]` |
+| `forge_add_account` | `{ kind, baseUrl, token, hosts? }` | `Account` (token checked with `GET /user`; same kind + server replaces the token) |
+| `forge_remove_account` | `{ id }` | – (deletes the stored token) |
+| `forge_set_account_hosts` | `{ id, hosts }` | `Account` |
+| `forge_detect` | `{ remotes: [{ name, url }] }` | `[{ name, url, host, kind?, accountId?, repo?, webUrl? }]` (no network) |
+| `forge_list_prs` | `{ remoteUrl, prState?: "open" \| "closed" \| "all" }` | `{ items: PrSummary[], truncated }` |
+| `forge_pr_detail` | `{ remoteUrl, number }` | `PrDetail`: summary + `body` (markdown source), `review`, `checkList`, `commentCount`, sizes, `mergeable`, `headRepo` |
+| `forge_create_pr` | `{ remoteUrl, headRemoteUrl?, head, base, title, body, draft }` | `PrSummary` (GitLab drafts: `Draft:` title; Gitea: `WIP:`; forks: `owner:branch` / `target_project_id`) |
+| `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
+| `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, remoteBranch, branch }` |
+
+Checkout uses the server's existing requests only: `AddRemote` (when the PR comes from a fork
+with no remote yet; same scheme as the base remote), `Fetch { remote }`, then
+`CreateBranch { name, start: remoteBranch, checkout: true }`. `refspec` (`pull/N/head`,
+`merge-requests/N/head`) is informational: `Fetch` takes no refspec, so a PR whose source repo
+was deleted cannot be checked out.
+
+UI: sidebar section "Pull Request" ("Merge Request" on GitLab) after Stash, with CI dots and a
+read-only issues group; a detail view over the graph pane (markdown rendered as React text with
+basic formatting, never HTML; links open after a confirm); "PR 만들기" from the section, a local
+branch's menu and the toast after Push (title and body from the branch's last commit). The
+example repo never uses it. The browser/test mock is `app/src/bridge/mock/forge.ts`
+(`#demo=forge`, `#demo=forge-detail`, `#demo=accounts`).
 
 ## UI (v1)
 
@@ -201,8 +421,10 @@ Copy: Korean, short and plain. Git verbs stay English (Fetch, Pull, Push, Stash)
 
 ## Out of scope for v1
 
-File explorer, code editing, PR/issue integration, terminal, interactive rebase,
-conflict editor, blame, submodules/LFS, agentless mode, macOS/Linux clients.
+File explorer, code editing, interactive rebase,
+conflict editor, blame, submodules/LFS, agentless mode.
+(Added since: built-in terminal (backend; xterm.js UI pending), macOS/Linux desktop builds,
+opt-in PR/MR and issue integration, agentless mode (backend; per-host setting UI pending).)
 
 ## Test environment
 
@@ -213,3 +435,13 @@ building the server: `scripts/build-server.sh [--arch x86_64|aarch64|all]` runs
 `CARGO_TARGET_DIR=/root/strata-target` (aarch64 with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`).
 WSL also has `qemu-user-static` with binfmt, so the aarch64 binary runs directly; tests:
 `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static cargo test -p strata-server --target aarch64-unknown-linux-musl`.
+
+The Linux desktop app builds in the same WSL (WebKitGTK 4.1 dev packages, Node 22):
+`CARGO_TARGET_DIR=/root/strata-target-app cargo build -p strata-app` (and `--example smoke`);
+bundles from a copy of the repo with its own Linux `node_modules`:
+`cd app && npx tauri build --bundles deb,appimage`. The WSL `root` user has no key for
+`dev@localhost:2222`, so the Linux smoke runs against the real app code with `--ssh` pointing
+at a stand-in that runs the remote command locally and asks one password through
+`SSH_ASKPASS`; add a key for root to test against the real sshd. Terminal smoke (Windows):
+`smoke --scenario terminal --repo <dir>` opens a shell there, echoes, resizes (`stty size`)
+and exits with a code.

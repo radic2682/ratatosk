@@ -1,0 +1,9 @@
+[package]
+name = "strata-graph-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Commit ordering and graph lane layout for Strata (no I/O)"
+
+[dependencies]
+strata-protocol.workspace = true

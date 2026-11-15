@@ -4,10 +4,14 @@
 
 #[macro_use]
 pub mod i18n;
+pub mod agentless;
 pub mod askpass;
 pub mod diagnostics;
+pub mod forge;
 pub mod hosts;
+pub mod platform;
 pub mod session;
+pub mod terminal;
 pub mod update;
 pub mod vscode;
 
@@ -190,7 +194,14 @@ async fn connect<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     target: String,
+    mode: Option<String>,
 ) -> Result<ConnectResult, String> {
+    // "agent" | "agentless" | "auto" (default); anything else is refused
+    let mode = match mode.as_deref() {
+        None => agentless::ConnectMode::default(),
+        Some(m) => agentless::ConnectMode::parse(m)
+            .ok_or_else(|| generic_connect_error(format!("unknown connect mode {m:?}")))?,
+    };
     let askpass = state.askpass(&app);
     let askpass_env = match &askpass {
         Some(a) => Some(a.env().map_err(generic_connect_error)?),
@@ -206,6 +217,7 @@ async fn connect<R: Runtime>(
     opts.askpass_server = askpass;
     opts.extra_ssh_args = state.opts.extra_ssh_args.clone();
     opts.attempt = Some(attempt);
+    opts.mode = mode;
     if let Some(v) = &state.opts.server_version {
         opts.version = v.clone();
     }
@@ -304,6 +316,7 @@ async fn cancel(
 #[tauri::command]
 async fn answer_prompt(
     state: State<'_, AppState>,
+    terminals: State<'_, terminal::Terminals>,
     prompt_id: String,
     answer: Option<String>,
 ) -> Result<(), String> {
@@ -321,6 +334,8 @@ async fn answer_prompt(
             if let Some(at) = attempt {
                 log::info!("session {session}: prompt cancelled, stopping the connect");
                 at.cancel();
+            } else {
+                terminals.close_for_cancelled_prompt(&session);
             }
         }
     }
@@ -419,6 +434,9 @@ fn prepare_exit<R: Runtime>(app: &AppHandle<R>) {
         }
         shutdown_sessions(&state.sessions);
     }
+    if let Some(t) = app.try_state::<terminal::Terminals>() {
+        t.close_all();
+    }
     if app.try_state::<WindowStatePlugin>().is_some() {
         use tauri_plugin_window_state::{AppHandleExt, StateFlags};
         if let Err(e) =
@@ -500,6 +518,12 @@ fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
                         log::info!("page load: closed {n} session(s) left from the previous page");
                     }
                 }
+                if let Some(t) = webview.try_state::<terminal::Terminals>() {
+                    let n = t.close_all();
+                    if n > 0 {
+                        log::info!("page load: closed {n} terminal(s) left from the previous page");
+                    }
+                }
             }
         })
         .build()
@@ -531,6 +555,9 @@ pub fn configure<R: Runtime>(
             askpass: Mutex::new(None),
             opts,
         })
+        .manage(terminal::Terminals::default())
+        // PR/MR and issue integration: opt-in, idle until an account is connected.
+        .manage(forge::ForgeState::default())
         .invoke_handler(tauri::generate_handler![
             list_hosts,
             connect,
@@ -543,7 +570,22 @@ pub fn configure<R: Runtime>(
             diagnostics,
             check_update,
             install_update,
-            open_in_vscode
+            open_in_vscode,
+            platform::platform,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
+            forge::forge_accounts,
+            forge::forge_add_account,
+            forge::forge_remove_account,
+            forge::forge_set_account_hosts,
+            forge::forge_detect,
+            forge::forge_list_prs,
+            forge::forge_pr_detail,
+            forge::forge_create_pr,
+            forge::forge_list_issues,
+            forge::forge_checkout_pr
         ])
 }
 

@@ -9,7 +9,8 @@
 //!   --answer A        auto-answer every askpass prompt with A ("-" = cancel,
 //!                     "never" = leave it open);
 //!                     without it, prompts are read from stdin
-//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many
+//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal
+//!                     (terminal: open a shell in --repo or ~, echo, resize, exit)
 //!   --ssh PATH        ssh executable override
 //!   --cancel-connect-after S  cancel the connect attempt after S seconds
 //!   --print-bootstrap V  print the remote bootstrap command for version V and exit
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use strata_app_lib::askpass::{self, Askpass};
 use strata_app_lib::session::{self, ConnectOptions, ConnectionEvent, SessionSink};
+use strata_app_lib::terminal::{self, Terminal, TerminalSink};
 use strata_protocol::{Event, Request};
 
 struct PrintSink;
@@ -146,6 +148,20 @@ fn main() {
     opts.askpass_server = Some(ap.clone());
     opts.extra_ssh_args = ssh_opts;
     opts.ssh_path = ssh;
+
+    if scenario == "terminal" {
+        let token = ap.register_attempt("smoke-terminal");
+        let topts = terminal::OpenOptions {
+            target: target.clone(),
+            cwd: repo.clone().unwrap_or_else(|| "~".into()),
+            cols: 100,
+            rows: 30,
+            askpass: opts.askpass.clone().map(|e| (e, token)),
+            extra_ssh_args: opts.extra_ssh_args.clone(),
+            ssh_path: opts.ssh_path.clone(),
+        };
+        std::process::exit(run_terminal(topts));
+    }
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     let t0 = Instant::now();
@@ -311,4 +327,96 @@ fn main() {
         t.elapsed(),
         s.is_closed()
     );
+}
+
+/// Collects terminal output for the terminal scenario.
+#[derive(Default)]
+struct TermSink {
+    out: std::sync::Mutex<Vec<u8>>,
+    exit: std::sync::Mutex<Option<Option<i32>>>,
+    batches: std::sync::atomic::AtomicUsize,
+}
+
+impl TerminalSink for TermSink {
+    fn data(&self, _id: &str, bytes: &[u8]) {
+        self.batches
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.out.lock().unwrap().extend_from_slice(bytes);
+    }
+    fn exit(&self, id: &str, code: Option<i32>) {
+        println!(
+            "[event] strata://terminal {}",
+            serde_json::to_string(&terminal::TerminalEvent::exit(id, code)).unwrap()
+        );
+        *self.exit.lock().unwrap() = Some(code);
+    }
+}
+
+impl TermSink {
+    fn wait(&self, what: &str, secs: u64) -> bool {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if String::from_utf8_lossy(&self.out.lock().unwrap()).contains(what) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+}
+
+fn run_terminal(opts: terminal::OpenOptions) -> i32 {
+    let sink = Arc::new(TermSink::default());
+    let cmd = match terminal::ssh_command("smoke-terminal", &opts) {
+        Ok(c) => c,
+        Err(e) => {
+            println!("TERMINAL FAILED: {e}");
+            return 1;
+        }
+    };
+    println!(
+        "remote command: {}",
+        terminal::remote_command(&opts.cwd).unwrap()
+    );
+    let t0 = Instant::now();
+    let t = Terminal::spawn(
+        "smoke-terminal".into(),
+        cmd,
+        opts.cols,
+        opts.rows,
+        sink.clone(),
+        Box::new(|| println!("[sink] terminal ended")),
+    )
+    .expect("spawn terminal");
+    let mut ok = true;
+    let mut check = |label: &str, good: bool| {
+        println!("{} {label}", if good { "PASS" } else { "FAIL" });
+        ok &= good;
+    };
+    t.write(b"echo strata-$((40+2)) in $(pwd)\r".to_vec())
+        .unwrap();
+    check("echo", sink.wait("strata-42 in", 20));
+    println!("  first output after {:?}", t0.elapsed());
+    t.resize(132, 43).unwrap();
+    t.write(b"stty size\r".to_vec()).unwrap();
+    check("resize (stty size = 43 132)", sink.wait("43 132", 10));
+    t.write(b"exit 7\r".to_vec()).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while sink.exit.lock().unwrap().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let exit = *sink.exit.lock().unwrap();
+    check("exit code 7", exit == Some(Some(7)));
+    let out = String::from_utf8_lossy(&sink.out.lock().unwrap()).to_string();
+    println!(
+        "--- output ({} bytes in {} batches) ---\n{}\n---",
+        out.len(),
+        sink.batches.load(std::sync::atomic::Ordering::SeqCst),
+        out.escape_debug()
+    );
+    if ok {
+        0
+    } else {
+        1
+    }
 }

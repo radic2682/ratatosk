@@ -1,7 +1,7 @@
-// 설정 dialog (lazy chunk): 일반, 그래프, 커밋, 정보. Opened from the quick menu, the palette
+// 설정 dialog (lazy chunk): 일반, 그래프, 커밋, 계정, 정보. Opened from the quick menu, the palette
 // and Ctrl+,. Every control applies at once; there is no save button.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { GitCommitHorizontal, Info, SlidersHorizontal, Waypoints } from "lucide-react";
+import { GitCommitHorizontal, Info, KeyRound, SlidersHorizontal, Waypoints } from "lucide-react";
 import { bridge, type UpdateInfo } from "../bridge";
 import { usePrefs, setPref, type DateFormat } from "../core/prefs";
 import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
@@ -13,6 +13,7 @@ import { Select } from "../ui/Select";
 import type { ThemePref } from "../ui/theme";
 import { cx } from "../ui/util";
 import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
+import { AccountsSettings } from "../forge/AccountsSettings";
 import { AboutBody } from "./About";
 import type { SettingsSection } from "./appEvents";
 import { pullLabels } from "./settingsText";
@@ -66,6 +67,7 @@ export function SettingsDialog({
     { id: "general", label: t("일반"), icon: <SlidersHorizontal size={14} /> },
     { id: "graph", label: t("그래프"), icon: <Waypoints size={14} /> },
     { id: "commit", label: t("커밋"), icon: <GitCommitHorizontal size={14} /> },
+    { id: "accounts", label: t("계정"), icon: <KeyRound size={14} /> },
     { id: "about", label: t("정보"), icon: <Info size={14} /> },
   ];
   const sys = t("시스템 설정");
@@ -179,6 +181,8 @@ export function SettingsDialog({
         <Switch id="set-signoff" label={t("Signed-off-by 붙이기")} checked={prefs.signOff} onChange={(v) => setPref("signOff", v)} />
       </Row>
     );
+  } else if (section === "accounts") {
+    body = <AccountsSettings />;
   } else {
     body = <AboutBody onUpdate={onUpdate} />;
   }

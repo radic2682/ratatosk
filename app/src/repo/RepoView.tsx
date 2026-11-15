@@ -56,6 +56,7 @@ import { Sidebar } from "./Sidebar";
 import type { Side } from "./SideView";
 import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
+import { useForge } from "../forge/useForge";
 
 // Loaded on demand; prefetched when the browser is idle after a repo opens.
 const loadPalette = () => import("./Palette");
@@ -282,7 +283,7 @@ export function RepoView({
     const other = branch !== null && branch !== headBranch ? branch : null;
     const upstream = other ? refs?.local.find((b) => b.name === other)?.upstream : status?.upstream;
     const name = other ?? headBranch ?? "HEAD";
-    return run({ type: "push", force, setUpstream: !upstream, tags, branch: other }, force ? t("강제 Push하지 못했습니다") : t("Push하지 못했습니다"), {
+    const pushed = run({ type: "push", force, setUpstream: !upstream, tags, branch: other }, force ? t("강제 Push하지 못했습니다") : t("Push하지 못했습니다"), {
       label: "Push",
       onError: (err) => {
         // Rejected as non-fast-forward: offer --force-with-lease with a warning.
@@ -299,9 +300,29 @@ export function RepoView({
         return true;
       },
     });
+    void pushed.then((ok) => ok && !force && forgeUi.afterPush(name));
+    return pushed;
   };
   /** Remote that owns a remote-tracking branch (remote names may contain "/"). */
   const remoteOf = (b: Branch) => refs?.remotes.find((r) => r.branches.some((x) => x.name === b.name))?.name ?? null;
+
+  // ───────────── forge: pull/merge requests, issues (src/forge) ─────────────
+  // Opt-in: idle until an account serves this repo's remote; never for the example repo.
+  const forgeUi = useForge({
+    enabled: !isExample,
+    offline,
+    sessionId,
+    remotes: refs?.remotes ?? null,
+    local: refs?.local ?? [],
+    headBranch: headBranch ?? null,
+    run,
+    open,
+    toast: api.toast,
+    setError: api.setError,
+    menu,
+    push: (b) => (b === headBranch ? pushNow() : pushNow(false, b)),
+  });
+  // ───────────── end forge ─────────────
 
   const op = (kind: "fetch" | "pull" | "push") => void (kind === "fetch" ? fetchNow() : kind === "pull" ? pullNow() : pushNow());
 
@@ -729,6 +750,7 @@ export function RepoView({
           { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => renameBranch(b.name) },
           { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline || isCur, tip: isCur ? t("현재 브랜치는 지울 수 없습니다") : undefined, onSelect: () => deleteBranch(b.name) },
         ];
+    items.push(...forgeUi.branchItems(b, remote));
     items.push({ kind: "sep" });
     items.push({
       label: hidden ? t("그래프에 다시 보이기") : t("그래프에서 숨기기"),
@@ -1018,6 +1040,7 @@ export function RepoView({
         hidden={filter.hidden}
         solo={filter.solo}
         onClearFilter={clearFilter}
+        forgeSection={forgeUi.section}
         offline={offline}
       />
       <Splitter
@@ -1114,6 +1137,7 @@ export function RepoView({
             {side?.kind === "history" && <HistoryView sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "blame" && <BlameView sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "compare" && <CompareView sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
+            {forgeUi.overlay}
             </Suspense>
           </div>
           <Splitter

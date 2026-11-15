@@ -38,6 +38,7 @@ Thank you for helping. Strata is in alpha, so small, focused changes with the ch
 
 ```
 crates/protocol   the wire contract (Rust): the source of truth for every message
+crates/graph-core commit ordering and graph lane layout (no I/O), shared by the server and the app's agentless mode
 crates/server     the `strata` binary; `strata serve` runs on the remote host
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap and upload, askpass, bridge
 app/src           React + TypeScript interface; app/src/protocol.ts mirrors crates/protocol

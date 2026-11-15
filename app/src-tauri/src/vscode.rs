@@ -24,6 +24,7 @@ fn msg_not_installed() -> String {
 
 /// Install directories to look at: next to a `code` found on PATH, then the
 /// per-user and per-machine default locations.
+#[cfg(windows)]
 fn candidate_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
@@ -91,6 +92,34 @@ pub fn cli_js_from_code_cmd(cmd: &str) -> Option<String> {
     Some(rel.to_string())
 }
 
+/// macOS/Linux: the `code` launcher is a shell script with a shebang, so it is
+/// run directly. PATH first, then the standard install locations.
+#[cfg(not(windows))]
+pub fn find_install() -> Option<Install> {
+    let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).map(|d| d.join("code")).collect())
+        .unwrap_or_default();
+    let app = "Visual Studio Code.app/Contents/Resources/app/bin/code";
+    candidates.push(Path::new("/Applications").join(app));
+    if let Some(h) = crate::hosts::home_dir() {
+        candidates.push(h.join("Applications").join(app));
+    }
+    for p in [
+        "/usr/local/bin/code",
+        "/opt/homebrew/bin/code",
+        "/usr/bin/code",
+        "/snap/bin/code",
+        "/usr/share/code/bin/code",
+    ] {
+        candidates.push(PathBuf::from(p));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|exe| Install { exe, cli_js: None })
+}
+
+#[cfg(windows)]
 pub fn find_install() -> Option<Install> {
     candidate_dirs().into_iter().find_map(|dir| {
         let exe = dir.join("Code.exe");

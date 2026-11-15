@@ -624,6 +624,7 @@ pub fn build_graph(
             remotes: vec![],
             tags: vec![],
             stashes: vec![],
+            submodules: vec![],
         },
         snapshot: snap.clone(),
         filter: filter.clone(),
@@ -804,6 +805,7 @@ fn make_refs(g: &Graph, repo: &gix::Repository, snap: &RefSnapshot) -> Refs {
         remotes,
         tags: tags.into_iter().map(|(_, t)| t).collect(),
         stashes: snap.stashes.clone(),
+        submodules: Vec::new(),
     }
 }
 
@@ -844,6 +846,8 @@ pub fn parse_raw_numstat(data: &[u8]) -> Vec<FileChange> {
                 kind,
                 added: None,
                 removed: None,
+                lfs: false,
+                submodule: None,
             });
         } else {
             let mut parts = rec.splitn(3, |&b| b == b'\t');
@@ -885,6 +889,8 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
     let author = c.author().map_err(internal)?;
     let committer = c.committer().map_err(internal)?;
     let parents: Vec<String> = c.parents().map(|p| p.to_string()).collect();
+    let signed = c.extra_headers().find("gpgsig").is_some()
+        || c.extra_headers().find("gpgsig-sha256").is_some();
     let mut message = c.message.to_str_lossy().into_owned();
     while message.ends_with('\n') {
         message.pop();
@@ -928,6 +934,7 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
         commit_time: committer.seconds(),
         message,
         files,
+        signature: crate::sign::signature(root, &id.to_string(), signed),
     })
 }
 

@@ -39,7 +39,7 @@ Old versions can also be removed one by one from `~/.strata/bin/`. If Strata con
 
 Yes. The server binary makes no network connections of its own and opens no ports. Everything travels over the SSH connection from your PC. Only Fetch, Pull and Push contact a remote, and only when you click them: they run the server's own `git`, with the same remotes and credentials a terminal would use.
 
-Your PC also needs no internet access to work with servers. By default the only request Strata makes from your PC, apart from SSH, is the update check against GitHub. Profile photos from Gravatar are off by default; turning them on adds requests to gravatar.com.
+Your PC also needs no internet access to work with servers. By default the only request Strata makes from your PC, apart from SSH, is the update check against GitHub. Profile photos from Gravatar are off by default; turning them on adds requests to gravatar.com. Pull requests and issues are off until you connect an account; after that Strata talks to that account's server for repositories on it.
 
 ### My company does not allow uploading programs to servers
 
@@ -53,7 +53,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 
 When the file exists, Strata uses it and uploads nothing. The binary can also be built from source (`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`, or `aarch64-unknown-linux-musl` with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`) if your policy requires that.
 
-Version 1 has no agentless mode: Strata needs its server binary to read history and watch files. If no binary can be placed in the home folder at all, Strata cannot work on that server.
+If programs cannot be uploaded or run from the home folder (a policy, a `noexec` home folder, or a server Strata has no binary for), Strata switches to agentless mode on its own. It then uses only `sh` and `git` on the server, over the same SSH connection, and uploads nothing. A per-host setting picks agent, agentless or automatic (the default). Agentless mode is slower on large repositories because the graph is built on your PC, live updates come from a check every few seconds instead of watching files, and a few features are not available there: interactive rebase, undo and redo, worktrees, submodule and LFS commands, and gitflow.
 
 ### Does it run as root? Can it see other users' files?
 
@@ -82,6 +82,14 @@ Run `ssh <host>` in PowerShell with the same host. If that fails, Strata fails t
 ### Does Strata change my repositories?
 
 Only when you ask: staging, committing, switching branches, Fetch, Pull, Push and so on. Every change runs the server's own `git`, so hooks and configuration apply. Reading history and watching files does not write anything into the repository.
+
+### Can I see pull requests or merge requests?
+
+Yes, if you connect an account in **Settings > Accounts**: GitHub or GitHub Enterprise, GitLab or a self-managed GitLab, Gitea or Forgejo. Create a personal access token (the dialog links to the right page: scope `repo` on GitHub, `api` on GitLab, repository and issue access on Gitea/Forgejo) and paste it. Strata checks it once, then lists the open pull requests of repositories whose remote is on that server, with their CI state, and lets you read one, check it out as a local branch, create one and see open issues. If your remotes use an ssh alias instead of the server's name, add the alias under **Other host names**.
+
+### Where is the token stored?
+
+Only in the system credential store: Windows Credential Manager, the macOS Keychain or Secret Service on Linux. It is never written to a file or a log, and the interface never sees it after you submit it. Nothing is sent anywhere until you connect an account, and only to that account's server over HTTPS. Disconnecting deletes the stored token; revoke it on the server too if you no longer need it.
 
 ### Is it safe with a huge repository?
 

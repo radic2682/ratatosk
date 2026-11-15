@@ -82,6 +82,7 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 - **Conflicts:** a banner for a merge, rebase, cherry-pick or revert in progress, with continue, skip and abort, and "take ours" or "take theirs" per file.
 - **Sync:** Fetch (all remotes, prune), Pull (default, fast-forward only, merge or rebase), Push with progress and cancel, force push with lease after a rejected push, optional auto-fetch. Manage remotes and tags (annotated tags, push, delete on the remote).
 - **Stash:** with a message or only selected files; view, apply, pop, drop, clear.
+- **Pull requests (opt-in):** connect a GitHub (or GitHub Enterprise), GitLab (or self-managed GitLab) or Gitea/Forgejo account in Settings, Accounts to list open pull or merge requests with their CI state, read one, check it out as a local branch, create one from a branch or right after Push, and see open issues. Nothing goes over the network until you connect an account; tokens stay in the system credential store.
 - **Everywhere:** right-click menus, a command palette (`Ctrl+P`), keyboard shortcuts, "Open in VS Code" over Remote-SSH, copy the ssh command for a repository.
 - **First run:** a short tour of the screen, and a built-in example repository you can explore without a server (nothing goes over the network). Strata offers to reopen last session's tabs; each reconnects when you click it.
 - **Live updates:** changes made on the server outside Strata show up on their own, with a short notice of what changed.
@@ -119,7 +120,7 @@ Right-click works on graph rows, branches, remote branches, tags, stashes, remot
 ## Requirements
 
 - **Your PC:** Windows 10 or 11 (x64) with the built-in OpenSSH client (`C:\Windows\System32\OpenSSH\ssh.exe`; it is installed by default on current Windows versions, or under Settings > System > Optional features).
-- **The server:** Linux on x86_64 or ARM64 (aarch64) with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. The uploaded binary is checked with `sha256sum`, `shasum`, `openssl` or `busybox`, whichever the server has.
+- **The server:** Linux on x86_64 or ARM64 (aarch64) with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. The uploaded binary is checked with `sha256sum`, `shasum`, `openssl` or `busybox`, whichever the server has. Where nothing may be uploaded or run, agentless mode needs only `sh` and `git` (see the [FAQ](docs/FAQ.md)).
 
 macOS and Linux desktops, 32-bit ARM and non-Linux servers are not supported yet.
 
@@ -169,7 +170,7 @@ Releases are built on a Windows PC and uploaded with the GitHub CLI. The release
 
 ## Security and privacy
 
-Strata has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. Profile photos from Gravatar are off by default. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
+Strata has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. Profile photos from Gravatar are off by default. Pull request integration is off until you connect an account, and its tokens are kept only in the system credential store. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

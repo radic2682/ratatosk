@@ -1,6 +1,6 @@
 // App-wide requests from menus, the palette and shortcuts to the App root, which owns the
 // settings dialog, the tour and the tabs.
-export type SettingsSection = "general" | "graph" | "commit" | "about";
+export type SettingsSection = "general" | "graph" | "commit" | "accounts" | "about";
 
 export type AppRequest = { kind: "settings"; section?: SettingsSection } | { kind: "tour" } | { kind: "demo" };
 

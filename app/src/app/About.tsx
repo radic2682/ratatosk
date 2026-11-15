@@ -18,6 +18,8 @@ const NOTICES: [string, string][] = [
   ["notify", "CC0-1.0 / Artistic-2.0"],
   ["highlight.js", "BSD-3-Clause"],
   ["lowlight", "MIT"],
+  ["reqwest, rustls", "MIT / Apache-2.0 / ISC"],
+  ["keyring", "MIT / Apache-2.0"],
 ];
 
 /** Asks the update server; shows the update card when there is one. */

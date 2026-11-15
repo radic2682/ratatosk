@@ -900,6 +900,7 @@ fn unstage_in_repo_without_commits() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     c.event("RefsChanged after first commit", |e| {
         matches!(e, Event::RefsChanged { total: 1 })
@@ -945,7 +946,8 @@ fn discard_commit_amend_branches_checkout() {
             message: "  ".into(),
             amend: false,
             sign_off: false,
-            no_verify: false
+            no_verify: false,
+            sign: None,
         })
         .unwrap_err()
         .code,
@@ -956,6 +958,7 @@ fn discard_commit_amend_branches_checkout() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     let total = c.log().len();
     assert_eq!(head_summary(&mut c), "add n");
@@ -964,6 +967,7 @@ fn discard_commit_amend_branches_checkout() {
         amend: true,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     let rows = c.log();
     assert_eq!(rows.len(), total);
@@ -973,6 +977,7 @@ fn discard_commit_amend_branches_checkout() {
         amend: true,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     assert_eq!(head_summary(&mut c), "add n (amended)");
 
@@ -1232,6 +1237,7 @@ fn fetch_pull_push_with_progress() {
         amend: false,
         sign_off: false,
         no_verify: false,
+        sign: None,
     });
     let err = c
         .call(Request::Push {
@@ -1487,3 +1493,4 @@ fn commit_detail_caps_file_list() {
 
 include!("e2e_parts/more.rs");
 include!("e2e_parts/history.rs");
+include!("e2e_parts/features.rs");

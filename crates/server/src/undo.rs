@@ -80,7 +80,7 @@ impl Head {
     }
 }
 
-fn rev(root: &Path, name: &str) -> Result<Option<String>, RpcError> {
+pub fn rev(root: &Path, name: &str) -> Result<Option<String>, RpcError> {
     let out = git::run(
         git::read_cmd(root)
             .args(["rev-parse", "--verify", "-q", "--end-of-options"])
@@ -106,7 +106,7 @@ pub fn head(root: &Path) -> Result<Head, RpcError> {
 }
 
 /// Staged or unstaged changes to tracked files (untracked files don't count).
-fn dirty(root: &Path) -> Result<bool, RpcError> {
+pub fn dirty(root: &Path) -> Result<bool, RpcError> {
     let out = git::run_ok(
         git::read_cmd(root).args(["status", "--porcelain", "-uno", "-z"]),
         "status",
@@ -114,7 +114,7 @@ fn dirty(root: &Path) -> Result<bool, RpcError> {
     Ok(!out.stdout.is_empty())
 }
 
-fn branch_config(root: &Path, name: &str) -> Vec<(String, String)> {
+pub fn branch_config(root: &Path, name: &str) -> Vec<(String, String)> {
     let prefix = format!("branch.{name}.");
     let Ok(out) = git::run(git::read_cmd(root).args(["config", "--local", "-z", "--list"])) else {
         return Vec::new();
@@ -673,6 +673,18 @@ pub fn redo(
 }
 
 // ───────────────────────── recording ─────────────────────────
+
+/// Journals an operation that records its own steps (gitflow). Call with
+/// the write lock held, after the operation succeeded.
+pub fn record(
+    journal: &Mutex<Journal>,
+    kind: UndoKind,
+    label: String,
+    detail: Option<String>,
+    steps: Vec<Step>,
+) {
+    journal.lock().unwrap().push(kind, label, detail, steps);
+}
 
 /// What a journaled request looked like before it ran.
 pub struct Prep {

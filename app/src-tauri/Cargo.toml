@@ -24,11 +24,30 @@ log = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 strata-protocol.workspace = true
+strata-graph-core.workspace = true
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["sync", "rt"] }
+tokio = { version = "1", features = ["sync", "rt", "time"] }
+# Forge (PR/MR) integration: HTTPS from Rust with rustls and the OS trust store.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Built-in terminal: ConPTY on Windows, a pty on macOS/Linux.
+portable-pty = "0.9"
+base64 = "0.22"
+dirs = "7"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Forge tokens live only in the OS credential store.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",
   "Win32_Globalization",
@@ -42,5 +61,6 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [dev-dependencies]
+tiny_http = "0.12"
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros", "time"] }
 tauri = { version = "2", features = ["test"] }

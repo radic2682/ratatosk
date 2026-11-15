@@ -4,9 +4,18 @@ name: Release
 # This workflow is a fallback and only runs when started by hand. It builds the Linux server binaries
 # (x86_64 and aarch64),
 # builds the signed Windows installers around it, and uploads everything as a DRAFT release.
+# Optionally it also builds the Linux desktop app (.deb, .AppImage) and the macOS app (universal .dmg;
+# not notarized, see docs/BUILD_MACOS.md); latest.json then gets their updater entries.
+# The same Linux/macOS artifacts can be attached to a local release with
+# scripts/release-local.mjs --linux-dir / --mac-dir.
 # Publish the draft by hand after checking it. Tags are created when the draft is published.
 on:
   workflow_dispatch:
+    inputs:
+      desktop_unix:
+        description: Also build the Linux and macOS desktop apps
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -51,9 +60,117 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Linux desktop app. Built on the oldest supported Ubuntu so the AppImage/.deb run on older glibc too.
+  linux:
+    name: Linux app (.deb, .AppImage)
+    needs: server
+    if: ${{ inputs.desktop_unix }}
+    runs-on: ubuntu-22.04
+    env:
+      STRATA_REQUIRE_UPDATER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-x86_64
+          path: app/src-tauri/resources/server/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-aarch64
+          path: app/src-tauri/resources/server/aarch64
+      - run: chmod 755 app/src-tauri/resources/server/*/strata
+      - working-directory: app
+        run: npm ci
+      - name: Updater config
+        env:
+          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/write-updater-config.mjs
+          node scripts/release-preflight.mjs
+      - name: Build .deb and .AppImage
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles deb,appimage --config src-tauri/tauri.updater.conf.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strata-linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  # macOS desktop app, one universal (Apple silicon + Intel) build. Not signed with an Apple
+  # Developer ID or notarized (no certificate yet); see docs/BUILD_MACOS.md.
+  macos:
+    name: macOS app (universal .dmg)
+    needs: server
+    if: ${{ inputs.desktop_unix }}
+    runs-on: macos-latest
+    env:
+      STRATA_REQUIRE_UPDATER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-x86_64
+          path: app/src-tauri/resources/server/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-aarch64
+          path: app/src-tauri/resources/server/aarch64
+      - run: chmod 755 app/src-tauri/resources/server/*/strata
+      - working-directory: app
+        run: npm ci
+      - name: Updater config
+        env:
+          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/write-updater-config.mjs
+          node scripts/release-preflight.mjs
+      - name: Build universal .app and .dmg
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strata-macos
+          path: |
+            target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 7
+
   windows:
     name: Windows installers and draft release
-    needs: server
+    needs: [server, linux, macos]
+    # Runs when the Linux/macOS jobs succeeded or were turned off.
+    if: ${{ !cancelled() && needs.server.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -75,6 +192,16 @@ jobs:
         with:
           name: strata-server-aarch64
           path: app/src-tauri/resources/server/aarch64
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.linux.result == 'success' }}
+        with:
+          name: strata-linux
+          path: dl/linux
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.macos.result == 'success' }}
+        with:
+          name: strata-macos
+          path: dl/macos
       - run: node --test "scripts/*.test.mjs"
       - run: node scripts/release-scan.mjs
       - name: Install frontend dependencies and test
@@ -114,6 +241,30 @@ jobs:
             Copy-Item "app/src-tauri/resources/server/$arch/strata" "$out/$server"
             $hash = (Get-FileHash "$out/$server" -Algorithm SHA256).Hash.ToLower()
             [IO.File]::WriteAllText("$out/$server.sha256", "$hash  $server`n")
+          }
+          $one = {
+            param($dir, $pattern, $label)
+            $found = @(Get-ChildItem $dir -Recurse -File -Filter $pattern)
+            if ($found.Count -ne 1) { throw "$label`: expected one $pattern, found $($found.Count)." }
+            $found[0]
+          }
+          if (Test-Path dl/linux) {
+            $deb = & $one dl/linux "*_${version}_*.deb" 'Linux'
+            $appimage = & $one dl/linux "*_${version}_*.AppImage" 'Linux'
+            if (-not (Test-Path "$($appimage.FullName).sig")) { throw 'Linux AppImage updater signature missing.' }
+            Copy-Item $deb.FullName, $appimage.FullName, "$($appimage.FullName).sig" $out
+            $env:STRATA_UPDATER_LINUX_BUNDLE = Join-Path $out $appimage.Name
+          }
+          if (Test-Path dl/macos) {
+            $dmg = & $one dl/macos "*_${version}_*.dmg" 'macOS'
+            $archive = & $one dl/macos '*.app.tar.gz' 'macOS'
+            if (-not (Test-Path "$($archive.FullName).sig")) { throw 'macOS updater signature missing.' }
+            # Tauri names the updater archive Strata.app.tar.gz; give the release asset a versioned name.
+            $macAsset = "Strata_${version}_universal.app.tar.gz"
+            Copy-Item $dmg.FullName $out
+            Copy-Item $archive.FullName "$out/$macAsset"
+            Copy-Item "$($archive.FullName).sig" "$out/$macAsset.sig"
+            $env:STRATA_UPDATER_MAC_BUNDLE = Join-Path $out $macAsset
           }
           $env:STRATA_UPDATER_BUNDLE = Join-Path $out $setup.Name
           $env:STRATA_RELEASE_TAG = $tag

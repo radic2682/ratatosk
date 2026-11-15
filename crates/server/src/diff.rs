@@ -673,6 +673,7 @@ pub fn file_diff(
         old_path: raw.old_path,
         binary: p.binary,
         truncated: p.truncated,
+        lfs: crate::lfs::hunks_are_pointers(&p.hunks),
         hunks: p.hunks,
     })
 }

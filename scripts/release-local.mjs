@@ -1,4 +1,5 @@
 // Build a Windows release of Strata on this PC and, if asked, publish it with the GitHub CLI.
+// Linux and macOS bundles built elsewhere can be attached (--linux-dir, --mac-dir).
 //
 //   node scripts/release-local.mjs                    dry run: print the plan and what is missing (default)
 //   node scripts/release-local.mjs --build            checks, server binary, tauri build, collect dist-release/v<version>/
@@ -6,6 +7,13 @@
 //   --server-bin <arch>=<file>  use this Linux musl server binary for <arch> (x86_64 or aarch64) instead of
 //                         running scripts/build-server.sh; repeatable. An arch not given must already be in
 //                         app/src-tauri/resources/server/<arch>/strata (the preflight checks both).
+//   --linux-dir <dir>     also attach a Linux build made elsewhere (CI or a Linux box): the folder holds
+//                         Strata_<version>_amd64.deb, Strata_<version>_amd64.AppImage and its updater .sig
+//                         (a tauri bundle folder with deb/ and appimage/ inside works too)
+//   --mac-dir <dir>       also attach a macOS build made on a Mac: Strata_<version>_universal.dmg and the
+//                         updater Strata.app.tar.gz with its .sig (or a bundle folder with dmg/ and macos/);
+//                         the updater archive is renamed Strata_<version>_universal.app.tar.gz.
+//                         latest.json then gets linux-x86_64 / darwin-x86_64 + darwin-aarch64 entries.
 //   --skip-checks         skip tests, lint and the release scan (only for re-running a build you just checked)
 //   --draft               create the GitHub release as a draft
 //   --clobber             with --publish: upload over an existing release's files
@@ -71,15 +79,23 @@ export function resolveSecrets(fileEnv, processEnv, readKeyFile = (path) => read
 }
 
 export function parseArgs(argv) {
-  const options = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {} }
+  const options = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {}, linuxDir: null, macDir: null }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
+    const flag = arg.split('=')[0]
     if (arg === '--dry-run') options.build = false
     else if (arg === '--build') options.build = true
     else if (arg === '--publish') options.publish = true
     else if (arg === '--clobber') options.clobber = true
     else if (arg === '--draft') options.draft = true
     else if (arg === '--skip-checks') options.skipChecks = true
+    else if (flag === '--linux-dir' || flag === '--mac-dir') {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[(i += 1)]
+      if (value === undefined || value === '' || value.startsWith('--')) throw new Error(`${flag} needs a folder.`)
+      const key = flag === '--linux-dir' ? 'linuxDir' : 'macDir'
+      if (options[key] !== null) throw new Error(`${flag} given twice.`)
+      options[key] = value
+    }
     else if (arg === '--server-bin' || arg.startsWith('--server-bin=')) {
       const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[(i += 1)]
       if (value === undefined || value === '' || value.startsWith('--')) throw new Error('--server-bin needs <arch>=<file>.')
@@ -130,19 +146,53 @@ export function selectWindowsArtifacts(nsisNames, msiNames, version) {
   return result
 }
 
+/** Picks the .deb, the .AppImage and the AppImage's updater .sig for `version`. */
+export function selectLinuxArtifacts(names, version) {
+  const one = (suffix) => {
+    const found = names.filter((name) => name.endsWith(suffix) && name.includes(`_${version}_`))
+    if (found.length === 0) throw new Error(`Linux ${suffix} for ${version} not found.`)
+    if (found.length > 1) throw new Error(`Several Linux ${suffix} files match ${version}: ${found.join(', ')}`)
+    return found[0]
+  }
+  const deb = one('.deb')
+  const appimage = one('.AppImage')
+  if (!names.includes(`${appimage}.sig`)) throw new Error(`Updater signature was not generated for ${appimage}.`)
+  return { deb, appimage, appimageSig: `${appimage}.sig` }
+}
+
+/** Release asset name of the macOS updater archive (Tauri names it just Strata.app.tar.gz). */
+export const macUpdaterAssetName = (version) => `Strata_${version}_universal.app.tar.gz`
+
+/** Picks the .dmg for `version` and the updater .app.tar.gz with its .sig. */
+export function selectMacArtifacts(names, version) {
+  const dmgs = names.filter((name) => name.endsWith('.dmg') && name.includes(`_${version}_`))
+  if (dmgs.length === 0) throw new Error(`macOS .dmg for ${version} not found.`)
+  if (dmgs.length > 1) throw new Error(`Several macOS .dmg files match ${version}: ${dmgs.join(', ')}`)
+  const archives = names.filter((name) => name.endsWith('.app.tar.gz'))
+  if (archives.length === 0) throw new Error('macOS updater archive (.app.tar.gz) not found.')
+  if (archives.length > 1) throw new Error(`Several macOS updater archives: ${archives.join(', ')}`)
+  const updater = archives[0]
+  if (!names.includes(`${updater}.sig`)) throw new Error(`Updater signature was not generated for ${updater}.`)
+  return { dmg: dmgs[0], updater, updaterSig: `${updater}.sig`, updaterAsset: macUpdaterAssetName(version) }
+}
+
 /** Release asset names relative to the dist folder; latest.json goes last. */
-export function uploadList({ windows, version }) {
+export function uploadList({ windows, version, linux = null, mac = null }) {
   const files = [windows.nsis, windows.nsisSig]
   if (windows.msi) files.push(windows.msi)
   if (windows.msiSig) files.push(windows.msiSig)
+  if (linux) files.push(linux.deb, linux.appimage, linux.appimageSig)
+  if (mac) files.push(mac.dmg, mac.updaterAsset, `${mac.updaterAsset}.sig`)
   for (const { arch } of SERVER_ARCHES) files.push(serverAssetName(version, arch), `${serverAssetName(version, arch)}.sha256`)
   files.push('latest.json')
   return files
 }
 
-export function manifestEnv({ dir, windows, tag, pubDate }) {
+export function manifestEnv({ dir, windows, tag, pubDate, linux = null, mac = null }) {
   return {
     STRATA_UPDATER_BUNDLE: join(dir, windows.nsis),
+    STRATA_UPDATER_LINUX_BUNDLE: linux ? join(dir, linux.appimage) : '',
+    STRATA_UPDATER_MAC_BUNDLE: mac ? join(dir, mac.updaterAsset) : '',
     STRATA_RELEASE_TAG: tag,
     GITHUB_REPOSITORY: REPOSITORY,
     STRATA_UPDATE_PUB_DATE: pubDate,
@@ -163,7 +213,7 @@ export function ghUploadArgs({ tag, dir, files }) {
   return ['release', 'upload', tag, '--repo', REPOSITORY, '--clobber', ...files.map((name) => join(dir, name))]
 }
 
-export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildScript }) {
+export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildScript, linuxDir = null, macDir = null }) {
   const steps = []
   if (!skipChecks) {
     steps.push(
@@ -190,8 +240,11 @@ export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildS
     'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json',
     'check NSIS -setup.exe and its .sig',
     'collect installers, server binaries (x86_64, aarch64) + .sha256 into dist-release/v<version>/',
-    'write latest.json',
   )
+  if (linuxDir !== null) steps.push(`attach the Linux .deb, .AppImage and its .sig from ${linuxDir}`)
+  if (macDir !== null) steps.push(`attach the macOS .dmg and the updater .app.tar.gz + .sig from ${macDir}`)
+  const platforms = ['windows-x86_64', ...(linuxDir !== null ? ['linux-x86_64'] : []), ...(macDir !== null ? ['darwin-x86_64', 'darwin-aarch64'] : [])]
+  steps.push(`write latest.json (${platforms.join(', ')})`)
   if (publish) steps.push(clobber ? 'gh release upload --clobber (create if missing)' : 'gh release create --verify-tag (fails if it already exists)')
   else steps.push('stop before uploading (no --publish)')
   return steps
@@ -223,6 +276,38 @@ function capture(command, args, cwd) {
 }
 
 const listDir = (dir) => (existsSync(dir) ? readdirSync(dir) : [])
+
+/** Files in `dir` and in its direct subfolders (a tauri bundle folder): name -> full path. */
+function listArtifacts(dir) {
+  const out = new Map()
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isFile()) out.set(entry.name, full)
+    else if (entry.isDirectory()) {
+      for (const sub of readdirSync(full, { withFileTypes: true })) {
+        if (sub.isFile() && !out.has(sub.name)) out.set(sub.name, join(full, sub.name))
+      }
+    }
+  }
+  return out
+}
+
+/** The artifacts of an extra platform folder (null without one); problems go to `problems`. */
+function extraArtifacts(folderOption, select, version, label, problems) {
+  if (folderOption === null) return null
+  const folder = resolve(folderOption)
+  if (!existsSync(folder)) {
+    problems.push(`${label} folder not found: ${folder}`)
+    return null
+  }
+  const files = listArtifacts(folder)
+  try {
+    return { ...select([...files.keys()], version), files }
+  } catch (error) {
+    problems.push(`${label}: ${error.message} (in ${folder})`)
+    return null
+  }
+}
 
 function loadSecrets() {
   const envFile = process.env.STRATA_RELEASE_ENV?.trim() || DEFAULT_ENV_FILE
@@ -283,6 +368,8 @@ async function main() {
       }
     }
   }
+  const linux = extraArtifacts(options.linuxDir, selectLinuxArtifacts, version, 'Linux', problems)
+  const mac = extraArtifacts(options.macDir, selectMacArtifacts, version, 'macOS', problems)
   const gitProblems = gitState(root, version)
   if (options.publish) problems.push(...gitProblems)
 
@@ -297,6 +384,8 @@ async function main() {
         ?? (useBuildScript ? 'scripts/build-server.sh' : `${serverBinPath(arch)} (${existsSync(repoPath(root, serverBinPath(arch))) ? 'present' : 'missing'})`)
       console.log(`  server binary ${arch}: ${source}`)
     }
+    if (linux) console.log(`  linux: ${linux.deb}, ${linux.appimage} (+ .sig)`)
+    if (mac) console.log(`  macOS: ${mac.dmg}, ${mac.updater} (+ .sig) -> ${mac.updaterAsset}`)
     console.log(`  output: ${dir}`)
     console.log('  steps:')
     buildSteps({ ...options, serverBins, hasBuildScript }).forEach((step, i) => console.log(`    ${i + 1}. ${step}`))
@@ -358,14 +447,22 @@ async function main() {
     writeFileSync(join(dir, serverName), serverBytes)
     writeFileSync(join(dir, `${serverName}.sha256`), sha256Line(serverBytes, serverName))
   }
+  if (linux) {
+    for (const name of [linux.deb, linux.appimage, linux.appimageSig]) copyFileSync(linux.files.get(name), join(dir, name))
+  }
+  if (mac) {
+    copyFileSync(mac.files.get(mac.dmg), join(dir, mac.dmg))
+    copyFileSync(mac.files.get(mac.updater), join(dir, mac.updaterAsset))
+    copyFileSync(mac.files.get(mac.updaterSig), join(dir, `${mac.updaterAsset}.sig`))
+  }
 
   const pubDate = new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z')
   run('node', [join(root, 'scripts', 'write-update-manifest.mjs')], {
-    env: { ...process.env, ...manifestEnv({ dir, windows, tag, pubDate }) },
+    env: { ...process.env, ...manifestEnv({ dir, windows, tag, pubDate, linux, mac }) },
     cwd: root,
   })
 
-  const files = uploadList({ windows, version })
+  const files = uploadList({ windows, version, linux, mac })
   console.log(`\nPrepared ${dir}:\n${files.map((f) => `  ${f}`).join('\n')}`)
   if (!options.publish) {
     console.log('\nNot published (no --publish).')

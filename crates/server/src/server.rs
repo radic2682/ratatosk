@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use strata_protocol::{
-    ErrorCode, Event, PullMode, RepoInfo, Request, Response, RpcError, RpcResult, ServerMsg,
+    ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo, Request, Response, RpcError,
+    RpcResult, ServerMsg,
 };
 
 use crate::diff::{self, check_rel_path, check_rev};
@@ -15,7 +16,10 @@ use crate::git::{self, Output, Procs};
 use crate::ops::{self, conflict_or_failure, summary};
 use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot, Store};
 use crate::watch::{self, Change, Watch};
-use crate::{fsops, inspect, log, rebase_i, status, undo};
+use crate::{
+    flow, fsops, inspect, lfs, log, rebase_i, rebase_merges, sign, status, submodule, undo,
+    worktree, write_file,
+};
 
 /// A commit runs hooks and maybe a signing program; one that waits for input
 /// nobody can give must not hold the repository forever.
@@ -99,6 +103,22 @@ impl OpenRepo {
             .map(str::to_string)
     }
 
+    /// Sets `lfs` on files stored as Git LFS pointers.
+    fn mark_lfs<'a>(&self, files: impl IntoIterator<Item = &'a mut FileChange>) {
+        let mut files: Vec<&mut FileChange> = files.into_iter().collect();
+        lfs::mark(
+            &self.loc.root,
+            &self.loc.common_dir,
+            self.loc.bare,
+            &mut files,
+        );
+    }
+
+    /// The work tree root, or None for a bare repository.
+    fn worktree_root(&self) -> Option<&Path> {
+        (!self.loc.bare).then_some(self.loc.root.as_path())
+    }
+
     fn info(&self) -> RepoInfo {
         let g = self.graph();
         let snap = &g.snapshot;
@@ -122,6 +142,8 @@ impl OpenRepo {
             commit_count: g.total(),
             file_count,
             bare: self.loc.bare,
+            submodules: submodule::list(&self.loc.root, self.loc.bare),
+            lfs: lfs::info(&self.loc.root, &self.loc.common_dir, self.loc.bare),
             watch_mode: self
                 .watch
                 .lock()
@@ -170,6 +192,9 @@ fn is_read(req: &Request) -> bool {
             | R::CommitTemplate
             | R::RebasePlan { .. }
             | R::UndoInfo
+            | R::Worktrees
+            | R::FlowConfig
+            | R::LfsLocks
     )
 }
 
@@ -188,6 +213,9 @@ fn works_bare(req: &Request) -> bool {
             | R::RemoveRemote { .. }
             | R::RenameRemote { .. }
             | R::SetRemoteUrl { .. }
+            | R::WorktreeAdd { .. }
+            | R::WorktreeRemove { .. }
+            | R::WorktreePrune
             | R::DeleteBranch { .. }
             | R::RenameBranch { .. }
             | R::Reset {
@@ -275,9 +303,12 @@ impl Server {
                 let (path, entries) = fsops::list_dir(&path)?;
                 Response::Dir { path, entries }
             }
-            R::Refs => Response::Refs {
-                refs: self.repo()?.graph().refs.clone(),
-            },
+            R::Refs => {
+                let r = self.repo()?;
+                let mut refs = r.graph().refs.clone();
+                refs.submodules = submodule::list(&r.loc.root, r.loc.bare);
+                Response::Refs { refs }
+            }
             R::Log {
                 offset,
                 limit,
@@ -300,15 +331,15 @@ impl Server {
             },
             R::CommitDetail { sha } => {
                 let r = self.repo()?;
-                Response::CommitDetail {
-                    detail: repo::commit_detail(&r.loc.root, &r.loc.root, &sha)?,
-                }
+                let mut detail = repo::commit_detail(&r.loc.root, &r.loc.root, &sha)?;
+                r.mark_lfs(&mut detail.files);
+                Response::CommitDetail { detail }
             }
             R::Status => {
                 let r = self.repo()?;
-                Response::Status {
-                    status: status::status(r.need_worktree()?, &r.loc.git_dir)?,
-                }
+                let mut status = status::status(r.need_worktree()?, &r.loc.git_dir)?;
+                r.mark_lfs(status.staged.iter_mut().chain(status.unstaged.iter_mut()));
+                Response::Status { status }
             }
             R::Diff {
                 target,
@@ -332,7 +363,8 @@ impl Server {
                 } else {
                     r.need_worktree()?
                 };
-                let (files, truncated) = inspect::compare(root, &from, to.as_deref())?;
+                let (mut files, truncated) = inspect::compare(root, &from, to.as_deref())?;
+                r.mark_lfs(&mut files);
                 Response::Compare { files, truncated }
             }
             R::FileHistory { path, limit } => Response::History {
@@ -352,6 +384,7 @@ impl Server {
                 rev,
                 path,
                 max_bytes,
+                raw,
             } => {
                 let r = self.repo()?;
                 let root = if rev.is_some() {
@@ -359,31 +392,84 @@ impl Server {
                 } else {
                     r.need_worktree()?
                 };
-                let (data, size, truncated) =
-                    inspect::blob(root, rev.as_deref(), &path, max_bytes)?;
+                // read enough to recognise an LFS pointer even when the
+                // caller asked for fewer bytes
+                let max = max_bytes.min(inspect::MAX_BLOB_BYTES) as usize;
+                let probe = max_bytes.max(lfs::MAX_POINTER as u32);
+                let (mut data, mut size, mut truncated) =
+                    inspect::blob(root, rev.as_deref(), &path, probe)?;
+                let mut lfs = None;
+                if !truncated && data.len() <= lfs::MAX_POINTER {
+                    let found = if raw {
+                        lfs::parse_pointer(&data).map(|(oid, real)| {
+                            let len = data.len() as u64;
+                            let blob = LfsBlob {
+                                oid,
+                                size: real,
+                                smudged: false,
+                            };
+                            (std::mem::take(&mut data), len, false, blob)
+                        })
+                    } else {
+                        lfs::smudge(root, &r.loc.common_dir, &path, &data, max)
+                    };
+                    if let Some((d, s, t, info)) = found {
+                        (data, size, truncated, lfs) = (d, s, t, Some(info));
+                    }
+                }
+                if data.len() > max {
+                    data.truncate(max);
+                    truncated = true;
+                }
                 Response::Blob {
                     data: inspect::base64(&data),
                     size,
                     truncated,
+                    lfs,
                 }
             }
             R::CommitTemplate => Response::Template {
                 text: inspect::commit_template(&self.repo()?.loc.root)?,
             },
-            R::RebasePlan { onto } => {
+            R::RebasePlan { onto, keep_merges } => {
                 let r = self.repo()?;
-                let p = rebase_i::plan_for(r.need_worktree()?, &onto)?;
+                let root = r.need_worktree()?;
+                let (p, lines) = if keep_merges {
+                    // planning runs `git rebase` (stopped before it changes
+                    // anything); keep writes out meanwhile
+                    let _write = r.writing.lock().unwrap();
+                    let mp = rebase_merges::plan(root, &r.loc.git_dir, &onto)?;
+                    (mp.plan, mp.lines)
+                } else {
+                    (rebase_i::plan_for(root, &onto)?, Vec::new())
+                };
                 Response::RebasePlan {
                     onto_sha: p.onto_sha,
                     head_sha: p.head_sha,
                     branch: p.branch,
                     commits: p.commits,
+                    lines,
                 }
             }
             R::UndoInfo => {
                 let r = self.repo()?;
                 let (undo, redo) = undo::info(&r.undo, r.need_worktree()?, &r.loc.git_dir);
                 Response::Undo { undo, redo }
+            }
+            R::Worktrees => {
+                let r = self.repo()?;
+                Response::Worktrees {
+                    worktrees: worktree::list(&r.loc.root, r.worktree_root())?,
+                }
+            }
+            R::FlowConfig => Response::FlowConfig {
+                config: flow::config(&self.repo()?.loc.root),
+            },
+            R::LfsLocks => {
+                let r = self.repo()?;
+                Response::LfsLocks {
+                    locks: lfs::locks(r.need_worktree()?)?,
+                }
             }
             other => unreachable!("not a read request: {other:?}"),
         })
@@ -596,9 +682,11 @@ impl Server {
                 amend,
                 sign_off,
                 no_verify,
+                sign,
             } => {
                 let mut c = git::cmd(root);
                 c.arg("commit");
+                sign::commit_flag(&mut c, sign);
                 if amend {
                     c.arg("--amend");
                 }
@@ -620,7 +708,9 @@ impl Server {
                         COMMIT_TIMEOUT,
                     )?
                 };
-                let out = out.into_result("commit")?;
+                let out = out
+                    .into_result("commit")
+                    .map_err(|e| sign::explain(root, sign, e))?;
                 Ok(String::from_utf8_lossy(&out.stdout)
                     .lines()
                     .next()
@@ -711,9 +801,11 @@ impl Server {
             R::Reset { target, mode } => ops::reset(root, &target, mode),
             R::Rebase { onto } => ops::rebase(root, git_dir, &onto, &stream),
             R::Operation { action } => rebase_i::operation(root, git_dir, action),
-            R::RebaseInteractive { onto, steps } => {
-                rebase_i::run(root, git_dir, &onto, &steps, &stream)
-            }
+            R::RebaseInteractive {
+                onto,
+                steps,
+                keep_merges,
+            } => rebase_i::run(root, git_dir, &onto, &steps, keep_merges, &stream),
             R::Undo { id } => undo::undo(&r.undo, root, git_dir, id),
             R::Redo { id } => undo::redo(&r.undo, root, git_dir, id),
             R::ResolveConflict { path, side } => ops::resolve_conflict(root, &path, side),
@@ -850,6 +942,59 @@ impl Server {
             R::StashDrop { index, sha } => {
                 stash_op(root, git_dir, "drop", index, sha.as_deref(), r)
             }
+            R::SubmoduleUpdate {
+                paths,
+                init,
+                recursive,
+            } => submodule::update(root, &paths, init, recursive, &stream),
+            R::SubmoduleSync { paths, recursive } => submodule::sync(root, &paths, recursive),
+            R::WorktreeAdd {
+                path,
+                branch,
+                new_branch,
+                start,
+            } => worktree::add(
+                root,
+                &path,
+                branch.as_deref(),
+                new_branch,
+                start.as_deref(),
+                &stream,
+            ),
+            R::WorktreeRemove { path, force } => {
+                worktree::remove(root, r.worktree_root(), &path, force)
+            }
+            R::WorktreePrune => worktree::prune(root),
+            R::LfsLock { path } => lfs::lock(root, &path),
+            R::LfsUnlock { path, force } => lfs::unlock(root, &path, force),
+            R::WriteFile {
+                path,
+                content_base64,
+                stage,
+            } => write_file::write_file(root, &path, &content_base64, stage),
+            R::FlowInit {
+                main,
+                develop,
+                prefixes,
+            } => flow::init(root, &main, &develop, &prefixes),
+            R::FlowStart { kind, name, base } => {
+                flow::start(root, &r.undo, kind, &name, base.as_deref())
+            }
+            R::FlowFinish {
+                kind,
+                name,
+                tag_message,
+                delete_branch,
+            } => flow::finish(
+                root,
+                git_dir,
+                &r.undo,
+                kind,
+                &name,
+                tag_message.as_deref(),
+                delete_branch,
+                &stream,
+            ),
             other => unreachable!("handled before run_mutation: {other:?}"),
         }
     }

@@ -18,12 +18,14 @@ pub struct HostEntry {
     pub proxy_jump: Option<String>,
 }
 
-/// The user's profile dir (`%USERPROFILE%`, `$HOME` elsewhere).
+/// The user's profile dir: `%USERPROFILE%` on Windows, `$HOME` on macOS/Linux
+/// (what ssh itself uses), else the OS's answer (`dirs`).
 pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .or_else(dirs::home_dir)
 }
 
 pub fn ssh_dir() -> Option<PathBuf> {

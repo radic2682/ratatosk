@@ -48,6 +48,47 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  # The desktop app on macOS and Linux: compile, lint and test the platform code paths
+  # (process groups, askpass, pty terminal). Windows stays the primary target above.
+  app-unix:
+    name: App (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux build dependencies (WebKitGTK 4.1)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - name: Build frontend
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - name: Placeholder for the bundled server binary
+        run: |
+          mkdir -p app/src-tauri/resources/server/x86_64 app/src-tauri/resources/server/aarch64
+          echo 'CI placeholder' > app/src-tauri/resources/server/README.txt
+      - run: cargo clippy -p strata-app --all-targets -- -D warnings
+      - run: cargo test -p strata-app
+
   server-linux:
     name: Server (Linux musl, x86_64 + aarch64)
     runs-on: ubuntu-latest

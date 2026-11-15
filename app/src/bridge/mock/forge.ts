@@ -1,0 +1,179 @@
+// Mock forge for the browser and tests: one Gitea-style server at https://git.example.com
+// (the mock repos' origin host) with sample pull requests and issues. No network.
+// Open the app at #demo=forge to start with an account connected.
+import type { Account, CheckoutPlan, ForgeApi, ForgeError, Issue, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
+
+const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
+const fail = (e: ForgeError): never => {
+  throw e;
+};
+
+const now = Date.now();
+const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+
+const BODY = `## What changed
+
+The lane layout now reuses free columns, so wide histories stay **narrow**. See \`lanes.ts\` and the [design note](https://git.example.com/team/strata/wiki/lanes).
+
+- Reuse the leftmost free lane
+- Keep merge edges straight when possible
+- [x] Tests for octopus merges
+- [ ] Benchmarks on git.git
+
+\`\`\`ts
+const lane = free.shift() ?? lanes.length;
+\`\`\`
+
+> Raw HTML stays text: <img src=x onerror=alert(1)> <b>not bold</b>
+
+1. Fetch
+2. Check out the branch`;
+
+function makePrs(): PrDetail[] {
+  const base = (n: number, p: Partial<PrDetail>): PrDetail => ({
+    number: n,
+    title: "",
+    author: "mina",
+    state: "open",
+    draft: false,
+    head: `feature/${n}`,
+    base: "main",
+    headSha: null,
+    updatedAt: ago(n * 37),
+    webUrl: `https://git.example.com/team/strata/pulls/${n}`,
+    checks: "none",
+    comments: 0,
+    body: BODY,
+    createdAt: ago(n * 300),
+    review: "none",
+    checkList: [],
+    commentCount: 0,
+    additions: 120,
+    deletions: 34,
+    changedFiles: 6,
+    mergeable: true,
+    headRepo: null,
+    ...p,
+  });
+  return [
+    base(42, {
+      title: "Reuse free lanes in the graph layout",
+      head: "feature/lane-reuse",
+      checks: "success",
+      review: "approved",
+      comments: 5,
+      commentCount: 5,
+      checkList: [
+        { name: "build (linux)", state: "success", url: "https://git.example.com/team/strata/actions/runs/7" },
+        { name: "build (windows)", state: "success", url: null },
+      ],
+    }),
+    base(41, {
+      title: "Show ahead and behind counts for every local branch in the sidebar",
+      author: "jun",
+      head: "sidebar-counts",
+      checks: "failure",
+      review: "changesRequested",
+      comments: 3,
+      commentCount: 3,
+      checkList: [
+        { name: "build (linux)", state: "failure", url: "https://git.example.com/team/strata/actions/runs/6" },
+        { name: "lint", state: "success", url: null },
+      ],
+    }),
+    base(39, { title: "WIP: Blame view with syntax colors", draft: true, author: "sora", head: "blame-colors", checks: "pending", checkList: [{ name: "build (linux)", state: "pending", url: null }] }),
+    base(37, { title: "Fix stash list order after pop", author: "dev-contrib", head: "fix/stash-order", headRepo: "dev-contrib/strata", body: "Small fix.\n\nCloses #12." }),
+  ];
+}
+
+const ISSUES: Issue[] = [
+  { number: 44, title: "Graph jumps when a fetch adds commits above the selection", author: "jun", state: "open", labels: ["bug"], comments: 2, updatedAt: ago(90), webUrl: "https://git.example.com/team/strata/issues/44" },
+  { number: 40, title: "Remember the sidebar width per window", author: "mina", state: "open", labels: ["ui", "good first issue"], comments: 0, updatedAt: ago(600), webUrl: "https://git.example.com/team/strata/issues/40" },
+  { number: 12, title: "Stash list shows the wrong order after pop", author: "sora", state: "open", labels: [], comments: 6, updatedAt: ago(3000), webUrl: "https://git.example.com/team/strata/issues/12" },
+];
+
+const preset = typeof location !== "undefined" && /demo=(forge|accounts)/.test(location.hash);
+
+export function createMockForge(): ForgeApi {
+  let accounts: Account[] = preset ? [{ id: "mock-1", kind: "gitea", baseUrl: "https://git.example.com", login: "dev", hosts: [] }] : [];
+  const prs = makePrs();
+  const host = (u: string) => /^(?:[\w+-]+:\/\/)?(?:[^@/]+@)?([^:/]+)/.exec(u)?.[1]?.toLowerCase() ?? "";
+  const repoOf = (u: string) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(u)?.[1] ?? null;
+  const accountFor = (url: string) => accounts.find((a) => host(a.baseUrl) === host(url) || a.hosts.includes(host(url)));
+  const need = (url: string) => accountFor(url) ?? fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
+  const summary = (p: PrDetail): PrSummary => ({ ...p });
+
+  return {
+    async accounts() {
+      return accounts.map((a) => ({ ...a }));
+    },
+    async addAccount(kind, baseUrl, token, hosts) {
+      await wait(500);
+      const url = (baseUrl.trim() || (kind === "github" ? "https://github.com" : kind === "gitlab" ? "https://gitlab.com" : "")).replace(/\/+$/, "");
+      if (!/^https:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url)) fail({ code: "invalid", message: "서버 주소가 올바르지 않습니다. https://로 시작하는 주소를 넣으세요." });
+      if (!token.trim()) fail({ code: "invalid", message: "토큰을 넣으세요." });
+      if (token.trim() === "bad") fail({ code: "auth", message: "토큰이 맞지 않거나 만료되었습니다. 새 토큰으로 계정을 다시 연결하세요.", detail: "HTTP 401: Bad credentials" });
+      const old = accounts.find((a) => a.kind === kind && a.baseUrl === url);
+      const a: Account = { id: old?.id ?? `mock-${Date.now()}`, kind, baseUrl: url, login: "dev", hosts: hosts.map((h) => h.trim().toLowerCase()).filter(Boolean) };
+      accounts = old ? accounts.map((x) => (x.id === a.id ? a : x)) : [...accounts, a];
+      return { ...a };
+    },
+    async removeAccount(id) {
+      await wait(100);
+      accounts = accounts.filter((a) => a.id !== id);
+    },
+    async setAccountHosts(id, hosts) {
+      const a = accounts.find((x) => x.id === id) ?? fail({ code: "noAccount", message: "no account" });
+      a.hosts = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean);
+      return { ...a };
+    },
+    async detect(remotes) {
+      return remotes.flatMap((r): RemoteForge[] => {
+        if (!r.url) return [];
+        const h = host(r.url);
+        const a = accountFor(r.url);
+        const known = h === "github.com" ? "github" : h === "gitlab.com" ? "gitlab" : h === "codeberg.org" ? "gitea" : null;
+        const repo = repoOf(r.url);
+        const kind = a?.kind ?? known;
+        return [{ name: r.name, url: r.url, host: h, kind, accountId: a?.id ?? null, repo: kind ? repo : null, webUrl: kind && repo ? `${a?.baseUrl ?? `https://${h}`}/${repo}` : null }];
+      });
+    },
+    async listPrs(url, state = "open") {
+      need(url);
+      await wait();
+      return { items: prs.filter((p) => state === "all" || (state === "open" ? p.state === "open" : p.state !== "open")).map(summary), truncated: false };
+    },
+    async prDetail(url, number) {
+      need(url);
+      await wait(350);
+      return { ...(prs.find((p) => p.number === number) ?? fail({ code: "notFound", message: "찾지 못했습니다. 저장소 주소와 토큰의 권한을 확인하세요.", detail: "HTTP 404" })) };
+    },
+    async createPr(pr) {
+      need(pr.remoteUrl);
+      await wait(400);
+      if (prs.some((p) => p.head === pr.head && p.state === "open")) fail({ code: "conflict", message: "이미 있거나 지금 상태와 맞지 않습니다. 자세히를 확인하세요.", detail: `HTTP 409: pull request already exists for ${pr.head}` });
+      const n = Math.max(...prs.map((p) => p.number)) + 1;
+      const p: PrDetail = { ...prs[0], number: n, title: pr.title, head: pr.head, base: pr.base, body: pr.body, draft: pr.draft, author: "dev", checks: "pending", review: "none", comments: 0, commentCount: 0, checkList: [], updatedAt: new Date().toISOString(), webUrl: `https://git.example.com/team/strata/pulls/${n}` };
+      prs.unshift(p);
+      return summary(p);
+    },
+    async listIssues(url) {
+      need(url);
+      await wait();
+      return { items: ISSUES.map((i) => ({ ...i })), truncated: false };
+    },
+    async checkoutPr(url, number, remotes): Promise<CheckoutPlan> {
+      need(url);
+      await wait(200);
+      const p = prs.find((x) => x.number === number) ?? fail({ code: "notFound", message: "찾지 못했습니다." });
+      const origin = remotes.find((r) => r.url === url)?.name ?? "origin";
+      if (p.headRepo) {
+        const name = p.headRepo.split("/")[0];
+        const exists = remotes.some((r) => r.name === name);
+        // The mock repo has no fork branches; start from main so the flow completes.
+        return { number, refspec: `pull/${number}/head`, remote: exists ? name : origin, addRemote: exists ? null : { name, url: `git@git.example.com:${p.headRepo}.git` }, remoteBranch: `${origin}/main`, branch: p.head };
+      }
+      return { number, refspec: `pull/${number}/head`, remote: origin, addRemote: null, remoteBranch: `${origin}/main`, branch: p.head };
+    },
+  };
+}

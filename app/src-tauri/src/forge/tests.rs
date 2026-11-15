@@ -1,0 +1,861 @@
+//! Forge tests against local mock HTTP servers (one per forge kind). Nothing here talks to a
+//! real service.
+
+use super::store::MemoryStore;
+use super::*;
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone)]
+struct Req {
+    method: String,
+    path: String,
+    query: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Req {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+    fn has(&self, kv: &str) -> bool {
+        self.query.split('&').any(|p| p == kv)
+    }
+}
+
+struct Resp {
+    status: u16,
+    body: String,
+    headers: Vec<(String, String)>,
+}
+
+fn json(status: u16, v: serde_json::Value) -> Resp {
+    Resp {
+        status,
+        body: v.to_string(),
+        headers: vec![],
+    }
+}
+
+type Handler = dyn Fn(&Req) -> Resp + Send + Sync;
+
+struct Mock {
+    base: String,
+    log: Arc<Mutex<Vec<Req>>>,
+}
+
+impl Mock {
+    /// Starts a server on a free loopback port; `make` gets the base URL and returns the router.
+    fn start(make: impl FnOnce(String) -> Box<Handler>) -> Mock {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let base = format!("http://127.0.0.1:{port}");
+        let handler = make(base.clone());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let log2 = log.clone();
+        std::thread::spawn(move || {
+            for mut rq in server.incoming_requests() {
+                let url = rq.url().to_string();
+                let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+                let mut body = String::new();
+                let _ = rq.as_reader().read_to_string(&mut body);
+                let req = Req {
+                    method: rq.method().as_str().to_string(),
+                    path: path.to_string(),
+                    query: query.to_string(),
+                    headers: rq
+                        .headers()
+                        .iter()
+                        .map(|h| (h.field.as_str().to_string(), h.value.as_str().to_string()))
+                        .collect(),
+                    body,
+                };
+                lock(&log2).push(req.clone());
+                let r = handler(&req);
+                let mut resp = tiny_http::Response::from_string(r.body).with_status_code(r.status);
+                resp.add_header(
+                    tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap(),
+                );
+                for (k, v) in r.headers {
+                    resp.add_header(tiny_http::Header::from_bytes(k, v).unwrap());
+                }
+                let _ = rq.respond(resp);
+            }
+        });
+        Mock { base, log }
+    }
+    fn requests(&self) -> Vec<Req> {
+        lock(&self.log).clone()
+    }
+    fn count(&self, path: &str) -> usize {
+        self.requests().iter().filter(|r| r.path == path).count()
+    }
+}
+
+fn core() -> (ForgeCore, Arc<MemoryStore>) {
+    let secrets = Arc::new(MemoryStore::default());
+    (ForgeCore::new(None, secrets.clone()), secrets)
+}
+
+const TOKEN: &str = "tok_secret_123456";
+
+async fn connect(core: &ForgeCore, kind: ForgeKind, base: &str) -> Account {
+    core.add_account(NewAccount {
+        kind,
+        base_url: base.into(),
+        token: TOKEN.into(),
+        hosts: vec![],
+    })
+    .await
+    .unwrap()
+}
+
+fn remotes(origin: &str) -> Vec<RemoteIn> {
+    vec![RemoteIn {
+        name: "origin".into(),
+        url: Some(origin.into()),
+    }]
+}
+
+// ───────────── GitHub ─────────────
+
+fn gh_pull(n: u64, base: &str, head_repo: &str, state: &str) -> serde_json::Value {
+    serde_json::json!({
+        "number": n,
+        "title": format!("PR {n}"),
+        "user": {"login": "alice"},
+        "state": state,
+        "merged_at": null,
+        "draft": n == 2,
+        "head": {"ref": format!("feature-{n}"), "sha": format!("{:040x}", n),
+                 "repo": {"full_name": head_repo, "ssh_url": format!("git@127.0.0.1:{head_repo}.git"),
+                          "clone_url": format!("{base}/{head_repo}.git")}},
+        "base": {"ref": "main", "sha": "0000000", "repo": null},
+        "updated_at": "2026-11-01T10:00:00Z",
+        "created_at": "2026-10-30T10:00:00Z",
+        "html_url": format!("{base}/octo/hello/pull/{n}"),
+        "body": "## Summary\n<script>alert(1)</script>\n- item",
+        "comments": 2,
+        "review_comments": 1,
+        "additions": 10,
+        "deletions": 3,
+        "changed_files": 2,
+        "mergeable": true
+    })
+}
+
+fn github_router(base: String) -> Box<Handler> {
+    Box::new(move |r: &Req| {
+        if r.header("authorization") != Some(&format!("Bearer {TOKEN}")[..]) {
+            return json(401, serde_json::json!({"message": "Bad credentials"}));
+        }
+        assert_eq!(r.header("accept"), Some("application/vnd.github+json"));
+        assert!(r.header("user-agent").unwrap().starts_with("Strata/"));
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/api/v3/user") => json(200, serde_json::json!({"login": "alice"})),
+            ("GET", "/api/v3/repos/octo/hello/pulls") if r.has("page=2") => json(
+                200,
+                serde_json::json!([gh_pull(3, &base, "fork/hello", "open")]),
+            ),
+            ("GET", "/api/v3/repos/octo/hello/pulls") => {
+                assert!(r.has("state=open") && r.has("per_page=50"));
+                Resp {
+                    status: 200,
+                    body: serde_json::json!([
+                        gh_pull(1, &base, "octo/hello", "open"),
+                        gh_pull(2, &base, "octo/hello", "open")
+                    ])
+                    .to_string(),
+                    headers: vec![(
+                        "Link".into(),
+                        format!(
+                            "<{base}/api/v3/repos/octo/hello/pulls?state=open&page=2>; rel=\"next\""
+                        ),
+                    )],
+                }
+            }
+            ("GET", p)
+                if p.starts_with("/api/v3/repos/octo/hello/commits/")
+                    && p.ends_with("/check-runs") =>
+            {
+                let failing = p.contains(&format!("{:040x}", 2));
+                json(
+                    200,
+                    serde_json::json!({"total_count": 1, "check_runs": [
+                        {"name": "build", "status": "completed",
+                         "conclusion": if failing { "failure" } else { "success" },
+                         "html_url": "javascript:alert(1)"}
+                    ]}),
+                )
+            }
+            ("GET", p)
+                if p.starts_with("/api/v3/repos/octo/hello/commits/") && p.ends_with("/status") =>
+            {
+                json(
+                    200,
+                    serde_json::json!({"state": "pending", "statuses": [
+                        {"context": "ci/legacy", "state": "pending", "target_url": format!("{base}/ci/1")}
+                    ]}),
+                )
+            }
+            ("GET", "/api/v3/repos/octo/hello/pulls/1") => {
+                json(200, gh_pull(1, &base, "octo/hello", "open"))
+            }
+            ("GET", "/api/v3/repos/octo/hello/pulls/3") => {
+                json(200, gh_pull(3, &base, "fork/hello", "open"))
+            }
+            ("GET", "/api/v3/repos/octo/hello/pulls/1/reviews") => json(
+                200,
+                serde_json::json!([
+                    {"user": {"login": "bob"}, "state": "CHANGES_REQUESTED"},
+                    {"user": {"login": "carol"}, "state": "APPROVED"},
+                    {"user": {"login": "bob"}, "state": "COMMENTED"},
+                    {"user": {"login": "bob"}, "state": "APPROVED"}
+                ]),
+            ),
+            ("POST", "/api/v3/repos/octo/hello/pulls") => {
+                let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+                assert_eq!(v["head"], "fork:topic");
+                assert_eq!(v["base"], "main");
+                assert_eq!(v["draft"], true);
+                let mut p = gh_pull(9, &base, "fork/hello", "open");
+                p["title"] = v["title"].clone();
+                json(201, p)
+            }
+            ("GET", "/api/v3/repos/octo/hello/issues") => json(
+                200,
+                serde_json::json!([
+                    {"number": 5, "title": "Bug", "user": {"login": "dan"}, "state": "open",
+                     "labels": [{"name": "bug"}], "comments": 4, "updated_at": "2026-11-02T00:00:00Z",
+                     "html_url": format!("{base}/octo/hello/issues/5")},
+                    {"number": 1, "title": "PR as issue", "user": {"login": "alice"}, "state": "open",
+                     "labels": [], "comments": 0, "updated_at": "2026-11-01T00:00:00Z",
+                     "html_url": "x", "pull_request": {"url": "x"}}
+                ]),
+            ),
+            _ => json(404, serde_json::json!({"message": "Not Found"})),
+        }
+    })
+}
+
+#[tokio::test]
+async fn github_end_to_end() {
+    let mock = Mock::start(github_router);
+    let (core, secrets) = core();
+    let acct = connect(&core, ForgeKind::Github, &mock.base).await;
+    assert_eq!(acct.login, "alice");
+    assert_eq!(secrets.get(&acct.id).unwrap().as_deref(), Some(TOKEN));
+    let origin = "git@127.0.0.1:octo/hello.git";
+
+    let det = core.detect(&remotes(origin));
+    assert_eq!(det[0].kind, Some(ForgeKind::Github));
+    assert_eq!(det[0].repo.as_deref(), Some("octo/hello"));
+    assert_eq!(det[0].account_id.as_deref(), Some(acct.id.as_str()));
+
+    let list = core.list_prs(origin, ListState::Open).await.unwrap();
+    assert_eq!(list.items.len(), 3, "two pages read");
+    assert!(!list.truncated);
+    assert_eq!(list.items[0].checks, Some(CheckState::Pending));
+    assert_eq!(list.items[1].checks, Some(CheckState::Failure));
+    assert!(list.items[1].draft);
+    assert_eq!(list.items[0].comments, Some(3));
+
+    let d = core.pr_detail(origin, 1).await.unwrap();
+    assert_eq!(d.summary.author, "alice");
+    // bob's latest decisive review is an approval.
+    assert_eq!(d.review, ReviewState::Approved);
+    assert_eq!(d.check_list.len(), 2);
+    assert_eq!(d.check_list[0].url, None, "non-http links are dropped");
+    assert!(d.body.contains("<script>"), "body stays source text");
+    assert_eq!(d.head_repo, None);
+
+    let created = core
+        .create_pr(NewPr {
+            remote_url: origin.into(),
+            head_remote_url: Some("git@127.0.0.1:fork/hello.git".into()),
+            head: "topic".into(),
+            base: "main".into(),
+            title: "Add topic".into(),
+            body: "Body".into(),
+            draft: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.number, 9);
+    assert_eq!(created.title, "Add topic");
+
+    let issues = core.list_issues(origin, ListState::Open).await.unwrap();
+    assert_eq!(issues.items.len(), 1, "pull requests filtered out");
+    assert_eq!(issues.items[0].labels, vec!["bug".to_string()]);
+
+    // Same repository: fetch origin, start from origin/feature-1.
+    let plan = core.checkout_pr(origin, 1, &remotes(origin)).await.unwrap();
+    assert_eq!(plan.remote, "origin");
+    assert_eq!(plan.add_remote, None);
+    assert_eq!(plan.remote_branch, "origin/feature-1");
+    assert_eq!(plan.refspec, "pull/1/head");
+
+    // A fork with no remote yet: add one named after the owner, ssh like origin.
+    let plan = core.checkout_pr(origin, 3, &remotes(origin)).await.unwrap();
+    let add = plan.add_remote.clone().unwrap();
+    assert_eq!(add.name, "fork");
+    assert_eq!(add.url, "git@127.0.0.1:fork/hello.git");
+    assert_eq!(plan.remote_branch, "fork/feature-3");
+
+    // An https origin gets the https clone URL.
+    let https = format!("{}/octo/hello.git", mock.base);
+    let plan = core.checkout_pr(&https, 3, &remotes(&https)).await.unwrap();
+    assert!(plan.add_remote.unwrap().url.starts_with("http://127.0.0.1"));
+
+    // The fork already a remote: use it.
+    let mut rs = remotes(origin);
+    rs.push(RemoteIn {
+        name: "theirs".into(),
+        url: Some("ssh://git@127.0.0.1/fork/hello".into()),
+    });
+    let plan = core.checkout_pr(origin, 3, &rs).await.unwrap();
+    assert_eq!((plan.remote.as_str(), plan.add_remote), ("theirs", None));
+
+    // The token went out only as a header, never in a URL.
+    for r in mock.requests() {
+        assert!(!r.path.contains(TOKEN) && !r.query.contains(TOKEN));
+    }
+}
+
+// ───────────── GitLab ─────────────
+
+fn gl_mr(iid: u64, base: &str, source: u64) -> serde_json::Value {
+    serde_json::json!({
+        "iid": iid, "title": format!("MR {iid}"), "author": {"username": "erin"},
+        "state": "opened", "draft": false, "work_in_progress": false,
+        "source_branch": format!("topic-{iid}"), "target_branch": "main",
+        "sha": format!("{:040x}", iid), "updated_at": "2026-11-03T00:00:00Z",
+        "created_at": "2026-11-01T00:00:00Z",
+        "web_url": format!("{base}/team/sub/app/-/merge_requests/{iid}"),
+        "user_notes_count": 7, "description": "Fixes **things**",
+        "source_project_id": source, "target_project_id": 10,
+        "head_pipeline": {"status": if iid == 1 { "success" } else { "running" }, "web_url": format!("{base}/p/1")},
+        "changes_count": "4", "has_conflicts": false
+    })
+}
+
+fn gitlab_router(base: String) -> Box<Handler> {
+    Box::new(move |r: &Req| {
+        if r.header("private-token") != Some(TOKEN) {
+            return json(401, serde_json::json!({"message": "401 Unauthorized"}));
+        }
+        assert!(r.header("authorization").is_none());
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/gl/api/v4/user") => json(200, serde_json::json!({"username": "erin"})),
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp/merge_requests") => {
+                assert!(r.has("state=opened"));
+                let mut list = vec![gl_mr(1, &base, 10), gl_mr(2, &base, 11)];
+                for m in &mut list {
+                    m.as_object_mut().unwrap().remove("head_pipeline");
+                }
+                json(200, serde_json::Value::Array(list))
+            }
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp/merge_requests/1") => {
+                json(200, gl_mr(1, &base, 10))
+            }
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp/merge_requests/2") => {
+                json(200, gl_mr(2, &base, 11))
+            }
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp/merge_requests/1/approvals") => json(
+                200,
+                serde_json::json!({"approved_by": [{"user": {"username": "x"}}]}),
+            ),
+            ("GET", "/gl/api/v4/projects/11") => json(
+                200,
+                serde_json::json!({
+                    "id": 11, "path_with_namespace": "erin/app",
+                    "ssh_url_to_repo": "git@127.0.0.1:erin/app.git",
+                    "http_url_to_repo": format!("{base}/gl/erin/app.git")
+                }),
+            ),
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp") => json(
+                200,
+                serde_json::json!({
+                    "id": 10, "path_with_namespace": "team/sub/app"
+                }),
+            ),
+            ("POST", "/gl/api/v4/projects/erin%2Fapp/merge_requests") => {
+                let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+                assert_eq!(v["title"], "Draft: New thing");
+                assert_eq!(v["source_branch"], "topic");
+                assert_eq!(v["target_project_id"], 10);
+                let mut m = gl_mr(12, &base, 11);
+                m["title"] = v["title"].clone();
+                m["draft"] = true.into();
+                json(201, m)
+            }
+            ("GET", "/gl/api/v4/projects/team%2Fsub%2Fapp/issues") => json(
+                200,
+                serde_json::json!([
+                    {"iid": 3, "title": "Crash", "author": {"username": "x"}, "state": "opened",
+                     "labels": ["p1"], "user_notes_count": 1, "updated_at": "2026-11-01T00:00:00Z",
+                     "web_url": format!("{base}/i/3")}
+                ]),
+            ),
+            _ => json(404, serde_json::json!({"message": "404 Not Found"})),
+        }
+    })
+}
+
+#[tokio::test]
+async fn gitlab_end_to_end() {
+    let mock = Mock::start(gitlab_router);
+    let (core, _) = core();
+    // A relative URL root (`/gl`), as self-managed GitLab allows.
+    let acct = connect(&core, ForgeKind::Gitlab, &format!("{}/gl", mock.base)).await;
+    assert_eq!(acct.login, "erin");
+    let origin = format!("{}/gl/team/sub/app.git", mock.base);
+
+    let list = core.list_prs(&origin, ListState::Open).await.unwrap();
+    assert_eq!(list.items.len(), 2);
+    assert_eq!(list.items[0].checks, Some(CheckState::Success));
+    assert_eq!(list.items[1].checks, Some(CheckState::Pending));
+    assert_eq!(list.items[0].head, "topic-1");
+
+    let d = core.pr_detail(&origin, 1).await.unwrap();
+    assert_eq!(d.review, ReviewState::Approved);
+    assert_eq!(d.comment_count, 7);
+    assert_eq!(d.changed_files, Some(4));
+    assert_eq!(d.mergeable, Some(true));
+    assert_eq!(d.check_list[0].state, CheckState::Success);
+
+    // ssh remotes have no URL root.
+    let ssh = "git@127.0.0.1:team/sub/app.git";
+    let created = core
+        .create_pr(NewPr {
+            remote_url: ssh.into(),
+            head_remote_url: Some("git@127.0.0.1:erin/app.git".into()),
+            head: "topic".into(),
+            base: "main".into(),
+            title: "New thing".into(),
+            body: String::new(),
+            draft: true,
+        })
+        .await
+        .unwrap();
+    assert!(created.draft);
+
+    let issues = core.list_issues(ssh, ListState::Open).await.unwrap();
+    assert_eq!(issues.items[0].state, "open");
+    assert_eq!(issues.items[0].number, 3);
+
+    let plan = core.checkout_pr(ssh, 2, &remotes(ssh)).await.unwrap();
+    assert_eq!(plan.refspec, "merge-requests/2/head");
+    assert_eq!(plan.add_remote.unwrap().url, "git@127.0.0.1:erin/app.git");
+    assert_eq!(plan.remote_branch, "erin/topic-2");
+    let plan = core.checkout_pr(ssh, 1, &remotes(ssh)).await.unwrap();
+    assert_eq!(plan.remote_branch, "origin/topic-1");
+}
+
+// ───────────── Gitea / Forgejo ─────────────
+
+fn gt_pull(n: u64, base: &str) -> serde_json::Value {
+    serde_json::json!({
+        "number": n, "title": if n == 2 { "WIP: half done" } else { "Ready" },
+        "user": {"login": "frank"}, "state": "open", "merged": false,
+        "head": {"ref": format!("b{n}"), "sha": format!("{:040x}", n),
+                 "repo": {"full_name": "me/dots", "ssh_url": "ssh://git@127.0.0.1:2222/me/dots.git",
+                          "clone_url": format!("{base}/me/dots.git")}},
+        "base": {"ref": "main", "sha": null, "repo": null},
+        "updated_at": "2026-11-04T00:00:00Z", "created_at": "2026-11-04T00:00:00Z",
+        "html_url": format!("{base}/me/dots/pulls/{n}"), "body": "text", "comments": 1,
+        "mergeable": false
+    })
+}
+
+fn gitea_router(base: String) -> Box<Handler> {
+    Box::new(move |r: &Req| {
+        if r.header("authorization") != Some(&format!("token {TOKEN}")[..]) {
+            return json(401, serde_json::json!({"message": "token is required"}));
+        }
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/api/v1/user") => json(
+                200,
+                serde_json::json!({"login": "frank", "username": "frank"}),
+            ),
+            ("GET", "/api/v1/repos/me/dots/pulls") => {
+                assert!(r.has("limit=50"));
+                json(
+                    200,
+                    serde_json::json!([gt_pull(1, &base), gt_pull(2, &base)]),
+                )
+            }
+            ("GET", "/api/v1/repos/me/dots/pulls/1") => json(200, gt_pull(1, &base)),
+            ("GET", "/api/v1/repos/me/dots/pulls/1/reviews") => json(
+                200,
+                serde_json::json!([
+                    {"user": {"login": "g"}, "state": "APPROVED"},
+                    {"user": {"login": "h"}, "state": "REQUEST_CHANGES"},
+                    {"user": {"login": "i"}, "state": "REQUEST_CHANGES", "stale": true}
+                ]),
+            ),
+            ("GET", p) if p.starts_with("/api/v1/repos/me/dots/commits/") => json(
+                200,
+                serde_json::json!({
+                    "state": "success", "statuses": [{"context": "ci", "status": "success", "target_url": null}]
+                }),
+            ),
+            ("POST", "/api/v1/repos/me/dots/pulls") => {
+                let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
+                assert_eq!(v["title"], "WIP: Try");
+                assert_eq!(v["head"], "b9");
+                let mut p = gt_pull(9, &base);
+                p["title"] = v["title"].clone();
+                json(201, p)
+            }
+            ("GET", "/api/v1/repos/me/dots/issues") => {
+                assert!(r.has("type=issues"));
+                json(
+                    200,
+                    serde_json::json!([
+                        {"number": 4, "title": "Typo", "user": {"login": "x"}, "state": "open",
+                         "labels": [{"name": "docs"}], "comments": 0, "updated_at": "2026-11-01T00:00:00Z",
+                         "html_url": format!("{base}/me/dots/issues/4")}
+                    ]),
+                )
+            }
+            _ => json(404, serde_json::json!({"message": "not found"})),
+        }
+    })
+}
+
+#[tokio::test]
+async fn gitea_end_to_end() {
+    let mock = Mock::start(gitea_router);
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    assert_eq!(acct.login, "frank");
+    let origin = "ssh://git@127.0.0.1:2222/me/dots.git";
+
+    let list = core.list_prs(origin, ListState::Open).await.unwrap();
+    assert_eq!(list.items.len(), 2);
+    assert!(list.items[1].draft, "WIP: title means draft");
+    assert_eq!(list.items[0].checks, Some(CheckState::Success));
+
+    let d = core.pr_detail(origin, 1).await.unwrap();
+    assert_eq!(d.review, ReviewState::ChangesRequested);
+    assert_eq!(d.mergeable, Some(false));
+
+    let created = core
+        .create_pr(NewPr {
+            remote_url: origin.into(),
+            head_remote_url: Some(origin.into()),
+            head: "b9".into(),
+            base: "main".into(),
+            title: "Try".into(),
+            body: "x".into(),
+            draft: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.number, 9);
+
+    let issues = core.list_issues(origin, ListState::Open).await.unwrap();
+    assert_eq!(issues.items[0].labels, vec!["docs".to_string()]);
+
+    let plan = core.checkout_pr(origin, 1, &remotes(origin)).await.unwrap();
+    assert_eq!(plan.remote_branch, "origin/b1");
+}
+
+// ───────────── errors, limits, privacy ─────────────
+
+#[tokio::test]
+async fn no_account_means_no_request() {
+    let mock = Mock::start(github_router);
+    let (core, _) = core();
+    let e = core
+        .list_prs("git@127.0.0.1:octo/hello.git", ListState::Open)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::NoAccount);
+    assert!(core.detect(&remotes("git@github.com:octo/hello.git"))[0]
+        .account_id
+        .is_none());
+    assert!(mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn bad_token_is_refused_and_not_stored() {
+    let mock = Mock::start(github_router);
+    let (core, secrets) = core();
+    let e = core
+        .add_account(NewAccount {
+            kind: ForgeKind::Github,
+            base_url: mock.base.clone(),
+            token: "wrong-token".into(),
+            hosts: vec![],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::Auth);
+    assert_eq!(e.detail.as_deref(), Some("HTTP 401: Bad credentials"));
+    assert!(core.accounts().is_empty());
+    assert!(lock(&secrets.0).is_empty());
+}
+
+#[tokio::test]
+async fn rate_limits_wait_briefly_or_report() {
+    let hits = Arc::new(Mutex::new(0u32));
+    let h2 = hits.clone();
+    let mock = Mock::start(move |_| {
+        Box::new(move |r: &Req| {
+            if r.path == "/api/v1/user" {
+                return json(200, serde_json::json!({"login": "x"}));
+            }
+            let mut n = lock(&h2);
+            *n += 1;
+            match r.path.as_str() {
+                // First call limited with a 1 s reset, then fine.
+                "/api/v1/repos/a/b/pulls" if *n == 1 => Resp {
+                    status: 403,
+                    body: "{\"message\":\"rate limited\"}".into(),
+                    headers: vec![
+                        ("X-RateLimit-Remaining".into(), "0".into()),
+                        ("Retry-After".into(), "1".into()),
+                    ],
+                },
+                "/api/v1/repos/a/b/pulls" => json(200, serde_json::json!([])),
+                _ => Resp {
+                    status: 429,
+                    body: "{}".into(),
+                    headers: vec![("Retry-After".into(), "120".into())],
+                },
+            }
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let ok = core
+        .list_prs("git@127.0.0.1:a/b.git", ListState::Open)
+        .await
+        .unwrap();
+    assert!(ok.items.is_empty());
+    assert_eq!(mock.count("/api/v1/repos/a/b/pulls"), 2, "retried once");
+    let e = core
+        .list_issues("git@127.0.0.1:a/b.git", ListState::Open)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::RateLimited);
+    assert_eq!(e.retry_after, Some(120));
+}
+
+#[tokio::test]
+async fn pagination_stays_on_origin_and_is_capped() {
+    let mock = Mock::start(|base| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "x"})),
+            "/api/v1/repos/a/b/issues" => Resp {
+                status: 200,
+                body: "[]".into(),
+                headers: vec![(
+                    "Link".into(),
+                    format!("<{base}/api/v1/repos/a/b/issues?page=n>; rel=\"next\""),
+                )],
+            },
+            "/api/v1/repos/a/c/issues" => Resp {
+                status: 200,
+                body: "[]".into(),
+                // Another origin: must not receive the token.
+                headers: vec![(
+                    "Link".into(),
+                    "<http://127.0.0.2:9/steal>; rel=\"next\"".into(),
+                )],
+            },
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let l = core
+        .list_issues("git@127.0.0.1:a/b.git", ListState::Open)
+        .await
+        .unwrap();
+    assert!(l.truncated);
+    assert_eq!(mock.count("/api/v1/repos/a/b/issues"), http::MAX_PAGES);
+    let l = core
+        .list_issues("git@127.0.0.1:a/c.git", ListState::Open)
+        .await
+        .unwrap();
+    assert!(!l.truncated);
+}
+
+#[tokio::test]
+async fn redirects_to_other_hosts_are_not_followed() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "x"})),
+            _ => Resp {
+                status: 302,
+                body: String::new(),
+                headers: vec![("Location".into(), "http://127.0.0.2:9/elsewhere".into())],
+            },
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let e = core
+        .list_prs("git@127.0.0.1:a/b.git", ListState::Open)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::Invalid);
+}
+
+#[tokio::test]
+async fn server_errors_never_echo_the_token() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "x"})),
+            _ => json(
+                500,
+                serde_json::json!({"message": format!("bad header token {TOKEN}")}),
+            ),
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let e = core
+        .pr_detail("git@127.0.0.1:a/b.git", 1)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::Server);
+    let shown = serde_json::to_string(&e).unwrap();
+    assert!(!shown.contains(TOKEN), "{shown}");
+    assert!(shown.contains("***"));
+}
+
+#[tokio::test]
+async fn accounts_file_holds_no_token() {
+    let mock = Mock::start(gitea_router);
+    let dir = std::env::temp_dir().join(format!("strata-forge-test-{}", uuid::Uuid::new_v4()));
+    let path = dir.join(store::ACCOUNTS_FILE);
+    let secrets = Arc::new(MemoryStore::default());
+    let core = ForgeCore::new(Some(path.clone()), secrets.clone());
+    let a = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains(TOKEN));
+    assert!(text.contains("frank"));
+
+    // Connecting the same server again keeps the id and replaces the token.
+    let again = connect(&core, ForgeKind::Gitea, &format!("{}/", mock.base)).await;
+    assert_eq!(again.id, a.id);
+    assert_eq!(core.accounts().len(), 1);
+
+    let mapped = core
+        .set_hosts(&a.id, &["Forge-Alias".into(), " ".into()])
+        .unwrap();
+    assert_eq!(mapped.hosts, vec!["forge-alias".to_string()]);
+    assert!(core.set_hosts(&a.id, &["bad host".into()]).is_err());
+    let det = core.detect(&remotes("forge-alias:me/dots.git"));
+    assert_eq!(det[0].account_id.as_deref(), Some(a.id.as_str()));
+
+    // A fresh core reads the same list back.
+    let reread = ForgeCore::new(Some(path.clone()), secrets.clone());
+    assert_eq!(reread.accounts()[0].hosts, vec!["forge-alias".to_string()]);
+
+    core.remove_account(&a.id).unwrap();
+    assert!(secrets.get(&a.id).unwrap().is_none());
+    assert!(core.accounts().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn base_urls_are_normalized() {
+    let n = |k, s: &str| normalize_base_url(k, s).ok();
+    assert_eq!(n(ForgeKind::Github, ""), Some("https://github.com".into()));
+    assert_eq!(
+        n(ForgeKind::Github, "https://api.github.com/"),
+        Some("https://github.com".into())
+    );
+    assert_eq!(
+        n(ForgeKind::Gitlab, "git.example.com/gitlab/"),
+        Some("https://git.example.com/gitlab".into())
+    );
+    assert_eq!(
+        n(ForgeKind::Gitlab, "https://Git.Example.com/api/v4"),
+        Some("https://git.example.com".into())
+    );
+    assert_eq!(
+        n(ForgeKind::Gitea, "https://forge.example.org:8443"),
+        Some("https://forge.example.org:8443".into())
+    );
+    assert_eq!(
+        n(ForgeKind::Gitea, "http://localhost:3000"),
+        Some("http://localhost:3000".into())
+    );
+    // Plain http elsewhere would send the token in clear text.
+    assert_eq!(n(ForgeKind::Gitea, "http://forge.example.org"), None);
+    assert_eq!(
+        n(ForgeKind::Gitea, "https://user:pw@forge.example.org"),
+        None
+    );
+    assert_eq!(n(ForgeKind::Gitea, ""), None);
+    assert_eq!(n(ForgeKind::Gitea, "ftp://x"), None);
+}
+
+#[test]
+fn review_and_check_reduction() {
+    let r = |v: &[(&str, &str)]| {
+        reduce_reviews(
+            &v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(r(&[]), ReviewState::None);
+    assert_eq!(
+        r(&[("a", "APPROVED"), ("b", "CHANGES_REQUESTED")]),
+        ReviewState::ChangesRequested
+    );
+    assert_eq!(
+        r(&[("a", "CHANGES_REQUESTED"), ("a", "APPROVED")]),
+        ReviewState::Approved
+    );
+    assert_eq!(
+        r(&[("a", "APPROVED"), ("a", "DISMISSED")]),
+        ReviewState::None
+    );
+    assert_eq!(combine_checks([]), CheckState::None);
+    assert_eq!(
+        combine_checks([CheckState::Success, CheckState::Pending]),
+        CheckState::Pending
+    );
+    assert_eq!(
+        combine_checks([CheckState::Pending, CheckState::Failure]),
+        CheckState::Failure
+    );
+    assert_eq!(
+        combine_checks([CheckState::None, CheckState::Success]),
+        CheckState::Success
+    );
+}
+
+#[test]
+fn branch_and_remote_names() {
+    assert!(valid_branch("feature/x-1"));
+    assert!(!valid_branch("-rf"));
+    assert!(!valid_branch("a..b"));
+    assert!(!valid_branch("a b"));
+    let taken = remotes("x");
+    assert_eq!(fork_remote_name("origin", &taken), "origin-2");
+    assert_eq!(fork_remote_name("we!rd", &taken), "we-rd");
+}
+
+#[test]
+fn errors_serialize_for_the_ui() {
+    let e = ForgeError::rate_limited(30);
+    let v = serde_json::to_value(&e).unwrap();
+    assert_eq!(v["code"], "rateLimited");
+    assert_eq!(v["retryAfter"], 30);
+    assert!(v.get("detail").is_none());
+    let v = serde_json::to_value(ForgeError::from_status(422, Some("x".into()))).unwrap();
+    assert_eq!(v["code"], "invalid");
+    assert_eq!(v["detail"], "HTTP 422: x");
+}

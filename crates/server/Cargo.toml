@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 strata-protocol.workspace = true
+strata-graph-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Pure-Rust feature set only, so the static musl build needs no C toolchain.
