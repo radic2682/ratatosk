@@ -15,7 +15,9 @@ uploads to the server and talks to over SSH stdio. Read `docs/spec.md` first; th
   and releases need the owner's explicit OK each time.
 - UI text follows `docs/copy-guide.md` (Korean first, fixed git glossary). Review every new string.
 - Never weaken the CSP or widen Tauri capabilities without a written reason. No runtime `<style>`
-  injection (release builds ignore it under the CSP nonce). No native `<select>`.
+  injection: today's CSP allows inline styles, but Tauri adds a nonce to `style-src` when the CSP
+  lists hashes or nonces, and then inline styles stop working — keep styles in CSS files so a CSP
+  change can't break the UI. No native `<select>`.
 - Remote content (commit messages, file names, diffs) is untrusted text: render as text, never HTML.
 
 ## Checks before calling something done
