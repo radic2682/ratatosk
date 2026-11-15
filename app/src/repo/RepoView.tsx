@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowRightLeft,
@@ -41,11 +41,32 @@ import { CommitInfo } from "./CommitInfo";
 import { ForcePushDialog, FormDialog, StashDialog, validators } from "./dialogs";
 import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
-import { CommandPalette, OpBanner, ShortcutsDialog, type Action } from "./Palette";
+import { OpBanner } from "./OpBanner";
+import type { Action } from "./Palette";
 import { Sidebar } from "./Sidebar";
-import { BlameView, CompareView, HistoryView, type Side } from "./SideView";
+import type { Side } from "./SideView";
 import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
+
+// Loaded on demand; prefetched when the browser is idle after a repo opens.
+const loadPalette = () => import("./Palette");
+const loadSide = () => import("./SideView");
+const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const ShortcutsDialog = lazy(() => loadPalette().then((m) => ({ default: m.ShortcutsDialog })));
+const HistoryView = lazy(() => loadSide().then((m) => ({ default: m.HistoryView })));
+const BlameView = lazy(() => loadSide().then((m) => ({ default: m.BlameView })));
+const CompareView = lazy(() => loadSide().then((m) => ({ default: m.CompareView })));
+export function prefetchRepoChunks() {
+  const go = () => {
+    void loadPalette();
+    void loadSide();
+    void import("./DiffOverlay");
+    void import("../ui/syntaxLangs");
+  };
+  const ric = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+  if (ric) ric(go);
+  else setTimeout(go, 1500);
+}
 
 const SIDE_KEY = "strata.sideW";
 const PANEL_KEY = "strata.panelW";
@@ -154,6 +175,8 @@ export function RepoView({
   const panelMax = Math.max(PANEL_MIN, Math.round(panesW * 0.5));
   const panelAuto = mainW < 1280 ? PANEL_MIN : PANEL_DEFAULT;
   const panelNow = Math.max(PANEL_MIN, Math.min(panelMax, panelW ?? panelAuto));
+
+  useEffect(() => prefetchRepoChunks(), []);
 
   // Keep the recent-repos entry's branch current.
   useEffect(() => {
@@ -728,6 +751,7 @@ export function RepoView({
     }
     if (isDemo("palette")) open((c) => <CommandPalette actions={actions} onClose={c} />);
     if (isDemo("ctxmenu")) {
+      selectRow(1, false);
       const box = paneRef.current?.getBoundingClientRect();
       if (box) rowMenu({ clientX: box.left + 420, clientY: box.top + 160 }, wipOff + 1);
     }
@@ -870,9 +894,11 @@ export function RepoView({
               compact={paneW < 640}
               offline={offline}
             />
+            <Suspense fallback={null}>
             {side?.kind === "history" && <HistoryView sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "blame" && <BlameView sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "compare" && <CompareView sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
+            </Suspense>
           </div>
           <Splitter
             className="panel-split"
@@ -926,7 +952,7 @@ export function RepoView({
       </div>
 
       {/* M7: dialogs from a background tab wait until it's shown. */}
-      {active && dialog?.(close)}
+      {active && <Suspense fallback={null}>{dialog?.(close)}</Suspense>}
       {active && menu.node}
       {active && api.error && <ErrorDialog title={api.error.title} hint={api.error.hint} detail={api.error.detail} actions={api.error.actions} onClose={() => api.setError(null)} />}
     </div>

@@ -1,5 +1,4 @@
 import type { Request, Response, ResponseOf } from "../protocol";
-import { createMockBridge } from "./mock";
 import { createTauriBridge } from "./tauri";
 import type { Bridge } from "./types";
 import { toRpcError } from "./types";
@@ -8,7 +7,8 @@ export * from "./types";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-const raw: Bridge = isTauri ? createTauriBridge() : createMockBridge();
+// The mock (browser dev and tests) loads as its own chunk, so the app bundle doesn't carry it.
+const raw: Bridge = isTauri ? createTauriBridge() : (await import("./mock")).createMockBridge();
 const live = new Set<string>();
 
 /** The bridge, with the open sessions tracked so a page reload can close them first. */

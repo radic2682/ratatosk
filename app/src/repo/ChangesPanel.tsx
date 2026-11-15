@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useScrollFade } from "../ui/useScrollFade";
 import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, History, Maximize2, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import type { FileChange, FileDiff, Hunk, RpcError } from "../protocol";
@@ -209,7 +210,7 @@ export function ChangesPanel({
 
   // Undo the last commit: only when it isn't pushed and isn't a merge.
   const headRow = api.headRow !== null ? api.get(api.headRow) : undefined;
-  const canUndo = !offline && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
+  const canUndo = !offline && !status?.operation && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
   const undoLast = async () => {
     const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("되돌리지 못했습니다"));
     if (ok) api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다. 바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
@@ -352,6 +353,7 @@ export function ChangesPanel({
       );
     });
 
+  const fade = useScrollFade<HTMLDivElement>();
   const diffBlock = (forStaged: boolean) =>
     sel && sel.staged === forStaged ? (
       <DiffView
@@ -381,7 +383,7 @@ export function ChangesPanel({
         <span className="nowrap">· {t("파일 {n}개", { n: total })}</span>
       </div>
 
-      <div className="panel-scroll">
+      <div className={cx("panel-scroll", fade.cls)} ref={fade.ref}>
         {!status ? (
           <div className="blk">
             {[0, 1, 2].map((i) => (

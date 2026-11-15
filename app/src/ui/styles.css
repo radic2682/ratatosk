@@ -3823,3 +3823,21 @@ code,
     transition: none;
   }
 }
+
+/* scroll boxes fade at the edge that has more content (ui/useScrollFade.ts) */
+.panel-scroll {
+  padding-bottom: 16px;
+  scroll-padding-bottom: 16px;
+}
+.panel-scroll.fade-b {
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
+}
+.panel-scroll.fade-t {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 16px);
+  mask-image: linear-gradient(to bottom, transparent, black 16px);
+}
+.panel-scroll.fade-t.fade-b {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 24px), transparent);
+}
