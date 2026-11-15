@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>Graph B Variants</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<style>
+body{margin:0;background:#141518;font-family:'Pretendard Variable',sans-serif;color:#e6e6e6;padding:24px;display:grid;grid-template-columns:repeat(2,640px);gap:20px;justify-content:center}
+.panel{background:#232324;border-radius:10px;box-shadow:0 0 0 1px #333;overflow:hidden}
+.panel.light{background:#fff;color:#1f1f1f;box-shadow:0 0 0 1px #ddd}
+.hd{padding:12px 16px 10px;display:flex;align-items:baseline;gap:10px;border-bottom:1px solid #333}
+.light .hd{border-color:#e8e8e8}
+.hd b{font-size:15px}.hd span{font-size:12.5px;opacity:.65}
+canvas{display:block}
+</style></head><body>
+<div class="panel" id="d1"><div class="hd"><b>B1</b><span>작성자 색 점, 틈을 둔 브랜치 고리</span></div></div>
+<div class="panel light" id="l1"><div class="hd"><b>B1 밝게</b></div></div>
+<div class="panel" id="d2"><div class="hd"><b>B2</b><span>브랜치 색으로 채운 점, 테두리 없음</span></div></div>
+<div class="panel light" id="l2"><div class="hd"><b>B2 밝게</b></div></div>
+<div class="panel" id="d3"><div class="hd"><b>B3</b><span>작성자 색 점, 바깥 고리 없이 아래에 브랜치 색 받침</span></div></div>
+<div class="panel light" id="l3"><div class="hd"><b>B3 밝게</b></div></div>
+<script>
+const R=[
+ {l:0,p:[1,2],m:"Merge branch 'feature/canvas'",a:'MJ',d:'방금',merge:1,refs:[['main',0,'head'],['origin/main',0,'remote']]},
+ {l:0,p:[6],m:'Bump version to 0.2.0',a:'JW',d:'12분 전'},
+ {l:1,p:[4],m:'Draw lanes on canvas',a:'SY',d:'1시간 전',refs:[['feature/canvas',1,'local']]},
+ {l:2,p:[7],m:'Try a WebGL renderer',a:'DH',d:'2시간 전',refs:[['experiment',2,'local']]},
+ {l:1,p:[5],m:'Add virtual scroll',a:'SY',d:'3시간 전'},
+ {l:1,p:[6],m:'Split the graph renderer',a:'DH',d:'어제'},
+ {l:0,p:[7,8],m:"Merge branch 'fix/otp'",a:'MJ',d:'어제',merge:1},
+ {l:0,p:[10],m:'Update CI matrix',a:'JW',d:'어제'},
+ {l:1,p:[9],m:'Relay the OTP prompt to a dialog',a:'DH',d:'2일 전',refs:[['fix/otp',3,'local']]},
+ {l:1,p:[10],m:'Ask for the passphrase once',a:'DH',d:'2일 전'},
+ {l:0,p:[11],m:'Read hosts from ~/.ssh/config',a:'SY',d:'3일 전',refs:[['v0.1.0',4,'tag']]},
+ {l:0,p:[],m:'Initial commit',a:'MJ',d:'2주 전'},
+];
+const BC=[0,0,1,2,1,1,0,0,3,3,0,0];
+const DARK={pal:['#6aa6ff','#b48cff','#4cc89a','#ffa95c','#ff7aa8'],bg:'#232324',ink:'#ececec',dim:'#a0a0a0',row:'#29292a',sel:'rgba(106,166,255,.14)',dark:true};
+const LIGHT={pal:['#2f7be6','#7a5cd6','#1e9e69','#e07a24','#d6487f'],bg:'#ffffff',ink:'#1f1f1f',dim:'#6b6b6b',row:'#fafafa',sel:'rgba(31,122,224,.09)',dark:false};
+const AV={MJ:['#5b8def','#3d6fd6'],JW:['#2fae7a','#1f8f60'],SY:['#9a6bf0','#7d4fe0'],DH:['#e58a3a','#c96f20']};
+const ROW=40, REFW=170, GX=REFW+22, LX=26, MSGX=REFW+110, W=640;
+function circ(g,x,y,r){g.beginPath();g.arc(x,y,r,0,Math.PI*2);}
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+function draw(id,v,T){
+ const H=R.length*ROW+10, dpr=2, c=document.createElement('canvas'); c.width=W*dpr;c.height=H*dpr;c.style.width=W+'px';c.style.height=H+'px';
+ document.getElementById(id).appendChild(c); const g=c.getContext('2d'); g.scale(dpr,dpr);
+ g.fillStyle=T.bg; g.fillRect(0,0,W,H);
+ const x=l=>GX+l*LX, y=i=>i*ROW+ROW/2+5, col=i=>T.pal[BC[i]];
+ R.forEach((r,i)=>{ if(i%2){g.fillStyle=T.row; g.fillRect(0,y(i)-ROW/2,W,ROW);} });
+ g.fillStyle=T.sel; g.fillRect(0,y(2)-ROW/2,W,ROW);
+ // edges: rounded rails
+ const lw=3, rad=12;
+ const haloR=(r)=>{ const head=r.refs&&r.refs[0][2]==='head'; if(head) return (r.merge?9.5:15)+1; return r.merge?6.5:(v===1?14:12.5); };
+ g.save(); g.beginPath(); g.rect(0,0,W,H); R.forEach((r,i)=>{ g.moveTo(x(r.l)+haloR(r),y(i)); g.arc(x(r.l),y(i),haloR(r),0,Math.PI*2); }); g.clip('evenodd');
+ R.forEach((a,i)=>a.p.forEach(pi=>{ const b=R[pi], x1=x(a.l),y1=y(i),x2=x(b.l),y2=y(pi);
+   const cc= a.l===b.l?col(i):(a.l<b.l?col(pi):col(i));
+   g.save(); g.strokeStyle=cc; g.lineWidth=lw; g.lineCap='round'; g.lineJoin='round'; g.beginPath(); g.moveTo(x1,y1);
+   if(x1===x2) g.lineTo(x2,y2);
+   else if(a.l<b.l){ g.lineTo(x2-rad,y1); g.arcTo(x2,y1,x2,y1+rad,rad); g.lineTo(x2,y2);}
+   else { g.lineTo(x1,y2-rad); g.arcTo(x1,y2,x1+(x2>x1?rad:-rad),y2,rad); g.lineTo(x2,y2);}
+   g.stroke(); g.restore(); }));
+ g.restore();
+ // chips
+ R.forEach((r,i)=>{ if(!r.refs) return; let rx=REFW-4;
+   [...r.refs].reverse().forEach(([n,ci,k])=>{ const cc=T.pal[ci]; g.font='600 12px Pretendard Variable'; const tw=g.measureText(n).width+(k==='local'?14:28); rx-=tw; const yy=y(i)-12;
+     if(k==='head'){ g.fillStyle=cc; } else { g.fillStyle=cc+(T.dark?'30':'1e'); }
+     rr(g,rx,yy,tw,24,12); g.fill();
+     g.fillStyle=k==='head'?(T.dark?'#0e1116':'#fff'):cc;
+     const ic=k==='tag'?'◆':k==='remote'?'☁':k==='head'?'✓':'';
+     if(ic){ g.font='700 10.5px Pretendard Variable'; g.fillText(ic,rx+9,yy+16); }
+     g.font='600 12px Pretendard Variable'; g.fillText(n,rx+(ic?22:7),yy+16.5); rx-=6; });
+   // connector: solid, faint
+   g.save(); g.beginPath(); g.rect(0,0,W,H); for(let k=0;k<r.l;k++){ g.rect(x(k)-5,y(i)-3,10,6); } g.clip('evenodd'); g.strokeStyle=T.pal[r.refs[0][1]]; g.globalAlpha=.45; g.lineWidth=1.5; g.beginPath(); g.moveTo(REFW,y(i)); g.lineTo(x(r.l)-14,y(i)); g.stroke(); g.restore();
+ });
+ // nodes
+ R.forEach((r,i)=>{ const cx=x(r.l), cy=y(i), cc=col(i), head=r.refs&&r.refs[0][2]==='head';
+   if(head){ const rr2=r.merge?9.5:15; g.strokeStyle=cc; g.lineWidth=2; circ(g,cx,cy,rr2); g.stroke(); }
+   if(r.merge){ g.fillStyle=cc; circ(g,cx,cy,4.5); g.fill(); }
+   else {
+     const [a1,a2]=AV[r.a];
+     if(v===1){ g.strokeStyle=cc; g.lineWidth=2.5; circ(g,cx,cy,12.2); g.stroke();
+       const gr=g.createLinearGradient(cx,cy-9,cx,cy+9); gr.addColorStop(0,a1); gr.addColorStop(1,a2); g.fillStyle=gr; circ(g,cx,cy,8.6); g.fill(); }
+     if(v===2){ const gr=g.createLinearGradient(cx,cy-11,cx,cy+11); gr.addColorStop(0,cc); gr.addColorStop(1,shade(cc,-18)); g.fillStyle=gr; circ(g,cx,cy,10.5); g.fill(); }
+     if(v===3){ g.save(); g.shadowColor=T.dark?'rgba(0,0,0,.55)':'rgba(0,0,0,.18)'; g.shadowBlur=6; g.shadowOffsetY=1.5; g.fillStyle=cc; circ(g,cx,cy,11.5); g.fill(); g.restore();
+       const gr=g.createLinearGradient(cx,cy-10,cx,cy+10); gr.addColorStop(0,a1); gr.addColorStop(1,a2); g.fillStyle=gr; circ(g,cx,cy,9.5); g.fill(); }
+     g.fillStyle='#fff'; g.font='700 8.5px Pretendard Variable'; g.textAlign='center'; g.fillText(r.a,cx,cy+3.1); g.textAlign='left';
+   }
+   g.fillStyle=r.merge?T.dim:T.ink; g.font='500 13.5px Pretendard Variable'; g.fillText(r.m,MSGX,cy+5);
+   g.fillStyle=T.dim; g.font='500 12.5px Pretendard Variable'; g.fillText(r.d,W-70,cy+5);
+ });
+}
+function shade(h,p){const n=parseInt(h.slice(1),16);let r=n>>16,g=n>>8&255,b=n&255;const f=v=>Math.max(0,Math.min(255,Math.round(v*(100+p)/100)));return '#'+[f(r),f(g),f(b)].map(v=>v.toString(16).padStart(2,'0')).join('');}
+document.fonts.load('600 12px "Pretendard Variable"').then(()=>{ [1,2,3].forEach(v=>{draw('d'+v,v,DARK);draw('l'+v,v,LIGHT);}); });
+</script></body></html>
