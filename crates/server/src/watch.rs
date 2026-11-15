@@ -1,0 +1,877 @@
+//! File watching for the open repository.
+//!
+//! Directories are watched one by one (non-recursive) so the walk can skip
+//! `.git/objects`, nested repositories and gitignored directories instead of
+//! burning inotify watches on them. When watches cannot be added (inotify
+//! limit, or any backend failure) the watcher falls back to polling the few
+//! files under `.git` that matter.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RenameMode};
+use notify::Watcher as _;
+
+use crate::{git, log};
+
+/// Quiet time before a batch of events is reported.
+const DEBOUNCE: Duration = Duration::from_millis(150);
+/// Longest a busy stream of events can delay a report.
+const MAX_DELAY: Duration = Duration::from_millis(1000);
+const POLL_EVERY: Duration = Duration::from_secs(1);
+/// Work-tree paths reported per batch.
+pub const SAMPLE: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Batch {
+        /// HEAD, branches, tags, stash or config moved.
+        refs: bool,
+        /// Index (or merge/rebase state) changed.
+        index: bool,
+        /// Work-tree changes; `paths` is a sample relative to the root,
+        /// empty when the backend lost track and everything may have changed.
+        worktree: bool,
+        paths: Vec<String>,
+    },
+    Degraded(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub root: PathBuf,
+    pub git_dir: PathBuf,
+    pub common_dir: PathBuf,
+    pub bare: bool,
+    /// Stop adding watches past this many and fall back to polling.
+    pub max_watches: Option<usize>,
+}
+
+pub struct Watch {
+    stop: Arc<AtomicBool>,
+    /// Set once the watcher has fallen back to polling (it can happen later,
+    /// when a new directory hits the watch limit).
+    polling: Arc<AtomicBool>,
+}
+
+impl Watch {
+    pub fn mode(&self) -> &'static str {
+        if self.polling.load(Ordering::SeqCst) {
+            "poll"
+        } else {
+            "inotify"
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+// ───────────────────────── classification ─────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitKind {
+    Index,
+    Refs,
+    Ignore,
+}
+
+/// What a change to `rel` (relative to a git dir, `/`-separated) means.
+pub fn classify_git(rel: &str) -> GitKind {
+    if rel.ends_with(".lock") || rel == "objects" || rel.starts_with("objects/") {
+        return GitKind::Ignore;
+    }
+    match rel {
+        "index" => GitKind::Index,
+        "HEAD" | "packed-refs" | "config" | "refs" | "logs/refs/stash" => GitKind::Refs,
+        "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD" | "BISECT_LOG"
+        | "rebase-merge" | "rebase-apply" => GitKind::Index,
+        _ if rel.starts_with("refs/") => GitKind::Refs,
+        _ if rel.starts_with("rebase-merge/") || rel.starts_with("rebase-apply/") => GitKind::Index,
+        _ => GitKind::Ignore,
+    }
+}
+
+fn rel_str(p: &Path) -> String {
+    p.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Where {
+    Git(GitKind),
+    WorkTree(String),
+    Outside,
+}
+
+pub fn locate(cfg: &Config, p: &Path) -> Where {
+    if let Ok(rel) = p.strip_prefix(&cfg.git_dir) {
+        let k = classify_git(&rel_str(rel));
+        // linked worktrees: refs live in the common dir
+        if k != GitKind::Ignore || cfg.git_dir == cfg.common_dir {
+            return Where::Git(k);
+        }
+    }
+    if let Ok(rel) = p.strip_prefix(&cfg.common_dir) {
+        return Where::Git(classify_git(&rel_str(rel)));
+    }
+    if cfg.bare {
+        return Where::Outside;
+    }
+    match p.strip_prefix(&cfg.root) {
+        Ok(rel) => {
+            let r = rel_str(rel);
+            // a nested .git (submodule, our own when git_dir is elsewhere) is noise
+            if r.is_empty()
+                || r == ".git"
+                || r.starts_with(".git/")
+                || r.contains("/.git/")
+                || r.ends_with("/.git")
+            {
+                Where::Outside
+            } else {
+                Where::WorkTree(r)
+            }
+        }
+        Err(_) => Where::Outside,
+    }
+}
+
+// ───────────────────────── adding watches ─────────────────────────
+
+#[derive(Debug)]
+pub enum AddError {
+    /// The directory vanished or is unreadable; skip it.
+    Skip,
+    /// Out of watches (or the backend broke): give up on watching.
+    Fatal(String),
+}
+
+pub trait AddWatch {
+    fn add(&mut self, dir: &Path) -> Result<(), AddError>;
+}
+
+struct Notify<'a> {
+    w: &'a mut notify::RecommendedWatcher,
+    count: usize,
+    max: Option<usize>,
+}
+
+impl AddWatch for Notify<'_> {
+    fn add(&mut self, dir: &Path) -> Result<(), AddError> {
+        if self.max.is_some_and(|m| self.count >= m) {
+            return Err(AddError::Fatal(format!(
+                "watch limit of {} directories reached",
+                self.count
+            )));
+        }
+        match self.w.watch(dir, notify::RecursiveMode::NonRecursive) {
+            Ok(()) => {
+                self.count += 1;
+                Ok(())
+            }
+            Err(e) => Err(classify_notify_error(e)),
+        }
+    }
+}
+
+fn classify_notify_error(e: notify::Error) -> AddError {
+    use notify::ErrorKind as K;
+    const LIMIT: &str = "inotify watch limit reached (fs.inotify.max_user_watches)";
+    match &e.kind {
+        K::PathNotFound | K::WatchNotFound => AddError::Skip,
+        K::MaxFilesWatch => AddError::Fatal(LIMIT.into()),
+        // ENOSPC from inotify_add_watch means the per-user watch budget is spent
+        K::Io(io) if io.raw_os_error() == Some(28) => AddError::Fatal(LIMIT.into()),
+        K::Io(io)
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            AddError::Skip
+        }
+        _ => AddError::Fatal(format!("file watching failed: {e}")),
+    }
+}
+
+/// Watches `top` and the directories below it, except those `skip` rejects.
+/// Returns the directories watched.
+pub fn add_tree(
+    a: &mut dyn AddWatch,
+    top: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+) -> Result<usize, String> {
+    let mut n = 0;
+    let mut stack = vec![top.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        match a.add(&dir) {
+            Ok(()) => n += 1,
+            Err(AddError::Skip) => continue,
+            Err(AddError::Fatal(r)) => return Err(r),
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            // file_type does not follow symlinks: linked dirs are not descended
+            if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let p = e.path();
+            if !skip(&p) {
+                stack.push(p);
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Gitignored directories (absolute), cheap to get with `--directory`.
+fn ignored_dirs(root: &Path) -> HashSet<PathBuf> {
+    let out = git::run(git::read_cmd(root).args([
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+    ]));
+    let mut set = HashSet::new();
+    if let Ok(o) = out {
+        if o.ok() {
+            for rec in o.stdout.split(|&b| b == 0) {
+                if let Some(d) = rec.strip_suffix(b"/") {
+                    set.insert(root.join(String::from_utf8_lossy(d).as_ref()));
+                }
+            }
+        }
+    }
+    set
+}
+
+fn is_ignored(root: &Path, dir: &Path) -> bool {
+    let Ok(rel) = dir.strip_prefix(root) else {
+        return false;
+    };
+    let mut c = git::read_cmd(root);
+    c.args(["check-ignore", "-q", "--"])
+        .arg(format!("{}/", rel_str(rel)));
+    git::run(&mut c).map(|o| o.ok()).unwrap_or(false)
+}
+
+/// Drops gitignored paths from a sample.
+fn filter_ignored(root: &Path, paths: Vec<String>) -> Vec<String> {
+    if paths.is_empty() {
+        return paths;
+    }
+    let mut input = Vec::new();
+    for p in &paths {
+        input.extend_from_slice(p.as_bytes());
+        input.push(0);
+    }
+    let mut c = git::read_cmd(root);
+    c.args(["check-ignore", "-z", "--stdin"]);
+    let Ok(out) = git::run_with_input(&mut c, Some(&input)) else {
+        return paths;
+    };
+    // exit 1 = nothing ignored; anything else non-zero = error, keep all
+    if !out.ok() {
+        return paths;
+    }
+    let ignored: HashSet<&[u8]> = out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|r| !r.is_empty())
+        .collect();
+    paths
+        .into_iter()
+        .filter(|p| !ignored.contains(p.as_bytes()))
+        .collect()
+}
+
+fn has_git_entry(dir: &Path) -> bool {
+    dir.join(".git").exists()
+}
+
+fn worktree_skip(cfg: &Config, ignored: &HashSet<PathBuf>) -> impl Fn(&Path) -> bool {
+    let git_dir = cfg.git_dir.clone();
+    let common = cfg.common_dir.clone();
+    let ignored = ignored.clone();
+    move |p: &Path| {
+        p.file_name().is_some_and(|n| n == ".git")
+            || p == git_dir
+            || p == common
+            || ignored.contains(p)
+            || has_git_entry(p)
+    }
+}
+
+fn add_git_dirs(a: &mut dyn AddWatch, cfg: &Config) -> Result<(), String> {
+    let none = |_: &Path| false;
+    let only_top = |_: &Path| true;
+    add_tree(a, &cfg.git_dir, &only_top)?;
+    if cfg.common_dir != cfg.git_dir {
+        add_tree(a, &cfg.common_dir, &only_top)?;
+    }
+    add_tree(a, &cfg.common_dir.join("refs"), &none)?;
+    let stash_dir = cfg.common_dir.join("logs/refs");
+    if stash_dir.is_dir() {
+        add_tree(a, &stash_dir, &only_top)?;
+    }
+    // rebase state dirs come and go; their creation is seen in the git dir
+    Ok(())
+}
+
+// ───────────────────────── start ─────────────────────────
+
+/// Starts watching; `on_change` runs on the watcher thread.
+pub fn start(cfg: Config, on_change: impl Fn(Change) + Send + 'static) -> Watch {
+    let stop = Arc::new(AtomicBool::new(false));
+    let polling = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = crossbeam_channel::unbounded::<notify::Result<notify::Event>>();
+    let watcher = notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    });
+    let setup = watcher
+        .map_err(|e| format!("file watching unavailable: {e}"))
+        .and_then(|mut w| {
+            let t0 = Instant::now();
+            let mut a = Notify {
+                w: &mut w,
+                count: 0,
+                max: cfg.max_watches,
+            };
+            add_git_dirs(&mut a, &cfg)?;
+            if !cfg.bare {
+                let ignored = ignored_dirs(&cfg.root);
+                add_tree(&mut a, &cfg.root, &worktree_skip(&cfg, &ignored))?;
+            }
+            log!("watching {} directories ({:?})", a.count, t0.elapsed());
+            let count = a.count;
+            Ok((w, count))
+        });
+
+    match setup {
+        Ok((w, count)) => {
+            let (s, p) = (stop.clone(), polling.clone());
+            std::thread::Builder::new()
+                .name("watch".into())
+                .spawn(move || event_loop(cfg, w, count, rx, s, p, on_change))
+                .expect("spawn watcher thread");
+            Watch { stop, polling }
+        }
+        Err(reason) => {
+            log!("watch degraded: {reason}");
+            polling.store(true, Ordering::SeqCst);
+            let (s, p) = (stop.clone(), polling.clone());
+            std::thread::Builder::new()
+                .name("poll".into())
+                .spawn(move || {
+                    on_change(Change::Degraded(reason));
+                    poll_loop(cfg, s, p, on_change)
+                })
+                .expect("spawn poll thread");
+            Watch { stop, polling }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    refs: bool,
+    index: bool,
+    worktree: bool,
+    paths: BTreeSet<String>,
+    first: Option<Instant>,
+    last: Option<Instant>,
+}
+
+fn event_loop(
+    cfg: Config,
+    mut w: notify::RecommendedWatcher,
+    mut count: usize,
+    rx: crossbeam_channel::Receiver<notify::Result<notify::Event>>,
+    stop: Arc<AtomicBool>,
+    polling: Arc<AtomicBool>,
+    on_change: impl Fn(Change),
+) {
+    let mut p = Pending::default();
+    let ignored = if cfg.bare {
+        HashSet::new()
+    } else {
+        ignored_dirs(&cfg.root)
+    };
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let wait = match p.first {
+            Some(_) => DEBOUNCE
+                .saturating_sub(p.last.map(|l| l.elapsed()).unwrap_or_default())
+                .max(Duration::from_millis(5)),
+            None => Duration::from_millis(200),
+        };
+        match rx.recv_timeout(wait) {
+            Ok(Ok(ev)) => {
+                let new_dirs = absorb(&cfg, &ev, &mut p);
+                for d in new_dirs {
+                    let in_git = d.starts_with(&cfg.git_dir) || d.starts_with(&cfg.common_dir);
+                    let skip_ok = in_git || !is_ignored(&cfg.root, &d);
+                    if !skip_ok {
+                        continue;
+                    }
+                    let mut a = Notify {
+                        w: &mut w,
+                        count,
+                        max: cfg.max_watches,
+                    };
+                    let res = if in_git {
+                        add_tree(&mut a, &d, &|_: &Path| false)
+                    } else {
+                        add_tree(&mut a, &d, &worktree_skip(&cfg, &ignored))
+                    };
+                    count = a.count;
+                    if let Err(reason) = res {
+                        drop(w);
+                        on_change(Change::Degraded(reason));
+                        return poll_loop(cfg, stop, polling, on_change);
+                    }
+                }
+            }
+            Ok(Err(e)) => {
+                log!("watch error: {e}");
+                if let AddError::Fatal(reason) = classify_notify_error(e) {
+                    drop(w);
+                    on_change(Change::Degraded(reason));
+                    return poll_loop(cfg, stop, polling, on_change);
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+        }
+        if let (Some(first), Some(last)) = (p.first, p.last) {
+            if last.elapsed() >= DEBOUNCE || first.elapsed() >= MAX_DELAY {
+                flush(&cfg, std::mem::take(&mut p), &stop, &on_change);
+            }
+        }
+    }
+}
+
+/// Folds one event into `p`; returns new directories that need watches.
+fn absorb(cfg: &Config, ev: &notify::Event, p: &mut Pending) -> Vec<PathBuf> {
+    let now = Instant::now();
+    let mut new_dirs = Vec::new();
+    if ev.need_rescan() {
+        p.refs = true;
+        p.index = true;
+        p.worktree = !cfg.bare;
+    } else {
+        match ev.kind {
+            // reads (git status, editors opening files) are not changes
+            EventKind::Access(AccessKind::Close(AccessMode::Write)) => {}
+            EventKind::Access(_) => return new_dirs,
+            _ => {}
+        }
+        let may_be_new_dir = matches!(
+            ev.kind,
+            EventKind::Create(CreateKind::Folder | CreateKind::Any)
+                | EventKind::Modify(ModifyKind::Name(
+                    RenameMode::To | RenameMode::Both | RenameMode::Any
+                ))
+        );
+        for (i, path) in ev.paths.iter().enumerate() {
+            // for a "both" rename the destination is the last path
+            if may_be_new_dir && (ev.paths.len() == 1 || i == ev.paths.len() - 1) && path.is_dir() {
+                new_dirs.push(path.clone());
+            }
+            match locate(cfg, path) {
+                Where::Git(GitKind::Index) => p.index = true,
+                Where::Git(GitKind::Refs) => p.refs = true,
+                Where::Git(GitKind::Ignore) | Where::Outside => continue,
+                Where::WorkTree(rel) => {
+                    p.worktree = true;
+                    if p.paths.len() < 2000 {
+                        p.paths.insert(rel);
+                    }
+                }
+            }
+        }
+    }
+    if p.refs || p.index || p.worktree {
+        p.first.get_or_insert(now);
+        p.last = Some(now);
+    }
+    new_dirs
+}
+
+fn flush(cfg: &Config, p: Pending, stop: &AtomicBool, on_change: &impl Fn(Change)) {
+    let mut worktree = p.worktree;
+    let mut paths: Vec<String> = Vec::new();
+    if worktree && !p.paths.is_empty() {
+        paths = filter_ignored(&cfg.root, p.paths.into_iter().collect());
+        // every changed path was ignored: nothing the UI shows has changed
+        if paths.is_empty() {
+            worktree = false;
+        }
+        paths.truncate(SAMPLE);
+    }
+    if !(p.refs || p.index || worktree) || stop.load(Ordering::SeqCst) {
+        return;
+    }
+    on_change(Change::Batch {
+        refs: p.refs,
+        index: p.index,
+        worktree,
+        paths,
+    });
+}
+
+// ───────────────────────── polling ─────────────────────────
+
+type Stamp = (Option<SystemTime>, u64);
+
+fn stamp(p: &Path) -> Option<Stamp> {
+    std::fs::metadata(p)
+        .ok()
+        .map(|m| (m.modified().ok(), m.len()))
+}
+
+/// The files polling looks at, with their current stamps.
+fn poll_snapshot(cfg: &Config) -> HashMap<PathBuf, Stamp> {
+    let mut files: Vec<PathBuf> = vec![
+        cfg.git_dir.join("index"),
+        cfg.git_dir.join("HEAD"),
+        cfg.common_dir.join("packed-refs"),
+        cfg.common_dir.join("config"),
+        cfg.common_dir.join("logs/refs/stash"),
+    ];
+    for marker in [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "REBASE_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ] {
+        files.push(cfg.git_dir.join(marker));
+    }
+    let mut stack = vec![cfg.common_dir.join("refs")];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => stack.push(e.path()),
+                Ok(_) => files.push(e.path()),
+                Err(_) => {}
+            }
+        }
+    }
+    files
+        .into_iter()
+        .filter_map(|f| stamp(&f).map(|s| (f, s)))
+        .collect()
+}
+
+fn poll_loop(
+    cfg: Config,
+    stop: Arc<AtomicBool>,
+    polling: Arc<AtomicBool>,
+    on_change: impl Fn(Change),
+) {
+    polling.store(true, Ordering::SeqCst);
+    let mut prev = poll_snapshot(&cfg);
+    loop {
+        let until = Instant::now() + POLL_EVERY;
+        while Instant::now() < until {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let cur = poll_snapshot(&cfg);
+        let mut p = Pending::default();
+        let changed = cur
+            .iter()
+            .filter(|(k, v)| prev.get(*k) != Some(v))
+            .map(|(k, _)| k)
+            .chain(prev.keys().filter(|k| !cur.contains_key(*k)));
+        for path in changed {
+            match locate(&cfg, path) {
+                Where::Git(GitKind::Index) => p.index = true,
+                Where::Git(GitKind::Refs) => p.refs = true,
+                _ => {}
+            }
+        }
+        prev = cur;
+        if p.refs || p.index {
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            on_change(Change::Batch {
+                refs: p.refs,
+                index: p.index,
+                worktree: false,
+                paths: Vec::new(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::sync::mpsc;
+
+    fn cfg_for(root: &Path) -> Config {
+        Config {
+            root: root.to_path_buf(),
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+            bare: false,
+            max_watches: None,
+        }
+    }
+
+    #[test]
+    fn classifies_git_paths() {
+        assert_eq!(classify_git("index"), GitKind::Index);
+        assert_eq!(classify_git("index.lock"), GitKind::Ignore);
+        assert_eq!(classify_git("HEAD"), GitKind::Refs);
+        assert_eq!(classify_git("refs/heads/feature/x"), GitKind::Refs);
+        assert_eq!(classify_git("refs/heads/main.lock"), GitKind::Ignore);
+        assert_eq!(classify_git("packed-refs"), GitKind::Refs);
+        assert_eq!(classify_git("logs/refs/stash"), GitKind::Refs);
+        assert_eq!(classify_git("logs/HEAD"), GitKind::Ignore);
+        assert_eq!(classify_git("objects/ab/cdef"), GitKind::Ignore);
+        assert_eq!(classify_git("objects/pack/tmp_pack_x"), GitKind::Ignore);
+        assert_eq!(classify_git("MERGE_HEAD"), GitKind::Index);
+        assert_eq!(classify_git("rebase-merge/done"), GitKind::Index);
+        assert_eq!(classify_git("FETCH_HEAD"), GitKind::Ignore);
+        assert_eq!(classify_git("COMMIT_EDITMSG"), GitKind::Ignore);
+    }
+
+    #[test]
+    fn locates_paths() {
+        let root = PathBuf::from(if cfg!(windows) { r"C:\r" } else { "/r" });
+        let cfg = cfg_for(&root);
+        assert_eq!(
+            locate(&cfg, &root.join(".git").join("index")),
+            Where::Git(GitKind::Index)
+        );
+        assert_eq!(
+            locate(&cfg, &root.join("src").join("a b.rs")),
+            Where::WorkTree("src/a b.rs".into())
+        );
+        assert_eq!(
+            locate(&cfg, &root.join("sub").join(".git").join("HEAD")),
+            Where::Outside
+        );
+        assert_eq!(locate(&cfg, &root), Where::Outside);
+        let mut linked = cfg.clone();
+        linked.git_dir = root.join(".git").join("worktrees").join("w");
+        assert_eq!(
+            locate(
+                &linked,
+                &root.join(".git").join("refs").join("heads").join("x")
+            ),
+            Where::Git(GitKind::Refs)
+        );
+        assert_eq!(
+            locate(&linked, &linked.git_dir.join("index")),
+            Where::Git(GitKind::Index)
+        );
+    }
+
+    struct Fake {
+        added: Vec<PathBuf>,
+        fail_after: usize,
+    }
+
+    impl AddWatch for Fake {
+        fn add(&mut self, dir: &Path) -> Result<(), AddError> {
+            if self.added.len() >= self.fail_after {
+                return Err(AddError::Fatal("ENOSPC".into()));
+            }
+            self.added.push(dir.to_path_buf());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn add_tree_skips_and_reports_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for d in [
+            "a/b",
+            "node_modules/x",
+            ".git/objects/aa",
+            "nested/.git",
+            "c",
+        ] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let ignored: HashSet<PathBuf> = [root.join("node_modules")].into_iter().collect();
+        let cfg = cfg_for(root);
+        let skip = worktree_skip(&cfg, &ignored);
+        let mut f = Fake {
+            added: vec![],
+            fail_after: usize::MAX,
+        };
+        let n = add_tree(&mut f, root, &skip).unwrap();
+        let mut got: Vec<String> = f
+            .added
+            .iter()
+            .map(|p| rel_str(p.strip_prefix(root).unwrap()))
+            .collect();
+        got.sort();
+        assert_eq!(got, vec!["", "a", "a/b", "c"]);
+        assert_eq!(n, 4);
+
+        let mut f = Fake {
+            added: vec![],
+            fail_after: 2,
+        };
+        assert_eq!(add_tree(&mut f, root, &skip).unwrap_err(), "ENOSPC");
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    fn init_repo() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.path().join(".gitignore"), "build/\n*.o\n").unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "init"]);
+        dir
+    }
+
+    fn real_cfg(dir: &tempfile::TempDir) -> Config {
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = crate::repo::discover(&root).unwrap().1.root;
+        cfg_for(&root)
+    }
+
+    /// Waits for a batch matching `pred`, ignoring others.
+    fn expect(rx: &mpsc::Receiver<Change>, what: &str, pred: impl Fn(&Change) -> bool) -> Change {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok(c) = rx.recv_timeout(Duration::from_millis(100)) {
+                if pred(&c) {
+                    return c;
+                }
+            }
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[test]
+    fn reports_worktree_index_and_refs_changes() {
+        let dir = init_repo();
+        let cfg = real_cfg(&dir);
+        let root = cfg.root.clone();
+        let (tx, rx) = mpsc::channel();
+        let w = start(cfg, move |c| {
+            let _ = tx.send(c);
+        });
+        assert_eq!(w.mode(), "inotify");
+        std::thread::sleep(Duration::from_millis(200));
+
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        let c = expect(&rx, "worktree change", |c| {
+            matches!(c, Change::Batch { worktree: true, .. })
+        });
+        let Change::Batch { paths, .. } = c else {
+            unreachable!()
+        };
+        assert_eq!(paths, vec!["a.txt".to_string()]);
+
+        // ignored files are not reported
+        std::fs::write(root.join("x.o"), "obj").unwrap();
+        std::fs::write(root.join("b.txt"), "b\n").unwrap();
+        let c = expect(
+            &rx,
+            "b.txt",
+            |c| matches!(c, Change::Batch { paths, .. } if paths.contains(&"b.txt".to_string())),
+        );
+        let Change::Batch { paths, .. } = c else {
+            unreachable!()
+        };
+        assert!(!paths.contains(&"x.o".to_string()), "{paths:?}");
+
+        // a directory created later is watched too
+        std::fs::create_dir(root.join("newdir")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(root.join("newdir").join("f.txt"), "f\n").unwrap();
+        expect(
+            &rx,
+            "file in new dir",
+            |c| matches!(c, Change::Batch { paths, .. } if paths.contains(&"newdir/f.txt".to_string())),
+        );
+
+        git(&root, &["add", "a.txt"]);
+        expect(&rx, "index change", |c| {
+            matches!(c, Change::Batch { index: true, .. })
+        });
+        git(&root, &["commit", "-q", "-m", "second"]);
+        expect(&rx, "refs change", |c| {
+            matches!(c, Change::Batch { refs: true, .. })
+        });
+        drop(w);
+    }
+
+    #[test]
+    fn falls_back_to_polling_when_out_of_watches() {
+        let dir = init_repo();
+        let mut cfg = real_cfg(&dir);
+        cfg.max_watches = Some(1);
+        let root = cfg.root.clone();
+        let (tx, rx) = mpsc::channel();
+        let w = start(cfg, move |c| {
+            let _ = tx.send(c);
+        });
+        assert_eq!(w.mode(), "poll");
+        let c = expect(&rx, "degraded", |c| matches!(c, Change::Degraded(_)));
+        assert!(matches!(c, Change::Degraded(r) if r.contains("limit")));
+
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        git(&root, &["add", "a.txt"]);
+        expect(&rx, "polled index change", |c| {
+            matches!(c, Change::Batch { index: true, .. })
+        });
+        git(&root, &["branch", "side"]);
+        expect(&rx, "polled refs change", |c| {
+            matches!(c, Change::Batch { refs: true, .. })
+        });
+        drop(w);
+    }
+}

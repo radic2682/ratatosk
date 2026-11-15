@@ -3,6 +3,7 @@ name = "strata-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Remote half of Strata: `strata serve` speaks the Strata protocol over stdin/stdout"
 
 [[bin]]
 name = "strata"
@@ -12,4 +13,13 @@ path = "src/main.rs"
 strata-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-anyhow.workspace = true
+# Pure-Rust feature set only, so the static musl build needs no C toolchain.
+gix = { version = "0.90", default-features = false, features = ["sha1", "max-performance", "index"] }
+notify = { version = "8", default-features = false }
+crossbeam-channel = "0.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -283,6 +283,9 @@ pub struct CommitDetail {
     /// Full message, summary line included.
     pub message: String,
     pub files: Vec<FileChange>,
+    /// True when `files` was cut short (commits touching a huge number of files).
+    #[serde(default)]
+    pub files_truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -398,12 +401,16 @@ pub enum FrameError {
 
 /// Writes one frame and flushes.
 pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), FrameError> {
-    let body = serde_json::to_vec(msg)?;
-    if body.len() > MAX_FRAME {
-        return Err(FrameError::TooLarge(body.len()));
+    // Length and body go out in one write: two small writes stall on
+    // Nagle + delayed ACK over ssh (~40 ms per frame).
+    let mut buf = vec![0u8; 4];
+    serde_json::to_writer(&mut buf, msg)?;
+    let len = buf.len() - 4;
+    if len > MAX_FRAME {
+        return Err(FrameError::TooLarge(len));
     }
-    w.write_all(&(body.len() as u32).to_le_bytes())?;
-    w.write_all(&body)?;
+    buf[..4].copy_from_slice(&(len as u32).to_le_bytes());
+    w.write_all(&buf)?;
     w.flush()?;
     Ok(())
 }
