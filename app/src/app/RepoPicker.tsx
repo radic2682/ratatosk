@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronRight, CircleAlert, File, Folder, FolderGit2, History, Home, LogOut, RotateCw, Star } from "lucide-react";
-import { call, toRpcError } from "../bridge";
+import { ArrowUp, ChevronRight, CircleAlert, Download, File, Folder, FolderGit2, FolderPlus, GitBranch, History, Home, LogOut, RotateCw, Search, Star, X } from "lucide-react";
+import { bridge, call, toRpcError } from "../bridge";
 import type { DirEntry, RepoInfo } from "../protocol";
 import { recentRepos } from "../core/storage";
 import { parentDir } from "../core/text";
 import { relTime } from "../core/time";
 import { t } from "../i18n";
-import { Button, Details, IconButton, Spinner } from "../ui/primitives";
+import { FormDialog } from "../repo/dialogs";
+import { OfflineBanner } from "../repo/bits";
+import { Button, Details, IconButton, Modal, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
 import type { Tab } from "./tabs";
 
@@ -15,12 +17,18 @@ export function RepoPicker({
   initialPath,
   onOpened,
   onLeave,
+  onReconnect,
 }: {
   tab: Tab;
   initialPath?: string;
   onOpened: (info: RepoInfo, path: string) => void;
   onLeave: () => void;
+  onReconnect: () => void;
 }) {
+  // L13: a dead session gets a banner with 다시 연결 instead of generic errors.
+  const offline = tab.conn !== "ready";
+  const [dialog, setDialog] = useState<"clone" | "init" | null>(null);
+  const [found, setFound] = useState<{ root: string; paths: string[] | null; error?: string } | null>(null);
   const sid = tab.sessionId!;
   const [home, setHome] = useState<{ home: string; suggestions: string[] } | null>(null);
   const [path, setPath] = useState<string | null>(null);
@@ -72,6 +80,8 @@ export function RepoPicker({
   }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = async (p: string) => {
+    // L5: one open at a time.
+    if (opening !== null || offline) return;
     setOpening(p);
     setOpenError(null);
     try {
@@ -81,6 +91,18 @@ export function RepoPicker({
       setOpenError(toRpcError(e).message);
     } finally {
       setOpening(null);
+    }
+  };
+
+  const scan = async () => {
+    if (!path) return;
+    const root = path;
+    setFound({ root, paths: null });
+    try {
+      const res = await call(sid, { type: "scanRepos", path: root, depth: 3 }, "repos");
+      setFound((f) => (f?.root === root ? { root, paths: res.paths } : f));
+    } catch (e) {
+      setFound((f) => (f?.root === root ? { root, paths: [], error: toRpcError(e).message } : f));
     }
   };
 
@@ -118,6 +140,7 @@ export function RepoPicker({
 
   return (
     <div className="pane picker">
+      {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
       <div className="picker-bar">
         <IconButton tip={t("위 폴더")} kbd="Backspace" onClick={up} disabled={!path || path === "/"}>
           <ArrowUp size={16} />
@@ -147,6 +170,18 @@ export function RepoPicker({
         >
           <input className="input sm" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={t("경로 입력")} spellCheck={false} placeholder={t("경로 입력")} />
         </form>
+        <Button variant="ghost" disabled={offline || !path} onClick={() => void scan()} tip={t("이 폴더 아래 세 단계까지 저장소를 찾습니다")}>
+          <Search size={14} />
+          {t("저장소 찾기")}
+        </Button>
+        <Button variant="ghost" disabled={offline || !path} onClick={() => setDialog("clone")} tip={t("원격 저장소를 이 폴더 안에 Clone합니다")}>
+          <Download size={14} />
+          Clone
+        </Button>
+        <Button variant="ghost" disabled={offline || !path} onClick={() => setDialog("init")} tip={t("이 폴더 안에 새 저장소를 만듭니다")}>
+          <FolderPlus size={14} />
+          {t("새 저장소")}
+        </Button>
         <Button variant="ghost" onClick={onLeave} tip={t("연결을 끊고 서버를 다시 고릅니다")}>
           <LogOut size={14} />
           {t("다른 서버")}
@@ -155,12 +190,34 @@ export function RepoPicker({
 
       <div className="picker-body">
         <div className="picker-list" ref={listRef} tabIndex={0} onKeyDown={onKey} aria-label={t("폴더 목록")} role="listbox">
+          {found && (
+            <div className="found">
+              <div className="found-h">
+                <Search size={14} />
+                <b>{found.paths === null ? t("저장소를 찾는 중") : t("저장소 {n}개를 찾았습니다", { n: found.paths.length })}</b>
+                <span className="dim mono found-root">{shortHome(found.root)}</span>
+                <span className="flex1" />
+                {found.paths === null && <Spinner size={12} />}
+                <IconButton tip={t("닫기")} onClick={() => setFound(null)}>
+                  <X size={14} />
+                </IconButton>
+              </div>
+              {found.error && <Details text={found.error} />}
+              {found.paths?.length === 0 && !found.error && <p className="side-empty">{t("세 단계 아래까지 저장소가 없습니다.")}</p>}
+              {found.paths?.map((fp) => (
+                <button key={fp} type="button" className="found-i" disabled={opening !== null || offline} onClick={() => void open(fp)}>
+                  {opening === fp ? <Spinner size={13} /> : <FolderGit2 size={14} className="accent-ic" />}
+                  <span className="mono">{fp.startsWith(found.root + "/") ? fp.slice(found.root.length + 1) : fp}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {repoHere && path && (
             <div className="repo-here">
               <FolderGit2 size={16} />
               <span>{t("이 폴더는 저장소입니다")}</span>
               <span className="flex1" />
-              <Button variant="primary" className="xs" disabled={opening !== null} onClick={() => open(path)}>
+              <Button variant="primary" className="xs" disabled={opening !== null || offline} onClick={() => open(path)}>
                 {opening === path ? <Spinner size={12} /> : null}
                 {t("열기")}
               </Button>
@@ -222,6 +279,7 @@ export function RepoPicker({
                     <button
                       type="button"
                       className="entry-open"
+                      disabled={opening !== null || offline}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         activate(e);
@@ -263,15 +321,163 @@ export function RepoPicker({
             <p className="side-empty">{t("아직 없습니다.")}</p>
           ) : (
             recents.map((r) => (
-              <button key={r.path} type="button" className="side-link" onClick={() => open(r.path)} data-tip={r.path}>
-                <FolderGit2 size={14} className="accent-ic" />
-                <span>{r.name}</span>
+              <button key={r.path} type="button" className="side-link recent" disabled={opening !== null || offline} onClick={() => open(r.path)} data-tip={r.path}>
+                {opening === r.path ? <Spinner size={13} /> : <FolderGit2 size={14} className="accent-ic" />}
+                <span className="recent-main">
+                  <span>{r.name}</span>
+                  {r.branch && (
+                    <span className="recent-branch mono">
+                      <GitBranch size={11} />
+                      {r.branch}
+                    </span>
+                  )}
+                </span>
                 <span className="side-when">{relTime(r.at / 1000)}</span>
               </button>
             ))
           )}
         </aside>
       </div>
+      {dialog === "clone" && path && (
+        <CloneDialog
+          sessionId={sid}
+          base={path}
+          onClose={() => setDialog(null)}
+          onCloned={(dir) => {
+            setDialog(null);
+            void list(path);
+            void open(dir);
+          }}
+        />
+      )}
+      {dialog === "init" && path && (
+        <FormDialog
+          title={t("새 저장소")}
+          note={t("{path} 안에 폴더를 만들고 git init을 합니다.", { path: shortHome(path) })}
+          fields={[{ key: "name", label: t("폴더 이름"), placeholder: "my-project", mono: true, validate: dirName }]}
+          confirmLabel={t("만들기")}
+          onSubmit={async (v) => {
+            const dir = join(path, v.name);
+            try {
+              await call(sid, { type: "init", path: dir }, "done");
+            } catch (e) {
+              setOpenError(toRpcError(e).message);
+              return false;
+            }
+            setDialog(null);
+            void list(path);
+            void open(dir);
+            return true;
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
+  );
+}
+
+const dirName = (v: string) => (/^[\w.-]+$/.test(v) && v !== "." && v !== ".." ? null : t("쓸 수 없는 이름입니다. 영문, 숫자와 - _ . 만 됩니다."));
+
+/** Folder name git would pick for a clone URL. */
+export function cloneDirName(url: string): string {
+  const last = url.trim().replace(/[/\\]+$/, "").split(/[/:\\]/).pop() ?? "";
+  return last.replace(/\.git$/, "");
+}
+
+function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId: string; base: string; onClose: () => void; onCloned: (dir: string) => void }) {
+  const [url, setUrl] = useState("");
+  const [name, setName] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [line, setLine] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const cid = useRef(`clone-${Date.now()}`);
+  const dir = touched ? name : cloneDirName(url);
+  const nameErr = dir ? dirName(dir) : null;
+  useEffect(() => bridge.onProgress((p) => p.clientId === cid.current && setLine(p.line)), []);
+  const submit = async () => {
+    if (!url.trim() || !dir || nameErr || running) return;
+    setRunning(true);
+    setError(null);
+    setLine(null);
+    const target = base === "/" ? `/${dir}` : `${base}/${dir}`;
+    try {
+      await call(sessionId, { type: "clone", url: url.trim(), dir: target }, "done", cid.current);
+      onCloned(target);
+    } catch (e) {
+      const err = toRpcError(e);
+      if (err.code !== "cancelled") setError(err.message);
+      setRunning(false);
+    }
+  };
+  const cancel = () => {
+    if (running) void bridge.cancel(sessionId, cid.current).catch(() => {});
+    else onClose();
+  };
+  return (
+    <Modal
+      title="Clone"
+      icon={<Download size={18} className="accent-ic" />}
+      onClose={running ? () => {} : onClose}
+      width={520}
+      footer={
+        <>
+          <Button onClick={cancel}>{running ? t("중단") : t("취소")}</Button>
+          <Button variant="primary" disabled={!url.trim() || !dir || !!nameErr || running} onClick={() => void submit()}>
+            {running && <Spinner />}
+            {running ? t("Clone하는 중") : "Clone"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="form-field">
+          <label className="field-label" htmlFor="clone-url">
+            {t("저장소 주소")}
+          </label>
+          <input id="clone-url" className="input mono" data-autofocus value={url} disabled={running} onChange={(e) => setUrl(e.target.value)} placeholder="git@git.example.com:team/repo.git" spellCheck={false} autoComplete="off" />
+        </div>
+        <div className="form-field">
+          <label className="field-label" htmlFor="clone-dir">
+            {t("폴더 이름")}
+          </label>
+          <input
+            id="clone-dir"
+            className="input mono"
+            value={dir}
+            disabled={running}
+            onChange={(e) => {
+              setTouched(true);
+              setName(e.target.value);
+            }}
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <p className={cx("field-hint", nameErr && "bad")}>{nameErr ?? t("{base} 안에 만듭니다.", { base })}</p>
+        </div>
+        <button type="submit" hidden />
+      </form>
+      {running && (
+        <div className="clone-progress">
+          <Spinner size={12} />
+          <span className="mono">{line ?? t("시작하는 중")}</span>
+        </div>
+      )}
+      {error && (
+        <div className="alert error slim" role="alert">
+          <CircleAlert size={15} />
+          <div>
+            <b>{t("Clone하지 못했습니다.")}</b>
+            <span className="dim">{t("주소와 서버의 인증 설정을 확인하세요.")}</span>
+            <Details text={error} />
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

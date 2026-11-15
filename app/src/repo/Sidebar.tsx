@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -6,14 +6,17 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
-  FolderOpen,
+  Ellipsis,
+  EyeOff,
+  Filter,
   GitBranchPlus,
   Laptop,
+  Plus,
   Search,
   Tag as TagIcon,
   Trash2,
 } from "lucide-react";
-import type { Branch, Refs } from "../protocol";
+import type { Branch, Refs, Remote, Stash, Tag } from "../protocol";
 import { Logo } from "../ui/Logo";
 import { IconButton } from "../ui/primitives";
 import { laneVar } from "../core/graph";
@@ -23,16 +26,19 @@ import { cx } from "../ui/util";
 import { AppMenu } from "../app/AppMenu";
 import type { UpdateInfo } from "../bridge";
 
-function Section({ icon, title, count, children, defaultOpen = true }: { icon: ReactNode; title: string; count: number; children: ReactNode; defaultOpen?: boolean }) {
+function Section({ icon, title, count, children, defaultOpen = true, extra }: { icon: ReactNode; title: string; count: number; children: ReactNode; defaultOpen?: boolean; extra?: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="sec">
-      <button type="button" className="sh" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {icon}
-        <span>{title}</span>
-        <span className="n">{count}</span>
-        {open ? <ChevronDown size={13} className="sh-chev" /> : <ChevronRight size={13} className="sh-chev" />}
-      </button>
+      <div className="sh-row">
+        <button type="button" className="sh" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {icon}
+          <span>{title}</span>
+          <span className="n">{count}</span>
+          {open ? <ChevronDown size={13} className="sh-chev" /> : <ChevronRight size={13} className="sh-chev" />}
+        </button>
+        {extra}
+      </div>
       {open && children}
     </div>
   );
@@ -48,22 +54,18 @@ function AheadBehind({ b }: { b: Branch }) {
   );
 }
 
-export function Sidebar({
-  refs,
-  hostLabel,
-  conn,
-  latency,
-  themePref,
-  onTheme,
-  onUpdate,
-  onSelectSha,
-  onCheckout,
-  onStash,
-  onNewBranch,
-  onSearch,
-  onOpenPicker,
-  offline,
-}: {
+/** Opens a row's context menu from the keyboard (menu key / Shift+F10). */
+function keyMenu(e: React.KeyboardEvent, open: (ev: React.MouseEvent) => void) {
+  if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+    e.preventDefault();
+    const r = e.currentTarget.getBoundingClientRect();
+    open({ clientX: r.left + 24, clientY: r.bottom, preventDefault: () => {}, currentTarget: e.currentTarget } as unknown as React.MouseEvent);
+    return true;
+  }
+  return false;
+}
+
+export interface SidebarProps {
   refs: Refs | null;
   hostLabel: string;
   conn: "ok" | "wait" | "off";
@@ -73,33 +75,52 @@ export function Sidebar({
   onUpdate: (info: UpdateInfo) => void;
   onSelectSha: (sha: string) => void;
   onCheckout: (branch: string, remote: boolean) => void;
-  onStash: (action: "apply" | "pop" | "drop", index: number) => void;
+  onStash: (action: "apply" | "pop" | "drop" | "view", s: Stash) => void;
   onNewBranch: () => void;
   onSearch: () => void;
-  onOpenPicker: () => void;
+  onRepoMenu: (el: HTMLElement) => void;
+  onBranchMenu: (e: React.MouseEvent, b: Branch, remote: boolean) => void;
+  onTagMenu: (e: React.MouseEvent, tag: Tag) => void;
+  onStashMenu: (e: React.MouseEvent, s: Stash) => void;
+  onRemoteMenu: (e: React.MouseEvent, r: Remote) => void;
+  onAddRemote: () => void;
+  onClearStashes: () => void;
+  hidden: string[];
+  solo: string[];
+  onClearFilter: () => void;
   offline: boolean;
-}) {
+}
+
+/** L11: memoized so watcher events that don't touch refs skip the branch list. */
+export const Sidebar = memo(function Sidebar(p: SidebarProps) {
+  const { refs, offline } = p;
   const [tagsAll, setTagsAll] = useState(false);
   const [openRemotes, setOpenRemotes] = useState<Record<string, boolean>>({});
+  const filtered = p.hidden.length > 0 || p.solo.length > 0;
+  const isHidden = (name: string) => (p.solo.length ? !p.solo.includes(name) : p.hidden.includes(name));
 
   const branchRow = (b: Branch, remote: boolean, sub = false) => (
     <div
       key={b.name}
-      className={cx("row-s", b.isHead && "on", sub && "sub")}
-      role="button"
+      className={cx("row-s", b.isHead && "on", sub && "sub", isHidden(b.name) && "hidden-ref")}
       tabIndex={0}
-      onClick={() => onSelectSha(b.sha)}
-      onDoubleClick={() => !b.isHead && onCheckout(b.name, remote)}
+      role="treeitem"
+      aria-selected={b.isHead}
+      onClick={() => p.onSelectSha(b.sha)}
+      onDoubleClick={() => !b.isHead && p.onCheckout(b.name, remote)}
+      onContextMenu={(e) => p.onBranchMenu(e, b, remote)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.nativeEvent.isComposing) onSelectSha(b.sha);
+        if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onBranchMenu(ev, b, remote))) return;
+        if (e.key === "Enter") p.onSelectSha(b.sha);
       }}
       data-tip={b.name.length > 26 ? b.name : undefined}
     >
       <span className="dotc" style={{ background: laneVar(b.color) }} />
       <span className="row-t">{remote ? b.name.replace(/^[^/]+\//, "") : b.name}</span>
+      {isHidden(b.name) && <EyeOff size={12} className="hidden-ic" aria-label={t("그래프에서 숨김")} />}
       <AheadBehind b={b} />
       {!b.isHead && (
-        <IconButton tip={remote ? t("받아서 전환") : t("전환")} className="sm row-act" disabled={offline} onClick={(e) => (e.stopPropagation(), onCheckout(b.name, remote))}>
+        <IconButton tip={remote ? t("받아서 전환") : t("전환")} className="sm row-act" disabled={offline} onClick={(e) => (e.stopPropagation(), p.onCheckout(b.name, remote))}>
           <ArrowRightLeft size={13} />
         </IconButton>
       )}
@@ -115,18 +136,28 @@ export function Sidebar({
         <Logo size={20} />
         <b>Strata</b>
         <span className="flex1" />
-        <IconButton tip={t("검색")} kbd="Ctrl K" onClick={onSearch} data-tauri-drag-region="false">
+        <IconButton tip={t("검색")} kbd="Ctrl K" onClick={p.onSearch} data-tauri-drag-region="false">
           <Search size={15} />
         </IconButton>
-        <IconButton tip={t("새 브랜치")} onClick={onNewBranch} disabled={offline} data-tauri-drag-region="false">
+        <IconButton tip={t("새 브랜치")} onClick={p.onNewBranch} disabled={offline} data-tauri-drag-region="false">
           <GitBranchPlus size={15} />
         </IconButton>
-        <IconButton tip={t("다른 저장소 열기")} onClick={onOpenPicker} disabled={offline} data-tauri-drag-region="false">
-          <FolderOpen size={15} />
+        <IconButton tip={t("저장소 메뉴")} onClick={(e) => p.onRepoMenu(e.currentTarget)} data-tauri-drag-region="false">
+          <Ellipsis size={15} />
         </IconButton>
       </div>
 
-      <div className="side-scroll">
+      {filtered && (
+        <div className="filter-bar" role="status">
+          <Filter size={13} />
+          <span className="ellipsis">{p.solo.length ? t("브랜치 {n}개만 보는 중", { n: p.solo.length }) : t("브랜치 {n}개 숨김", { n: p.hidden.length })}</span>
+          <button type="button" className="link-btn" onClick={p.onClearFilter}>
+            {t("모두 보이기")}
+          </button>
+        </div>
+      )}
+
+      <div className="side-scroll" role="tree" aria-label={t("브랜치")}>
         {!refs ? (
           <div className="side-skel">
             {[60, 110, 90, 130, 70].map((w, i) => (
@@ -141,7 +172,16 @@ export function Sidebar({
               {refs.local.length ? refs.local.map((b) => branchRow(b, false)) : <div className="row-s dim">{refs.head && /^[0-9a-f]{40}$/.test(refs.head) ? t("분리된 HEAD") : t("아직 없음")}</div>}
             </Section>
 
-            <Section icon={<Cloud size={14} />} title={t("원격")} count={refs.remotes.length}>
+            <Section
+              icon={<Cloud size={14} />}
+              title={t("원격")}
+              count={refs.remotes.length}
+              extra={
+                <IconButton tip={t("원격 추가")} className="sm sh-act" disabled={offline} onClick={p.onAddRemote}>
+                  <Plus size={13} />
+                </IconButton>
+              }
+            >
               {refs.remotes.length === 0 && <div className="row-s dim">{t("원격 없음")}</div>}
               {refs.remotes.map((r) => {
                 const open = openRemotes[r.name] ?? true;
@@ -152,6 +192,8 @@ export function Sidebar({
                       className="row-s grp"
                       aria-expanded={open}
                       onClick={() => setOpenRemotes((o) => ({ ...o, [r.name]: !open }))}
+                      onContextMenu={(e) => p.onRemoteMenu(e, r)}
+                      onKeyDown={(e) => keyMenu(e, (ev) => p.onRemoteMenu(ev, r))}
                       data-tip={r.url ?? undefined}
                     >
                       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -166,9 +208,20 @@ export function Sidebar({
 
             <Section icon={<TagIcon size={14} />} title={t("태그")} count={tags.length} defaultOpen={tags.length <= 12}>
               {tags.length === 0 && <div className="row-s dim">{t("태그 없음")}</div>}
-              {shownTags.map((t) => (
-                <div key={t.name} className="row-s dim" role="button" tabIndex={0} onClick={() => onSelectSha(t.sha)} onKeyDown={(e) => e.key === "Enter" && onSelectSha(t.sha)}>
-                  <span className="row-t">{t.name}</span>
+              {shownTags.map((tag) => (
+                <div
+                  key={tag.name}
+                  className="row-s dim"
+                  role="treeitem"
+                  tabIndex={0}
+                  onClick={() => p.onSelectSha(tag.sha)}
+                  onContextMenu={(e) => p.onTagMenu(e, tag)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onTagMenu(ev, tag))) return;
+                    if (e.key === "Enter") p.onSelectSha(tag.sha);
+                  }}
+                >
+                  <span className="row-t">{tag.name}</span>
                 </div>
               ))}
               {tags.length > 8 && (
@@ -178,19 +231,42 @@ export function Sidebar({
               )}
             </Section>
 
-            <Section icon={<Archive size={14} />} title="Stash" count={refs.stashes.length}>
+            <Section
+              icon={<Archive size={14} />}
+              title="Stash"
+              count={refs.stashes.length}
+              extra={
+                refs.stashes.length > 1 ? (
+                  <IconButton tip={t("Stash 모두 지우기")} className="sm sh-act danger" disabled={offline} onClick={p.onClearStashes}>
+                    <Trash2 size={13} />
+                  </IconButton>
+                ) : undefined
+              }
+            >
               {refs.stashes.length === 0 && <div className="row-s dim">{t("없음")}</div>}
               {refs.stashes.map((s) => (
-                <div key={s.index} className="row-s dim stash" data-tip={s.message.length > 26 ? s.message : undefined}>
+                <div
+                  key={s.sha}
+                  className="row-s dim stash"
+                  role="treeitem"
+                  tabIndex={0}
+                  onClick={() => p.onStash("view", s)}
+                  onContextMenu={(e) => p.onStashMenu(e, s)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onStashMenu(ev, s))) return;
+                    if (e.key === "Enter") p.onStash("view", s);
+                  }}
+                  data-tip={s.message.length > 26 ? s.message : undefined}
+                >
                   <span className="row-t">{s.message.replace(/^(WIP on|On) /, "")}</span>
                   <span className="row-acts">
-                    <IconButton tip={t("적용하고 Stash는 남기기")} className="sm" disabled={offline} onClick={() => onStash("apply", s.index)}>
+                    <IconButton tip={t("적용하고 Stash는 남기기")} className="sm" disabled={offline} onClick={(e) => (e.stopPropagation(), p.onStash("apply", s))}>
                       <ArchiveRestore size={13} />
                     </IconButton>
-                    <IconButton tip={t("Pop: 적용하고 지우기")} className="sm" disabled={offline} onClick={() => onStash("pop", s.index)}>
+                    <IconButton tip={t("Pop: 적용하고 지우기")} className="sm" disabled={offline} onClick={(e) => (e.stopPropagation(), p.onStash("pop", s))}>
                       <ArrowRightLeft size={13} />
                     </IconButton>
-                    <IconButton tip={t("지우기")} className="sm danger" disabled={offline} onClick={() => onStash("drop", s.index)}>
+                    <IconButton tip={t("지우기")} className="sm danger" disabled={offline} onClick={(e) => (e.stopPropagation(), p.onStash("drop", s))}>
                       <Trash2 size={13} />
                     </IconButton>
                   </span>
@@ -204,13 +280,13 @@ export function Sidebar({
       <div className="side-foot">
         <span
           className="side-host"
-          data-tip={`${hostLabel} · ${conn === "ok" ? t("연결됨") : conn === "wait" ? t("연결 중") : t("연결 끊김")}${conn === "ok" && latency != null ? ` · ${latency}ms` : ""}`}
+          data-tip={`${p.hostLabel} · ${p.conn === "ok" ? t("연결됨") : p.conn === "wait" ? t("연결 중") : t("연결 끊김")}${p.conn === "ok" && p.latency != null ? ` · ${p.latency}ms` : ""}`}
         >
-          <span className={cx("st", conn)} />
-          <span className="ellipsis">{hostLabel}</span>
+          <span className={cx("st", p.conn)} />
+          <span className="ellipsis">{p.hostLabel}</span>
         </span>
-        <AppMenu themePref={themePref} onTheme={onTheme} onUpdate={onUpdate} up />
+        <AppMenu themePref={p.themePref} onTheme={p.onTheme} onUpdate={p.onUpdate} up />
       </div>
     </aside>
   );
-}
+});

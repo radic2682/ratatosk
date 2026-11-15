@@ -75,8 +75,11 @@ export default function App() {
       const owner = tabsRef.current.find((t) => t.sessionId === c.sessionId);
       const id = owner?.id ?? pendingConnects.current[0];
       if (!id) return;
+      // While a connect is pending, "ready" waits for connect() itself (and openRepo on
+      // reconnect), so the tab never shows "connected" against a session it doesn't own yet.
+      const pending = pendingConnects.current.includes(id) && c.sessionId !== tabsRef.current.find((t) => t.id === id)?.sessionId;
       patch(id, (t) => ({
-        conn: c.state === "ready" && !t.sessionId && pendingConnects.current.includes(id) ? t.conn : c.state,
+        conn: c.state === "ready" && pending ? t.conn : c.state,
         connDetail: c.detail ?? (c.state === "closed" ? t.connDetail : null),
         latencyMs: c.latencyMs ?? t.latencyMs,
       }));
@@ -88,34 +91,43 @@ export default function App() {
     };
   }, [patch]);
 
-  const openRepo = useCallback(
-    async (tabId: string, sessionId: string, path: string, target: string) => {
-      try {
-        const res = await call(sessionId, { type: "openRepo", path }, "repo");
-        rememberRepo(target, path, res.info.name);
-        patch(tabId, { phase: "repo", info: res.info, pendingRepo: undefined });
-      } catch (e) {
-        patch(tabId, { phase: "picker", pendingRepo: undefined, pickerPath: parentDir(path), error: toRpcError(e).message });
-      }
-    },
-    [patch],
-  );
+  /** Sessions connected but not yet handed to their tab (cancel must close them). */
+  const inflight = useRef(new Map<string, string>());
 
   const connect = useCallback(
     async (tabId: string, target: string, repoPath?: string) => {
       const n = (attempt.current.get(tabId) ?? 0) + 1;
       attempt.current.set(tabId, n);
+      const live = () => attempt.current.get(tabId) === n && tabsRef.current.some((t) => t.id === tabId);
       pendingConnects.current.push(tabId);
       patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
       try {
         const res = await bridge.connect(target);
-        if (attempt.current.get(tabId) !== n || !tabsRef.current.some((t) => t.id === tabId)) {
-          void bridge.disconnect(res.sessionId);
+        if (!live()) {
+          void bridge.disconnect(res.sessionId).catch(() => {});
           return;
         }
-        const keepRepo = tabsRef.current.find((t) => t.id === tabId)?.phase === "repo";
-        patch(tabId, (t) => ({ sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: repoPath ? t.phase : keepRepo ? "repo" : "picker" }));
-        if (repoPath) await openRepo(tabId, res.sessionId, repoPath, target);
+        if (!repoPath) {
+          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "picker" });
+          return;
+        }
+        // Reopen first; the repo view only gets the new session once the server has the repo
+        // open, otherwise its first reads race openRepo and fail with noRepo.
+        inflight.current.set(tabId, res.sessionId);
+        try {
+          const opened = await call(res.sessionId, { type: "openRepo", path: repoPath }, "repo");
+          if (!live()) {
+            void bridge.disconnect(res.sessionId).catch(() => {});
+            return;
+          }
+          rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
+          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "repo", info: opened.info, pendingRepo: undefined });
+        } catch (e) {
+          if (!live()) return;
+          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "picker", pendingRepo: undefined, pickerPath: parentDir(repoPath), error: toRpcError(e).message });
+        } finally {
+          inflight.current.delete(tabId);
+        }
       } catch (e) {
         if (attempt.current.get(tabId) !== n) return;
         const err = toRpcError(e);
@@ -124,13 +136,19 @@ export default function App() {
         pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
       }
     },
-    [patch, openRepo],
+    [patch],
   );
+
 
   const cancelConnect = (tabId: string) => {
     attempt.current.set(tabId, (attempt.current.get(tabId) ?? 0) + 1);
     pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
-    patch(tabId, { conn: "idle", connDetail: null, pendingRepo: undefined });
+    const sid = inflight.current.get(tabId);
+    if (sid) {
+      inflight.current.delete(tabId);
+      void bridge.disconnect(sid).catch(() => {});
+    }
+    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined }));
   };
 
   const addTab = useCallback(() => {
@@ -167,6 +185,7 @@ export default function App() {
   };
 
   // Tab shortcuts; block browser chords that would break the app (reload, print, find).
+  // Ctrl+P is blocked here (print) and opens the command palette in RepoView.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing) return;
@@ -246,7 +265,7 @@ export default function App() {
   );
 
   return (
-    <div className="app" key={lang}>
+    <div className="app" lang={lang}>
       {tabs.map((t) => {
         const isActive = t.id === activeTab.id;
         let body: React.ReactNode;
@@ -278,10 +297,11 @@ export default function App() {
                     tab={t}
                     initialPath={t.pickerPath}
                     onOpened={(info: RepoInfo, path: string) => {
-                      rememberRepo(t.target!, path, info.name);
+                      rememberRepo(t.target!, path, info.name, info.headBranch ?? null);
                       patch(t.id, { phase: "repo", info, error: undefined });
                     }}
                     onLeave={() => leaveToConnect(t)}
+                    onReconnect={() => t.target && connect(t.id, t.target)}
                   />
                 ) : (
                   <ConnectScreen
@@ -308,8 +328,9 @@ export default function App() {
           key={prompts[0].promptId}
           prompt={prompts[0]}
           onAnswer={(a) => {
-            void bridge.answerPrompt(prompts[0].promptId, a);
-            setPrompts((q) => q.slice(1));
+            const id = prompts[0].promptId;
+            void bridge.answerPrompt(id, a).catch(() => {});
+            setPrompts((q) => q.filter((x) => x.promptId !== id));
           }}
         />
       )}

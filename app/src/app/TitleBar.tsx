@@ -19,13 +19,13 @@ export function tabTitle(tab: Tab): { name: string; host?: string } {
 export function WindowButtons() {
   return (
     <div className="wc" data-tauri-drag-region="false">
-      <button type="button" aria-label={t("최소화")} data-tip={t("최소화")} data-tip-pos="below" onClick={() => bridge.windowControl("minimize")}>
+      <button type="button" aria-label={t("최소화")} data-tip={t("최소화")} data-tip-pos="below" onClick={() => void bridge.windowControl("minimize").catch(() => {})}>
         <Minus size={15} />
       </button>
-      <button type="button" aria-label={t("최대화")} data-tip={t("최대화")} data-tip-pos="below" onClick={() => bridge.windowControl("toggleMaximize")}>
+      <button type="button" aria-label={t("최대화")} data-tip={t("최대화")} data-tip-pos="below" onClick={() => void bridge.windowControl("toggleMaximize").catch(() => {})}>
         <Square size={12} />
       </button>
-      <button type="button" className="close" aria-label={t("닫기")} data-tip={t("닫기")} data-tip-pos="below" onClick={() => bridge.windowControl("close")}>
+      <button type="button" className="close" aria-label={t("닫기")} data-tip={t("닫기")} data-tip-pos="below" onClick={() => void bridge.windowControl("close").catch(() => {})}>
         <X size={16} />
       </button>
     </div>

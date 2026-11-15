@@ -52,8 +52,16 @@ export interface RpcError {
 export type DiffTarget =
   | { type: "unstaged" }
   | { type: "staged" }
-  | { type: "commit"; sha: string };
+  | { type: "commit"; sha: string }
+  /** Between two revisions; `to: null` = work tree. */
+  | { type: "range"; from: string; to: string | null };
 
+export type PullMode = "default" | "fastForwardOnly" | "merge" | "rebase";
+export type ResetMode = "soft" | "mixed" | "hard";
+export type OperationAction = "abort" | "continue" | "skip";
+export type ConflictSide = "ours" | "theirs";
+
+// Fields marked `?` have #[serde(default)] on the server and may be left out.
 export type Request =
   | { type: "ping" }
   | { type: "home" }
@@ -65,24 +73,63 @@ export type Request =
   | { type: "search"; query: string; limit: number }
   | { type: "commitDetail"; sha: string }
   | { type: "status" }
-  | { type: "diff"; target: DiffTarget; path: string }
+  /** Hunk staging is refused while `ignoreWhitespace` is on. */
+  | { type: "diff"; target: DiffTarget; path: string; ignoreWhitespace?: boolean }
+  /** Files changed between two revisions; `to: null` = work tree. */
+  | { type: "compare"; from: string; to: string | null }
+  /** Commits that touched one path (follows renames), newest first. */
+  | { type: "fileHistory"; path: string; limit: number }
+  /** `rev: null` = work tree. */
+  | { type: "blame"; path: string; rev: string | null }
+  /** Raw file contents (base64). `rev`: null = work tree, ":" = index. */
+  | { type: "blob"; rev: string | null; path: string; maxBytes: number }
   | { type: "stage"; paths: string[] }
   | { type: "unstage"; paths: string[] }
-  | { type: "stageHunk"; path: string; hunk: number; reverse: boolean }
+  /** `hunkId`: Hunk.id the client saw; the server answers Conflict when the diff moved on. */
+  | { type: "stageHunk"; path: string; hunk: number; reverse: boolean; hunkId?: string | null }
+  /** `lines` index into Hunk.lines of the matching Unstaged/Staged diff. */
+  | { type: "stageLines"; path: string; hunk: number; lines: number[]; reverse: boolean; hunkId?: string | null }
   | { type: "discard"; paths: string[] }
-  | { type: "commit"; message: string; amend: boolean }
+  | { type: "discardHunk"; path: string; hunk: number; lines?: number[] | null; hunkId?: string | null }
+  /** Appends a pattern to the repo's .gitignore. */
+  | { type: "ignore"; pattern: string }
+  | { type: "commit"; message: string; amend: boolean; signOff?: boolean; noVerify?: boolean }
+  /** Contents of the file named by commit.template, if any. */
+  | { type: "commitTemplate" }
   | { type: "checkout"; branch: string }
+  | { type: "cherryPick"; sha: string }
+  | { type: "revert"; sha: string }
+  | { type: "reset"; target: string; mode: ResetMode }
+  | { type: "operation"; action: OperationAction }
+  | { type: "resolveConflict"; path: string; side: ConflictSide }
+  | { type: "rebase"; onto: string }
+  /** `message` set = annotated tag. */
+  | { type: "createTag"; name: string; target: string; message: string | null }
+  | { type: "deleteTag"; name: string }
+  | { type: "pushTag"; name: string; remote: string | null; delete?: boolean }
+  | { type: "addRemote"; name: string; url: string }
+  | { type: "removeRemote"; name: string }
+  | { type: "renameRemote"; from: string; to: string }
+  | { type: "setRemoteUrl"; name: string; url: string }
+  /** Empty lists reset. The server rebuilds and sends RefsChanged. */
+  | { type: "setGraphFilter"; hidden: string[]; solo: string[] }
+  | { type: "scanRepos"; path: string; depth: number }
+  | { type: "clone"; url: string; dir: string }
+  | { type: "init"; path: string }
   | { type: "createBranch"; name: string; start: string | null; checkout: boolean }
   | { type: "deleteBranch"; name: string; force: boolean }
   | { type: "renameBranch"; from: string; to: string }
   | { type: "merge"; branch: string }
-  | { type: "fetch"; remote: string | null }
-  | { type: "pull" }
-  | { type: "push"; force: boolean; setUpstream: boolean }
-  | { type: "stashSave"; message: string | null; includeUntracked: boolean }
-  | { type: "stashApply"; index: number }
-  | { type: "stashPop"; index: number }
-  | { type: "stashDrop"; index: number };
+  /** `remote: null` with prune fetches all remotes. */
+  | { type: "fetch"; remote: string | null; prune?: boolean }
+  | { type: "pull"; mode?: PullMode }
+  | { type: "push"; force: boolean; setUpstream: boolean; tags?: boolean }
+  | { type: "stashSave"; message: string | null; includeUntracked: boolean; paths?: string[] | null }
+  | { type: "stashClear" }
+  /** `sha`: the stash's sha; the server answers Conflict when the list moved. */
+  | { type: "stashApply"; index: number; sha?: string | null }
+  | { type: "stashPop"; index: number; sha?: string | null }
+  | { type: "stashDrop"; index: number; sha?: string | null };
 
 // ───────────── responses ─────────────
 
@@ -98,7 +145,33 @@ export type Response =
   | { type: "commitDetail"; detail: CommitDetail }
   | { type: "status"; status: Status }
   | { type: "diff"; diff: FileDiff }
+  | { type: "compare"; files: FileChange[]; truncated: boolean }
+  | { type: "history"; entries: HistoryEntry[] }
+  | { type: "blame"; lines: BlameLine[]; truncated: boolean }
+  /** `data` is base64. */
+  | { type: "blob"; data: string; size: number; truncated: boolean }
+  | { type: "template"; text: string | null }
+  | { type: "repos"; paths: string[] }
   | { type: "done"; summary: string | null };
+
+export interface HistoryEntry {
+  sha: string;
+  short: string;
+  summary: string;
+  author: string;
+  time: number;
+  /** Path at that commit (differs after renames). */
+  path: string;
+}
+
+export interface BlameLine {
+  sha: string;
+  author: string;
+  time: number;
+  summary: string;
+  lineNo: number;
+  text: string;
+}
 
 export type ResponseOf<T extends Response["type"]> = Extract<Response, { type: T }>;
 
@@ -246,6 +319,10 @@ export interface FileDiff {
 }
 
 export interface Hunk {
+  /** Short hash of header + lines; echo it back so a stale click can't hit the wrong hunk. */
+  id: string;
+  /** False when the hunk was cut by truncation (or is a conflict view): never stage it. */
+  complete: boolean;
   header: string;
   oldStart: number;
   oldLines: number;

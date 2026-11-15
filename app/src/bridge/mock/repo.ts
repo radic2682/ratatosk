@@ -9,14 +9,20 @@ import type {
   FileChange,
   FileDiff,
   GraphRow,
+  BlameLine,
+  ConflictSide,
+  HistoryEntry,
   Hunk,
+  OperationAction,
+  PullMode,
+  ResetMode,
   RefLabel,
   Refs,
   RepoInfo,
   RpcError,
   Status,
 } from "../../protocol";
-import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, makeHunks, PATHS, rng, type Rng } from "./data";
+import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
 import { layoutRows, type MockCommit } from "./lanes";
 
 interface Part {
@@ -62,6 +68,12 @@ export class MockRepo {
   files: WFile[] = [];
   operation: string | null = null;
   mergeHead: string | null = null;
+  /** What the in-progress operation applies (cherry-pick / revert). */
+  opSubject: { summary: string; parent: string } | null = null;
+  remoteUrls = new Map<string, string | null>();
+  remoteTags = new Set<string>();
+  hidden: string[] = [];
+  solo: string[] = [];
   watchMode = "inotify";
   private rows: GraphRow[] | null = null;
   private r: Rng;
@@ -74,6 +86,7 @@ export class MockRepo {
     this.name = root.split("/").filter(Boolean).pop() ?? root;
     this.r = rng(hashStr(root));
     this.clock = Math.floor(Date.now() / 1000) - 60;
+    this.remoteUrls.set("origin", `git@git.example.com:team/${root.split("/").filter(Boolean).pop()}.git`);
     switch (kind) {
       case "big":
         this.generate(5000, "feature/graph-canvas");
@@ -270,12 +283,33 @@ export class MockRepo {
       }
       for (const [name, sha] of this.branches) seedName.set(sha, name);
       this.rows = layoutRows(
-        this.commits,
+        this.visibleCommits(),
         (sha, color) => (labels.get(sha) ?? []).sort((a, b) => order[a.kind] - order[b.kind]).map((l) => ({ ...l, color })),
         (sha) => seedName.get(sha) ?? null,
       );
     }
     return this.rows;
+  }
+
+/** Commits reachable from the refs the hide/solo filter leaves visible. */
+  private visibleCommits(): MockCommit[] {
+    if (!this.hidden.length && !this.solo.length) return this.commits;
+    const all: [string, string][] = [...this.branches, ...this.remote];
+    const keep = all.filter(([n]) => (this.solo.length ? this.solo.includes(n) : !this.hidden.includes(n)));
+    const seen = new Set<string>();
+    for (const [, sha] of keep) for (const x of this.reach(sha)) seen.add(x);
+    if (this.headSha) for (const x of this.reach(this.headSha)) seen.add(x);
+    return this.commits.filter((c) => seen.has(c.sha));
+  }
+
+  /** Drops commits no ref, stash or HEAD can reach (after reset / amend / rebase). */
+  private prune() {
+    const roots = [...this.branches.values(), ...this.remote.values(), ...this.tags.values()];
+    if (this.headSha) roots.push(this.headSha);
+    const seen = new Set<string>();
+    for (const r of roots) for (const x of this.reach(r)) seen.add(x);
+    this.commits = this.commits.filter((c) => seen.has(c.sha));
+    for (const k of [...this.bySha.keys()]) if (!seen.has(k)) this.bySha.delete(k);
   }
 
   private dirty() {
@@ -288,7 +322,7 @@ export class MockRepo {
       name: this.name,
       headBranch: this.headBranch,
       headSha: this.headSha,
-      commitCount: this.commits.length,
+      commitCount: this.graph().length,
       fileCount: this.commits.length ? 1834 : 0,
       watchMode: this.watchMode,
     };
@@ -354,7 +388,7 @@ export class MockRepo {
     return {
       head: this.headBranch ?? this.headSha,
       local,
-      remotes: this.remote.size ? [{ name: "origin", url: `git@git.example.com:team/${this.name}.git`, branches: remoteBranches }] : [],
+      remotes: [...this.remoteUrls].map(([name, url]) => ({ name, url, branches: remoteBranches.filter((b) => b.name.startsWith(name + "/")) })),
       tags: [...this.tags.entries()].map(([name, sha]) => ({ name, sha })).reverse(),
       stashes: this.stashes.map((s, index) => ({ index, message: s.message, sha: s.sha })),
     };
@@ -392,16 +426,14 @@ export class MockRepo {
 
   diff(target: DiffTarget, path: string): FileDiff {
     if (target.type === "commit") return this.commitDiff(target.sha, path);
+    if (target.type === "range") return this.commitDiff(target.from + (target.to ?? "wt"), path, true);
     const f = this.file(path);
     const parts = f.parts.filter((p) => p.staged === (target.type === "staged"));
     const binary = parts.some((p) => !p.hunk);
-    return {
-      path,
-      oldPath: f.oldPath,
-      binary,
-      truncated: !!f.truncated,
-      hunks: binary ? [] : parts.map((p) => p.hunk!),
-    };
+    const hunks = binary ? [] : parts.map((p) => p.hunk!);
+    // Conflicted files and the cut-off last hunk of a truncated diff must not be staged.
+    const marked = hunks.map((h, i) => ({ ...h, complete: f.kind !== "conflicted" && !(f.truncated && i === hunks.length - 1) }));
+    return { path, oldPath: f.oldPath, binary, truncated: !!f.truncated, hunks: marked };
   }
 
   private commitFiles(sha: string): FileChange[] {
@@ -430,8 +462,8 @@ export class MockRepo {
     return makeHunks(path, seed, 1 + (seed % 3));
   }
 
-  private commitDiff(sha: string, path: string): FileDiff {
-    const fc = this.commitFiles(sha).find((f) => f.path === path);
+  private commitDiff(sha: string, path: string, range = false): FileDiff {
+    const fc = (range ? this.compareFiles(sha) : this.commitFiles(sha)).find((f) => f.path === path);
     if (!fc) fail("notFound", `${path}: not in ${sha.slice(0, 7)}`);
     if (fc.added === null) return { path, oldPath: null, binary: true, truncated: false, hunks: [] };
     if (fc.kind === "renamed") return { path, oldPath: fc.oldPath, binary: false, truncated: false, hunks: makeHunks(path, 3, 1, { size: 2 }) };
@@ -439,6 +471,8 @@ export class MockRepo {
   }
 
   commitDetail(sha: string): CommitDetail {
+    const st = this.stashDetail(sha);
+    if (st) return st;
     const c = this.bySha.get(sha) ?? [...this.bySha.values()].find((c) => c.sha.startsWith(sha));
     if (!c) fail("notFound", `unknown revision ${sha}`);
     return {
@@ -471,12 +505,17 @@ export class MockRepo {
     return [{ type: "indexChanged" }];
   }
 
-  stageHunk(path: string, hunk: number, reverse: boolean): Event[] {
+  private hunkPart(path: string, hunk: number, staged: boolean, hunkId?: string | null): Part {
     const f = this.file(path);
-    if (f.kind === "conflicted") fail("conflict", `${path}: 충돌을 먼저 풀어야 합니다`);
-    const list = f.parts.filter((p) => p.staged === reverse && p.hunk);
+    if (f.kind === "conflicted") fail("conflict", `${path}: unmerged path`);
+    const list = f.parts.filter((p) => p.staged === staged && p.hunk);
     const part = list[hunk];
-    if (!part) fail("badRequest", `hunk ${hunk} out of range`);
+    if (!part || (hunkId && hunkIdOf(part.hunk!) !== hunkId)) fail("conflict", "hunk changed since it was shown");
+    return part;
+  }
+
+  stageHunk(path: string, hunk: number, reverse: boolean, hunkId?: string | null): Event[] {
+    const part = this.hunkPart(path, hunk, reverse, hunkId);
     part.staged = !reverse;
     return [{ type: "indexChanged" }];
   }
@@ -505,7 +544,8 @@ export class MockRepo {
     this.dirty();
   }
 
-  commit(message: string, amend: boolean): Event[] {
+  commit(message: string, amend: boolean, signOff = false): Event[] {
+    if (signOff) message = `${message.trimEnd()}\n\nSigned-off-by: ${AUTHORS[0].name} <${AUTHORS[0].email}>`;
     const staged = this.files.some((f) => f.parts.some((p) => p.staged));
     if (!message.trim()) fail("badRequest", "Aborting commit due to empty commit message.");
     if (!staged && !amend) fail("gitFailed", "nothing added to commit but untracked files present");
@@ -526,6 +566,9 @@ export class MockRepo {
       parents = [this.headSha, this.mergeHead];
       this.operation = null;
       this.mergeHead = null;
+    } else if (this.operation) {
+      this.operation = null;
+      this.opSubject = null;
     }
     const sha = this.newCommit(parents, summary, body);
     if (this.headBranch && !this.branches.has(this.headBranch)) this.branches.set(this.headBranch, sha);
@@ -613,7 +656,9 @@ export class MockRepo {
     ];
   }
 
-  fetch(): Event[] {
+  fetch(remote: string | null = null, prune = false): Event[] {
+    void remote;
+    if (prune) for (const k of [...this.remote.keys()]) if (k.includes("stale")) this.remote.delete(k);
     if (!this.remote.has("origin/main")) return [];
     if (!this.fetchedOnce) {
       this.fetchedOnce = true;
@@ -625,19 +670,22 @@ export class MockRepo {
     return [];
   }
 
-  pull(): Event[] {
+  pull(mode: PullMode = "default"): Event[] {
     if (!this.headBranch) fail("gitFailed", "You are not currently on a branch.\nPlease specify which branch you want to merge with.");
     const up = this.upstream.get(this.headBranch);
     const upSha = up && this.remote.get(up);
     if (!upSha) fail("gitFailed", "There is no tracking information for the current branch.");
     const ab = this.aheadBehind(this.headSha!, upSha);
     if (!ab.behind) return [];
+    if (ab.ahead && mode === "fastForwardOnly") fail("gitFailed", "fatal: Not possible to fast-forward, aborting.");
+    if (ab.ahead && mode === "rebase") return this.rebase(up);
     if (!ab.ahead) this.moveHead(upSha);
     else this.moveHead(this.newCommit([this.headSha!, upSha], `Merge branch '${up.replace(/^origin\//, "")}' of git.example.com:team/${this.name}`, ""));
     return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
   }
 
-  push(force: boolean, setUpstream: boolean): Event[] {
+  push(force: boolean, setUpstream: boolean, tags = false): Event[] {
+    if (tags) for (const t of this.tags.keys()) this.remoteTags.add(t);
     if (!this.headBranch || !this.headSha) fail("gitFailed", "fatal: You are not currently on a branch.");
     let up = this.upstream.get(this.headBranch);
     if (!up) {
@@ -656,8 +704,8 @@ export class MockRepo {
     return [{ type: "refsChanged", total: this.commits.length }];
   }
 
-  stashSave(message: string | null, includeUntracked: boolean): Event[] {
-    const take = this.files.filter((f) => includeUntracked || f.kind !== "untracked");
+  stashSave(message: string | null, includeUntracked: boolean, paths: string[] | null = null): Event[] {
+    const take = this.files.filter((f) => (includeUntracked || f.kind !== "untracked") && (!paths || paths.includes(f.path)));
     if (!take.length) fail("gitFailed", "No local changes to save");
     this.files = this.files.filter((f) => !take.includes(f));
     this.stashes.unshift({ message: `On ${this.headBranch ?? "(no branch)"}: ${message ?? "작업 중"}`, sha: this.r.sha(), files: take });
@@ -679,6 +727,275 @@ export class MockRepo {
     if (!this.stashes[index]) fail("notFound", `stash@{${index}} is not a valid reference`);
     this.stashes.splice(index, 1);
     return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  stashClear(): Event[] {
+    this.stashes = [];
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  stashSha(index: number): string | undefined {
+    return this.stashes[index]?.sha;
+  }
+
+  /** Stash contents as a commit detail, so the commit panel can show them. */
+  stashDetail(sha: string): CommitDetail | null {
+    const st = this.stashes.find((x) => x.sha === sha);
+    if (!st) return null;
+    return {
+      sha,
+      parents: this.headSha ? [this.headSha] : [],
+      author: AUTHORS[0].name,
+      email: AUTHORS[0].email,
+      time: this.clock - 3600,
+      committer: AUTHORS[0].name,
+      commitTime: this.clock - 3600,
+      message: st.message,
+      files: st.files.map((wf) => {
+        const n = countHunks(wf.parts.flatMap((p) => (p.hunk ? [p.hunk] : [])));
+        return { path: wf.path, oldPath: wf.oldPath, kind: wf.kind === "untracked" ? "added" : wf.kind, added: n.added, removed: n.removed };
+      }),
+      filesTruncated: false,
+    };
+  }
+
+  /** Splits one hunk: the chosen add/remove lines move to the other side. */
+  stageLines(path: string, hunk: number, lines: number[], reverse: boolean, hunkId?: string | null): Event[] {
+    const part = this.hunkPart(path, hunk, reverse, hunkId);
+    const f = this.file(path);
+    const h = part.hunk!;
+    const chosen = new Set(lines);
+    const pick = (want: boolean) =>
+      h.lines.filter((l, i) => l.kind === "context" || l.kind === "noNewline" || chosen.has(i) === want);
+    const moved = pick(true);
+    const kept = pick(false);
+    const changed = (ls: typeof h.lines) => ls.some((l) => l.kind === "add" || l.kind === "remove");
+    const mk = (ls: typeof h.lines) => withId({ ...h, lines: ls, oldLines: ls.filter((l) => l.kind !== "add").length, newLines: ls.filter((l) => l.kind !== "remove").length });
+    const idx = f.parts.indexOf(part);
+    const next: Part[] = [];
+    if (changed(moved)) next.push({ hunk: mk(moved), staged: !reverse });
+    if (changed(kept)) next.push({ hunk: mk(kept), staged: reverse });
+    f.parts.splice(idx, 1, ...next);
+    return [{ type: "indexChanged" }];
+  }
+
+  discardHunk(path: string, hunk: number, lines: number[] | null, hunkId?: string | null): Event[] {
+    const part = this.hunkPart(path, hunk, false, hunkId);
+    const f = this.file(path);
+    if (!lines) f.parts.splice(f.parts.indexOf(part), 1);
+    else {
+      const drop = new Set(lines);
+      const ls = part.hunk!.lines.filter((l, i) => !drop.has(i) || l.kind === "context");
+      if (ls.some((l) => l.kind === "add" || l.kind === "remove")) part.hunk = withId({ ...part.hunk!, lines: ls });
+      else f.parts.splice(f.parts.indexOf(part), 1);
+    }
+    if (!f.parts.length) this.files.splice(this.files.indexOf(f), 1);
+    return [{ type: "workTreeChanged", paths: [path] }];
+  }
+
+  ignore(pattern: string): Event[] {
+    const re = globToRe(pattern);
+    this.files = this.files.filter((x) => !(x.kind === "untracked" && (re.test(x.path) || x.path.startsWith(pattern.replace(/\/$/, "") + "/"))));
+    let gi = this.files.find((x) => x.path === ".gitignore");
+    if (!gi) {
+      gi = this.modified(".gitignore", 1, "modified");
+      gi.parts = [{ hunk: withId({ header: "@@ -1 +1,2 @@", oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "node_modules/" }, { kind: "add", oldNo: null, newNo: 2, text: pattern }] }), staged: false }];
+      this.files.push(gi);
+    }
+    return [{ type: "workTreeChanged", paths: [".gitignore"] }];
+  }
+
+  template(): string | null {
+    return this.name === "strata" ? "\n\n# 무엇을 왜 바꿨는지 적으세요.\n# Co-authored-by: 이름 <메일>" : null;
+  }
+
+  compareFiles(key: string): FileChange[] {
+    const a = this.commitFiles(key);
+    const b = this.commitFiles(key + "x");
+    const seen = new Set<string>();
+    return [...a, ...b].filter((x) => (seen.has(x.path) ? false : (seen.add(x.path), true)));
+  }
+
+  compare(from: string, to: string | null): { files: FileChange[]; truncated: boolean } {
+    if (!this.bySha.has(from) && !this.branches.has(from)) fail("notFound", `unknown revision ${from}`);
+    return { files: this.compareFiles(from + (to ?? "wt")), truncated: false };
+  }
+
+  fileHistory(path: string, limit: number): HistoryEntry[] {
+    const out: HistoryEntry[] = [];
+    for (const c of this.commits) {
+      if (out.length >= limit) break;
+      if (this.commitFiles(c.sha).some((x) => x.path === path) || hashStr(c.sha + path) % 9 === 0)
+        out.push({ sha: c.sha, short: c.sha.slice(0, 7), summary: c.summary, author: c.author, time: c.time, path });
+    }
+    return out;
+  }
+
+  blame(path: string): { lines: BlameLine[]; truncated: boolean } {
+    const r = rng(hashStr(path));
+    const pool = this.commits.slice(0, 200);
+    const n = 60;
+    const lines: BlameLine[] = [];
+    let cur = pool[0];
+    const body = makeHunks(path, hashStr(path), 6, { onlyAdd: true, size: 10 }).flatMap((h) => h.lines.map((l) => l.text));
+    for (let i = 0; i < n; i++) {
+      if (i === 0 || r.chance(0.25)) cur = r.pick(pool);
+      lines.push({ sha: cur.sha, author: cur.author, time: cur.time, summary: cur.summary, lineNo: i + 1, text: body[i % body.length] });
+    }
+    return { lines, truncated: false };
+  }
+
+  checkoutCommit(sha: string): Event[] {
+    return this.checkout(sha);
+  }
+
+  cherryPick(sha: string): Event[] {
+    const c = this.bySha.get(sha);
+    if (!c || !this.headSha) fail("notFound", `bad revision '${sha}'`);
+    if (hashStr(sha) % 5 === 0) {
+      // Every few commits conflict, so the in-progress flow can be tried.
+      this.operation = "cherry-pick";
+      this.opSubject = { summary: c.summary, parent: this.headSha };
+      const cf = this.modified("src/graph/lanes.ts", 1);
+      cf.kind = "conflicted";
+      this.files = this.files.filter((x) => x.path !== cf.path).concat(cf);
+      return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [cf.path] }];
+    }
+    this.moveHead(this.newCommit([this.headSha], c.summary, c.body ? `${c.body}\n\n(cherry picked from commit ${sha})` : `(cherry picked from commit ${sha})`));
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  revert(sha: string): Event[] {
+    const c = this.bySha.get(sha);
+    if (!c || !this.headSha) fail("notFound", `bad revision '${sha}'`);
+    if (c.parents.length > 1) fail("gitFailed", `error: commit ${sha} is a merge but no -m option was given.\nfatal: revert failed`);
+    this.moveHead(this.newCommit([this.headSha], `Revert "${c.summary}"`, `This reverts commit ${sha}.`));
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  reset(target: string, mode: ResetMode): Event[] {
+    const sha = this.bySha.get(target)?.sha ?? this.branches.get(target) ?? this.resolveRel(target);
+    if (!sha) fail("notFound", `ambiguous argument '${target}'`);
+    const dropped = this.headSha ? [...this.reach(this.headSha)].filter((x) => !this.reach(sha).has(x)) : [];
+    this.moveHead(sha);
+    if (mode === "hard") this.files = [];
+    else if (mode === "mixed") this.files.forEach((x) => x.parts.forEach((p) => (p.staged = false)));
+    else if (dropped.length) {
+      // Soft: what those commits changed comes back staged.
+      const f = this.modified(this.commitFiles(dropped[0])[0]?.path ?? "README.md", 1);
+      f.parts.forEach((p) => (p.staged = true));
+      if (!this.files.some((x) => x.path === f.path)) this.files.push(f);
+    }
+    this.prune();
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }, { type: "indexChanged" }, { type: "workTreeChanged", paths: [] }];
+  }
+
+  private resolveRel(target: string): string | undefined {
+    const m = /^(.+)~(\d+)$/.exec(target);
+    if (!m) return undefined;
+    let sha = m[1] === "HEAD" ? this.headSha ?? undefined : this.bySha.get(m[1])?.sha ?? this.branches.get(m[1]);
+    for (let i = 0; i < Number(m[2]) && sha; i++) sha = this.bySha.get(sha)?.parents[0];
+    return sha;
+  }
+
+  operationAction(action: OperationAction): Event[] {
+    if (!this.operation) fail("badRequest", "There is no merge, rebase, cherry-pick or revert in progress.");
+    if (action === "abort" || action === "skip") {
+      this.files = this.files.filter((x) => x.kind !== "conflicted" && !x.parts.every((p) => p.staged));
+      this.operation = null;
+      this.mergeHead = null;
+      this.opSubject = null;
+      return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [] }, { type: "refsChanged", total: this.commits.length }];
+    }
+    if (this.files.some((x) => x.kind === "conflicted")) fail("conflict", "error: Committing is not possible because you have unmerged files.");
+    const summary = this.opSubject?.summary ?? (this.mergeHead ? `Merge commit '${this.mergeHead.slice(0, 7)}'` : "Continue");
+    for (const x of this.files) x.parts.forEach((p) => (p.staged = true));
+    return this.commit(summary, false);
+  }
+
+  resolveConflict(path: string, side: ConflictSide): Event[] {
+    const f = this.file(path);
+    if (f.kind !== "conflicted") fail("badRequest", `${path}: not unmerged`);
+    f.kind = "modified";
+    if (side === "ours") f.parts = f.parts.slice(0, 1);
+    f.parts.forEach((p) => (p.staged = true));
+    return [{ type: "indexChanged" }];
+  }
+
+  rebase(onto: string): Event[] {
+    const ontoSha = this.branches.get(onto) ?? this.remote.get(onto) ?? this.bySha.get(onto)?.sha;
+    if (!ontoSha || !this.headSha) fail("notFound", `invalid upstream '${onto}'`);
+    const base = this.reach(ontoSha);
+    const mine = this.commits.filter((c) => this.reach(this.headSha!).has(c.sha) && !base.has(c.sha) && c.parents.length === 1).reverse();
+    let tip = ontoSha;
+    for (const c of mine) tip = this.newCommit([tip], c.summary, c.body);
+    this.moveHead(tip);
+    this.prune();
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  createTag(name: string, target: string, message: string | null): Event[] {
+    void message;
+    if (this.tags.has(name)) fail("gitFailed", `fatal: tag '${name}' already exists`);
+    const sha = this.bySha.get(target)?.sha ?? this.branches.get(target) ?? this.headSha;
+    if (!sha) fail("notFound", `bad target '${target}'`);
+    this.tags.set(name, sha);
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  deleteTag(name: string): Event[] {
+    if (!this.tags.delete(name)) fail("notFound", `error: tag '${name}' not found.`);
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  pushTag(name: string, del: boolean): Event[] {
+    if (del) this.remoteTags.delete(name);
+    else if (!this.tags.has(name)) fail("notFound", `src refspec ${name} does not match any`);
+    else this.remoteTags.add(name);
+    return [];
+  }
+
+  addRemote(name: string, url: string): Event[] {
+    if (this.remoteUrls.has(name)) fail("gitFailed", `error: remote ${name} already exists.`);
+    this.remoteUrls.set(name, url);
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  removeRemote(name: string): Event[] {
+    if (!this.remoteUrls.delete(name)) fail("notFound", `error: No such remote: '${name}'`);
+    for (const k of [...this.remote.keys()]) if (k.startsWith(name + "/")) this.remote.delete(k);
+    for (const [b, up] of [...this.upstream]) if (up.startsWith(name + "/")) this.upstream.delete(b);
+    this.prune();
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  renameRemote(from: string, to: string): Event[] {
+    const url = this.remoteUrls.get(from);
+    if (url === undefined) fail("notFound", `error: No such remote: '${from}'`);
+    this.remoteUrls.delete(from);
+    this.remoteUrls.set(to, url);
+    for (const [k, v] of [...this.remote]) if (k.startsWith(from + "/")) (this.remote.delete(k), this.remote.set(to + k.slice(from.length), v));
+    for (const [b, up] of [...this.upstream]) if (up.startsWith(from + "/")) this.upstream.set(b, to + up.slice(from.length));
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  setRemoteUrl(name: string, url: string): Event[] {
+    if (!this.remoteUrls.has(name)) fail("notFound", `error: No such remote '${name}'`);
+    this.remoteUrls.set(name, url);
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  setGraphFilter(hidden: string[], solo: string[]): Event[] {
+    this.hidden = hidden;
+    this.solo = solo;
+    this.dirty();
+    return [{ type: "refsChanged", total: this.graph().length }];
   }
 
   /** Simulates someone editing files on the server. Returns changed paths. */
@@ -705,4 +1022,10 @@ export class MockRepo {
     this.files.push(this.modified(p, 1, "untracked"));
     return [p];
   }
+}
+
+/** `*.log` style pattern → RegExp (only `*` is special). */
+function globToRe(pattern: string): RegExp {
+  const esc = (t: string) => t.replace(/[.+?^()|[\]{}\$]/g, (ch) => "\\" + ch);
+  return new RegExp("^" + pattern.split("*").map(esc).join("[^/]*") + "$");
 }

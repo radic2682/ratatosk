@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, CircleAlert, FileCode2, FolderGit2, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { ArrowRight, CircleAlert, FileCode2, FolderGit2, GitBranch, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
 import type { HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
 import { forgetRepo, recentRepos } from "../core/storage";
@@ -194,6 +194,12 @@ export function ConnectScreen({
                   <button type="button" className="host" disabled={busy} onClick={() => onConnect(r.target, r.path)}>
                     <FolderGit2 size={16} className="host-ic accent-ic" />
                     <span className="host-name">{r.name}</span>
+                    {r.branch && (
+                      <span className="recent-branch mono">
+                        <GitBranch size={11} />
+                        {r.branch}
+                      </span>
+                    )}
                     <span className="host-addr">
                       {hosts ? hostLabel(r.target, hosts) : r.target} · {r.path}
                     </span>

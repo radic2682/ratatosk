@@ -3,12 +3,13 @@ import type { RefLabel } from "../protocol";
 import { hashStr } from "./text";
 
 export const LANE_COUNT = 8;
-export const ROW = 32;
-export const LANE_GAP = 18;
-export const LANE_PAD = 14;
+export const ROW = 40;
+export const LANE_GAP = 26;
+/** Left/right padding of the graph column; fits the HEAD ring (r 15) on lane 0. */
+export const LANE_PAD = 20;
 
 export const laneIndex = (c: number) => ((c % LANE_COUNT) + LANE_COUNT) % LANE_COUNT;
-export const laneVar = (c: number) => `var(--l${laneIndex(c)})`;
+export const laneVar = (c: number) => `var(--lane-${laneIndex(c)})`;
 export const laneX = (lane: number) => LANE_PAD + lane * LANE_GAP;
 export const avatarColor = (key: string) => laneVar(hashStr(key));
 
@@ -68,4 +69,59 @@ export function chipsOf(refs: RefLabel[]): Chip[] {
   }
   for (const c of out) if (synced.has(c.name)) c.synced = true;
   return out;
+}
+
+// ───────────── drawing (style B2) ─────────────
+
+export const NODE_R = 10.5;
+export const MERGE_R = 4.5;
+export const HEAD_RING = 15;
+export const HEAD_RING_MERGE = 9.5;
+/** Transparent gap between a node and the lines that meet it. */
+export const NODE_GAP = 2;
+export const ELBOW = 12;
+
+/** Radius of the hole cut into the edge layer around a node. */
+export function clipRadius(merge: boolean, head: boolean): number {
+  if (head) return (merge ? HEAD_RING_MERGE : HEAD_RING) + 1;
+  return (merge ? MERGE_R : NODE_R) + NODE_GAP;
+}
+
+/**
+ * How a segment from lane `from` (row i) to lane `to` (row i+1) is drawn inside the row band.
+ * - straight: same lane.
+ * - top: leaves the row-i node sideways, then turns down into `to` (a merge edge going right).
+ * - bottom: runs down `from`, then turns sideways into the row-(i+1) node (a fork edge).
+ * - s: a lane shift that touches no node: down, across at mid-band, down.
+ */
+export type EdgeShape = "straight" | "top" | "bottom" | "s";
+export function edgeShape(from: number, to: number, rowLane: number, nextLane: number | null): EdgeShape {
+  if (from === to) return "straight";
+  const leaves = from === rowLane;
+  const enters = nextLane === null ? !leaves : to === nextLane;
+  if (leaves && to > from) return "top";
+  if (enters) return "bottom";
+  if (leaves) return "top";
+  return "s";
+}
+
+/** Darkens a #rrggbb or rgb() colour by `pct` percent (for the node gradient). */
+export function shade(color: string, pct: number): string {
+  let r = 0,
+    g = 0,
+    b = 0;
+  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim());
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(color.trim());
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    r = n >> 16;
+    g = (n >> 8) & 255;
+    b = n & 255;
+  } else if (rgb) {
+    r = +rgb[1];
+    g = +rgb[2];
+    b = +rgb[3];
+  } else return color;
+  const f = (v: number) => Math.max(0, Math.min(255, Math.round((v * (100 - pct)) / 100)));
+  return `rgb(${f(r)} ${f(g)} ${f(b)})`;
 }

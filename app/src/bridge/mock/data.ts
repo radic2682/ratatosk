@@ -191,14 +191,14 @@ export function makeHunks(path: string, seed: number, count: number, opts?: { on
     const oldLines = lines.filter((l) => l.kind !== "add").length;
     const newLines = lines.filter((l) => l.kind !== "remove").length;
     const ctxName = pool === RS_LINES ? "fn layout(commits: &[Commit])" : pool === MD_LINES ? "" : "function layout()";
-    hunks.push({
+    hunks.push(withId({
       header: `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@${ctxName ? " " + ctxName : ""}`,
       oldStart,
       oldLines,
       newStart,
       newLines,
       lines,
-    });
+    }));
     const gap = r.int(8, 40);
     oldLine += gap;
     newLine += gap;
@@ -215,4 +215,13 @@ export function countHunks(hunks: Hunk[]) {
       else if (l.kind === "remove") removed++;
     }
   return { added, removed };
+}
+
+/** Short content hash, like the server: header + lines. */
+export function hunkIdOf(h: Pick<Hunk, "header" | "lines">): string {
+  return hashStr(h.header + "\n" + h.lines.map((l) => l.kind[0] + l.text).join("\n")).toString(16).padStart(8, "0");
+}
+
+export function withId(h: Omit<Hunk, "id" | "complete">, complete = true): Hunk {
+  return { ...h, id: hunkIdOf(h), complete };
 }

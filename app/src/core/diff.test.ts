@@ -3,7 +3,7 @@ import type { DiffLine, Hunk } from "../protocol";
 import { maxLineNo, splitRows } from "./diff";
 
 const L = (kind: DiffLine["kind"], text: string): DiffLine => ({ kind, oldNo: null, newNo: null, text });
-const hunk = (lines: DiffLine[]): Hunk => ({ header: "@@", oldStart: 1, oldLines: 9, newStart: 1, newLines: 12, lines });
+const hunk = (lines: DiffLine[]): Hunk => ({ id: "x", complete: true, header: "@@", oldStart: 1, oldLines: 9, newStart: 1, newLines: 12, lines });
 
 describe("splitRows", () => {
   it("pairs removals with the additions after them", () => {

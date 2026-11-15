@@ -83,18 +83,40 @@
   --badge-r: #3b7dd8;
   --badge-x: #b42318;
 
-  /* Graph lanes (GraphRow.color % 8). */
-  --l0: #3b7dd8;
-  --l1: #7a5cd6;
-  --l2: #2e9d5b;
-  --l3: #e0832f;
-  --l4: #1a7f78;
-  --l5: #c94f7c;
-  --l6: #8d6e4a;
-  --l7: #5f6b7a;
+  /* Graph lanes (GraphRow.color % 8). The canvas reads these once per theme change. */
+  --lane-0: #2f7be6;
+  --lane-1: #7a5cd6;
+  --lane-2: #1e9e69;
+  --lane-3: #e07a24;
+  --lane-4: #d6487f;
+  --lane-5: #1293a8;
+  --lane-6: #5f9a1e;
+  --lane-7: #cf4a3c;
+  /* Ref chips: tint strength, and the text on the filled HEAD chip */
+  --chip-a: 12%;
+  --chip-head-fg: #ffffff;
+  --node-ink: #ffffff;
+  /* Selected graph row: a soft accent tint */
+  --graph-sel: rgb(31 122 224 / 9%);
 
   --font-ui: "Pretendard Variable", Pretendard, "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, "D2Coding", monospace;
+  /* Word-level highlight inside paired -/+ lines */
+  --add-word: rgb(30 140 70 / 22%);
+  --del-word: rgb(200 40 40 / 18%);
+  /* Line selection in the diff */
+  --pick-bg: rgb(26 115 232 / 14%);
+  --pick-edge: #1a73e8;
+  /* Syntax colours (no yellow) */
+  --syn-kw: #8430ce;
+  --syn-str: #0b7a5a;
+  --syn-num: #1557b0;
+  --syn-com: #80868b;
+  --syn-fn: #1a5fd0;
+  --syn-type: #00788a;
+  --syn-attr: #b3261e;
+  --syn-meta: #5f6368;
+  --syn-var: #c5221f;
 }
 
 :root[data-theme="dark"] {
@@ -151,12 +173,29 @@
   --scroll-thumb: rgb(200 200 200 / 22%);
   --scroll-thumb-hover: rgb(200 200 200 / 38%);
 
-  --l0: #5b9be8;
-  --l1: #9a80ec;
-  --l2: #4cba78;
-  --l3: #f09a4c;
-  --l4: #2fb0a6;
-  --l5: #e070a0;
-  --l6: #b8946a;
-  --l7: #8e9aa8;
+  --lane-0: #6aa6ff;
+  --lane-1: #b48cff;
+  --lane-2: #4cc89a;
+  --lane-3: #ffa95c;
+  --lane-4: #ff7aa8;
+  --lane-5: #56cfe1;
+  --lane-6: #9bcf5a;
+  --lane-7: #f2776b;
+  --chip-a: 19%;
+  --chip-head-fg: #0e1116;
+  --node-ink: #ffffff;
+  --graph-sel: rgb(106 166 255 / 14%);
+  --add-word: rgb(76 186 120 / 30%);
+  --del-word: rgb(255 107 118 / 28%);
+  --pick-bg: rgb(138 180 248 / 18%);
+  --pick-edge: #8ab4f8;
+  --syn-kw: #d2a8ff;
+  --syn-str: #7ee0b8;
+  --syn-num: #8ab4f8;
+  --syn-com: #8b949e;
+  --syn-fn: #a5c8ff;
+  --syn-type: #76d6e6;
+  --syn-attr: #ff9f9a;
+  --syn-meta: #9aa0a6;
+  --syn-var: #ffa198;
 }

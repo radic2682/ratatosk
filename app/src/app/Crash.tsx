@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from "react";
 import { RotateCw } from "lucide-react";
+import { disconnectAll } from "../bridge";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { Button, Details } from "../ui/primitives";
@@ -37,7 +38,7 @@ export class CrashGuard extends Component<{ children: ReactNode }, { error: Erro
 ${error.stack ?? ""}`)}>
                 {t("진단 정보 복사")}
               </button>
-              <Button variant="primary" onClick={() => location.reload()}>
+              <Button variant="primary" onClick={() => void disconnectAll().finally(() => location.reload())}>
                 <RotateCw size={13} />
                 {t("다시 열기")}
               </Button>

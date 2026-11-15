@@ -25,13 +25,14 @@ let host: HTMLDivElement;
 let run: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  sessionStorage.clear();
   setLang("ko");
   host = document.createElement("div");
   document.body.appendChild(host);
   run = vi.fn(async () => true);
-  const api = { status, info, flash: { paths: new Set<string>(), nonce: 0 }, run, readError: vi.fn() } as unknown as RepoApi;
+  const api = { status, info, headRow: null, get: () => undefined, loadedRows: () => [], toast: vi.fn(), flash: { paths: new Set<string>(), nonce: 0 }, run, readError: vi.fn() } as unknown as RepoApi;
   root = createRoot(host);
-  act(() => root.render(<ChangesPanel api={api} sessionId="s1" offline={false} />));
+  act(() => root.render(<ChangesPanel api={api} sessionId="s1" offline={false} draftKey="test" onHistory={() => {}} onBlame={() => {}} />));
 });
 
 afterEach(() => {
@@ -64,7 +65,16 @@ describe("commit box", () => {
     const input = host.querySelector<HTMLInputElement>('input[aria-label="커밋 메시지"]')!;
     type(input, "한글 커밋");
     ctrlEnter(input, false);
-    expect(run).toHaveBeenCalledWith({ type: "commit", message: "한글 커밋", amend: false }, expect.any(String));
+    expect(run).toHaveBeenCalledWith({ type: "commit", message: "한글 커밋", amend: false, signOff: false, noVerify: false }, expect.any(String));
+  });
+
+  it("keeps the typed message as a draft across remounts", () => {
+    type(host.querySelector<HTMLInputElement>('input[aria-label="커밋 메시지"]')!, "draft text");
+    act(() => root.unmount());
+    root = createRoot(host);
+    const api = { status, info, headRow: null, get: () => undefined, loadedRows: () => [], toast: vi.fn(), flash: { paths: new Set<string>(), nonce: 0 }, run, readError: vi.fn() } as unknown as RepoApi;
+    act(() => root.render(<ChangesPanel api={api} sessionId="s1" offline={false} draftKey="test" onHistory={() => {}} onBlame={() => {}} />));
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="커밋 메시지"]')!.value).toBe("draft text");
   });
 
   it("does not commit with an empty message", () => {

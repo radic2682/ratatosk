@@ -20,10 +20,12 @@ import type {
 function subscribe<T>(event: string, cb: (p: T) => void): Unlisten {
   let un: UnlistenFn | null = null;
   let dead = false;
-  listen<T>(event, (e) => cb(e.payload)).then((fn) => {
-    if (dead) fn();
-    else un = fn;
-  });
+  listen<T>(event, (e) => cb(e.payload))
+    .then((fn) => {
+      if (dead) fn();
+      else un = fn;
+    })
+    .catch((e) => console.warn(`listen ${event} failed`, e));
   return () => {
     dead = true;
     un?.();
@@ -42,6 +44,7 @@ export function createTauriBridge(): Bridge {
     windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
     setLanguage: (lang) => invoke<void>("set_language", { lang }),
     diagnostics: () => invoke<string>("diagnostics"),
+    openInVscode: (target, path) => invoke<void>("open_in_vscode", { target, path }),
     checkUpdate: () => invoke<UpdateInfo>("check_update"),
     installUpdate: () => invoke<void>("install_update"),
     onUpdateProgress: (cb) => subscribe<UpdateProgress>("strata://update-progress", cb),

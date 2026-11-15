@@ -81,6 +81,8 @@ export interface Bridge {
   setLanguage(lang: "ko" | "en" | null): Promise<void>;
   /** Versions, ssh and the log tail, for "copy diagnostics". */
   diagnostics(): Promise<string>;
+  /** Opens the repo in VS Code over Remote-SSH (`code --remote ssh-remote+<target> <path>`). */
+  openInVscode(target: string, path: string): Promise<void>;
   checkUpdate(): Promise<UpdateInfo>;
   /** Downloads and installs; the app restarts when it finishes. */
   installUpdate(): Promise<void>;

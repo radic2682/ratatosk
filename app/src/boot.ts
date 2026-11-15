@@ -8,7 +8,7 @@ export function wireBootShell() {
   boot.querySelectorAll<HTMLButtonElement>("button[data-action]").forEach((b) => {
     b.addEventListener("click", () => {
       const a = b.dataset.action as "minimize" | "toggleMaximize" | "close";
-      void bridge.windowControl(a);
+      void bridge.windowControl(a).catch(() => {});
     });
   });
 }

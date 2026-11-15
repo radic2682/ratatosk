@@ -12,6 +12,7 @@ import type {
   RepoEventPayload,
   UpdateProgress,
 } from "../types";
+import { PNG_AFTER, PNG_BEFORE } from "./images";
 import { MockRepo, type RepoKind } from "./repo";
 
 type Listener<T> = (p: T) => void;
@@ -200,6 +201,7 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
         const abs = expand(s, req.path);
         if (abs === "/home") return { type: "dir", path: abs, entries: [d(s.home.split("/").pop()!)] };
         const key = treeKey(s, abs);
+        if (key !== null && REPO_KINDS[key] && !(key in TREE)) return { type: "dir", path: abs, entries: [d(".git"), f("README.md"), d("src")] };
         if (key === null || !(key in TREE)) throw err("notFound", `${abs}: No such file or directory`);
         return { type: "dir", path: abs, entries: TREE[key] };
       }
@@ -234,16 +236,85 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
         return { type: "status", status: repo().status() };
       case "diff":
         return { type: "diff", diff: repo().diff(req.target, req.path) };
+      case "compare":
+        return { type: "compare", ...repo().compare(req.from, req.to) };
+      case "fileHistory":
+        return { type: "history", entries: repo().fileHistory(req.path, req.limit) };
+      case "blame":
+        return { type: "blame", ...repo().blame(req.path) };
+      case "blob": {
+        // Before (any revision) and after (work tree / index) differ, so the image diff shows a change.
+        const data = req.rev && req.rev !== ":" ? PNG_BEFORE : PNG_AFTER;
+        return { type: "blob", data, size: Math.floor((data.length * 3) / 4), truncated: false };
+      }
+      case "stageLines":
+        return done(repo().stageLines(req.path, req.hunk, req.lines, req.reverse, req.hunkId));
+      case "discardHunk":
+        return done(repo().discardHunk(req.path, req.hunk, req.lines ?? null, req.hunkId));
+      case "ignore":
+        return done(repo().ignore(req.pattern));
+      case "commitTemplate":
+        return { type: "template", text: repo().template() };
+      case "cherryPick":
+        return done(repo().cherryPick(req.sha));
+      case "revert":
+        return done(repo().revert(req.sha));
+      case "reset":
+        return done(repo().reset(req.target, req.mode));
+      case "operation":
+        return done(repo().operationAction(req.action));
+      case "resolveConflict":
+        return done(repo().resolveConflict(req.path, req.side));
+      case "rebase":
+        await stream(s, cid, ["Successfully rebased and updated refs."]);
+        return done(repo().rebase(req.onto));
+      case "createTag":
+        return done(repo().createTag(req.name, req.target, req.message));
+      case "deleteTag":
+        return done(repo().deleteTag(req.name));
+      case "pushTag":
+        await stream(s, cid, [`To git.example.com:team/${repo().name}.git`, req.delete ? ` - [deleted]         ${req.name}` : ` * [new tag]         ${req.name} -> ${req.name}`]);
+        return done(repo().pushTag(req.name, !!req.delete));
+      case "addRemote":
+        return done(repo().addRemote(req.name, req.url));
+      case "removeRemote":
+        return done(repo().removeRemote(req.name));
+      case "renameRemote":
+        return done(repo().renameRemote(req.from, req.to));
+      case "setRemoteUrl":
+        return done(repo().setRemoteUrl(req.name, req.url));
+      case "setGraphFilter":
+        return done(repo().setGraphFilter(req.hidden, req.solo));
+      case "scanRepos": {
+        const root = expand(s, req.path);
+        const paths = Object.keys(REPO_KINDS)
+          .map((k) => (k.startsWith("/") ? k : `${s.home}/${k}`))
+          .filter((p) => p === root || p.startsWith(root === "/" ? "/" : root + "/"))
+          .filter((p) => p.slice(root.length).split("/").filter(Boolean).length <= req.depth);
+        await sleep(400);
+        return { type: "repos", paths };
+      }
+      case "clone": {
+        const dir = expand(s, req.dir);
+        await stream(s, cid, ["Cloning into '" + dir.split("/").pop() + "'...", "remote: Enumerating objects: 1532, done.", "Receiving objects: 100% (1532/1532), 412.08 KiB | 2.10 MiB/s, done.", "Resolving deltas: 100% (812/812), done."]);
+        addRepoEntry(s, dir, "medium");
+        return { type: "done", summary: dir };
+      }
+      case "init": {
+        const dir = expand(s, req.path);
+        addRepoEntry(s, dir, "empty");
+        return { type: "done", summary: dir };
+      }
       case "stage":
         return done(repo().stage(req.paths));
       case "unstage":
         return done(repo().unstage(req.paths));
       case "stageHunk":
-        return done(repo().stageHunk(req.path, req.hunk, req.reverse));
+        return done(repo().stageHunk(req.path, req.hunk, req.reverse, req.hunkId));
       case "discard":
         return done(repo().discard(req.paths));
       case "commit":
-        return done(repo().commit(req.message, req.amend));
+        return done(repo().commit(req.message, req.amend, !!req.signOff));
       case "checkout":
         await sleep(200);
         return done(repo().checkout(req.branch));
@@ -258,32 +329,46 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
         return done(repo().merge(req.branch));
       case "fetch":
         await stream(s, cid, repo().fetchLines());
-        return done(repo().fetch());
+        return done(repo().fetch(req.remote, !!req.prune));
       case "pull":
         await stream(s, cid, [...repo().fetchLines(), "Updating 3f2a1b9..8c7d6e5"]);
-        return done(repo().pull());
+        return done(repo().pull(req.mode ?? "default"));
       case "push": {
         const rp = repo();
         await stream(s, cid, ["Enumerating objects: 9, done.", "Counting objects: 100% (9/9), done.", "Writing objects: 100% (5/5), 1.02 KiB | 1.02 MiB/s, done."]);
-        if (location.hash.includes("push-error"))
+        if (location.hash.includes("push-error") && !req.force)
           throw err("gitFailed", `To git.example.com:team/${rp.name}.git
  ! [rejected]        main -> main (non-fast-forward)
 error: failed to push some refs to 'git.example.com:team/${rp.name}.git'
 hint: Updates were rejected because the tip of your current branch is behind
 hint: its remote counterpart. Pull first, then push again.`);
-        const ev = rp.push(req.force, req.setUpstream);
+        const ev = rp.push(req.force, req.setUpstream, !!req.tags);
         await stream(s, cid, [`To git.example.com:team/${rp.name}.git`]);
         return done(ev);
       }
       case "stashSave":
-        return done(repo().stashSave(req.message, req.includeUntracked));
+        return done(repo().stashSave(req.message, req.includeUntracked, req.paths ?? null));
+      case "stashClear":
+        return done(repo().stashClear());
       case "stashApply":
-        return done(repo().stashApply(req.index, false));
       case "stashPop":
-        return done(repo().stashApply(req.index, true));
-      case "stashDrop":
-        return done(repo().stashDrop(req.index));
+      case "stashDrop": {
+        const rp = repo();
+        if (req.sha && rp.stashSha(req.index) !== req.sha) throw err("conflict", "stash list changed");
+        if (req.type === "stashDrop") return done(rp.stashDrop(req.index));
+        return done(rp.stashApply(req.index, req.type === "stashPop"));
+      }
     }
+  }
+
+  function addRepoEntry(s: Session, abs: string, kind: RepoKind) {
+    const key = abs.startsWith(s.home + "/") ? abs.slice(s.home.length + 1) : abs;
+    if (REPO_KINDS[key]) throw err("gitFailed", `fatal: destination path '${abs}' already exists and is not an empty directory.`);
+    REPO_KINDS[key] = kind;
+    const parent = key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : "";
+    const name = key.slice(key.lastIndexOf("/") + 1);
+    (TREE[parent] ??= []).push(r(name));
+    TREE[key] = [d(".git"), f("README.md")];
   }
 
   function closeSession(s: Session, detail: string) {
@@ -408,6 +493,10 @@ hint: its remote counterpart. Pull first, then push again.`);
     },
 
     onUpdateProgress: (cb) => (updL.add(cb), () => updL.delete(cb)),
+
+    async openInVscode(target, path) {
+      console.info("mock: code --remote ssh-remote+" + target + " " + path);
+    },
 
     async setLanguage() {
       /* the mock answers in Korean */

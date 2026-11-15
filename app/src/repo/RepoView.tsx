@@ -1,12 +1,36 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { GitCommitHorizontal } from "lucide-react";
-import { call, type UpdateInfo } from "../bridge";
-import type { RepoInfo } from "../protocol";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowDownToLine,
+  ArrowRightLeft,
+  ArrowUpFromLine,
+  Copy,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  GitBranchPlus,
+  GitCommitHorizontal,
+  GitCompare,
+  GitMerge,
+  Keyboard,
+  Link,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Tag as TagIcon,
+  Terminal,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { bridge, call, type UpdateInfo } from "../bridge";
+import type { Branch, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag } from "../protocol";
 import { changedCount } from "../core/changes";
+import { operationName, sshCommand } from "../core/commit";
+import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
 import { demo, isDemo } from "../demo";
 import { t } from "../i18n";
 import type { Tab } from "../app/tabs";
-import { readJson, writeJson } from "../core/storage";
+import { useMenu, type MenuItem } from "../ui/Menu";
+import { notify } from "../ui/notify";
 import { ConfirmDialog, ErrorDialog } from "../ui/primitives";
 import { Splitter } from "../ui/Splitter";
 import type { ThemePref } from "../ui/theme";
@@ -14,9 +38,12 @@ import { cx, isEditable } from "../ui/util";
 import { BranchDialog, OfflineBanner, StatusBar, Toasts } from "./bits";
 import { ChangesPanel } from "./ChangesPanel";
 import { CommitInfo } from "./CommitInfo";
+import { ForcePushDialog, FormDialog, StashDialog, validators } from "./dialogs";
 import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
+import { CommandPalette, OpBanner, ShortcutsDialog, type Action } from "./Palette";
 import { Sidebar } from "./Sidebar";
+import { BlameView, CompareView, HistoryView, type Side } from "./SideView";
 import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
 
@@ -28,7 +55,22 @@ const SIDE_DEFAULT = 256;
 const PANEL_MIN = 320;
 const PANEL_DEFAULT = 400;
 
-type Sel = { kind: "wip" } | { kind: "row"; index: number; sha: string | null };
+type Sel = { kind: "wip" } | { kind: "row"; index: number; sha: string | null } | { kind: "stash"; stash: Stash };
+type Dialog = (close: () => void) => ReactNode;
+
+/** A function whose identity never changes but always calls the latest closure. */
+function useStable<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback((...a: A) => ref.current(...a), []);
+}
+
+const PULL_LABEL = (): Record<PullMode, string> => ({
+  default: t("저장소 설정대로"),
+  fastForwardOnly: t("Fast-forward만"),
+  merge: "Merge",
+  rebase: "Rebase",
+});
 
 export function RepoView({
   tab,
@@ -56,26 +98,35 @@ export function RepoView({
   onDisconnected: (detail: string) => void;
 }) {
   const sessionId = tab.sessionId!;
+  const target = tab.target ?? "";
   const offline = tab.conn !== "ready";
   const api = useRepo(sessionId, info, !offline, onDisconnected);
   const { status, refs } = api;
+  const repoKey = `${target}:${info.root}`;
   const [sel, setSel] = useState<Sel>({ kind: "wip" });
   const [lastRow, setLastRow] = useState<Sel | null>(null);
   const [scrollTo, setScrollTo] = useState<{ index: number; nonce: number } | null>(null);
   const [paneW, setPaneW] = useState(900);
-  const [checkout, setCheckout] = useState<{ name: string; remote: boolean } | null>(null);
-  const [dropStash, setDropStash] = useState<number | null>(null);
-  const [branchDlg, setBranchDlg] = useState(isDemo("branch"));
+  const [dialog, setDialog] = useState<Dialog | null>(() => (isDemo("branch") ? (close: () => void) => <BranchDialog from="HEAD" onCreate={async () => true} onClose={close} /> : null));
+  const [side, setSide] = useState<Side | null>(null);
+  const [filter, setFilter] = useState<{ hidden: string[]; solo: string[] }>(() => readJson(`strata.filter:${repoKey}`, { hidden: [], solo: [] }));
+  const [pullMode, setPullMode] = useState<PullMode>(() => readJson<PullMode>(`strata.pull:${repoKey}`, "default"));
+  const [prune, setPrune] = useState(() => readJson<boolean>(`strata.prune:${repoKey}`, false));
   const paneRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<SearchHandle>(null);
   const demoDone = useRef(false);
+  const menu = useMenu();
 
   const changeCount = status ? changedCount(status.staged, status.unstaged) : 0;
+  const conflicts = status?.unstaged.filter((f) => f.kind === "conflicted").length ?? 0;
   const hasWip = changeCount > 0;
   const wipOff = hasWip ? 1 : 0;
-  const selectedDisplay = sel.kind === "wip" ? (hasWip ? 0 : null) : sel.index + wipOff;
+  const selectedDisplay = sel.kind === "row" ? sel.index + wipOff : sel.kind === "wip" && hasWip ? 0 : null;
   const selSha = sel.kind === "row" ? sel.sha ?? api.get(sel.index)?.sha ?? null : null;
+  const headBranch = status?.branch !== undefined ? status.branch : api.info.headBranch;
+  const close = useCallback(() => setDialog(null), []);
+  const open = (d: Dialog) => setDialog(() => d);
 
   useLayoutEffect(() => {
     const el = paneRef.current;
@@ -104,12 +155,25 @@ export function RepoView({
   const panelAuto = mainW < 1280 ? PANEL_MIN : PANEL_DEFAULT;
   const panelNow = Math.max(PANEL_MIN, Math.min(panelMax, panelW ?? panelAuto));
 
-  const selectRow = useCallback((index: number, scroll: boolean) => {
-    const s: Sel = { kind: "row", index, sha: null };
-    setSel(s);
-    setLastRow(s);
-    if (scroll) setScrollTo({ index: index + wipOff, nonce: Date.now() });
-  }, [wipOff]);
+  // Keep the recent-repos entry's branch current.
+  useEffect(() => {
+    if (target && refs) updateRecentBranch(target, info.root, headBranch ?? null);
+  }, [target, info.root, headBranch, refs]);
+
+  // Re-apply a saved hide/solo filter when the repo opens.
+  useEffect(() => {
+    if (filter.hidden.length || filter.solo.length) void api.run({ type: "setGraphFilter", hidden: filter.hidden, solo: filter.solo }, t("그래프 필터를 바꾸지 못했습니다"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectRow = useCallback(
+    (index: number, scroll: boolean) => {
+      const s: Sel = { kind: "row", index, sha: null };
+      setSel(s);
+      setLastRow(s);
+      if (scroll) setScrollTo({ index: index + wipOff, nonce: Date.now() });
+    },
+    [wipOff],
+  );
 
   const onSelect = useCallback(
     (d: number) => {
@@ -123,50 +187,525 @@ export function RepoView({
   useEffect(() => {
     if (sel.kind === "row" && !sel.sha) {
       const sha = api.get(sel.index)?.sha;
-      if (sha) setSel({ ...sel, sha });
+      if (sha) setSel((cur) => (cur.kind === "row" && cur.index === sel.index && !cur.sha ? { ...cur, sha } : cur));
     }
   }, [api.version, sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // After RefsChanged, find the selected commit again (new commits shift rows).
+  // M4: apply only if the selection is still that commit and this is the latest request.
+  const refind = useRef(0);
   useEffect(() => {
     if (api.gen === 0 || sel.kind !== "row" || !sel.sha) return;
     const sha = sel.sha;
+    const n = ++refind.current;
     void api.findRow(sha).then((row) => {
-      if (row === null) {
-        setSel({ kind: "wip" });
-        return;
-      }
-      if (row !== sel.index) {
-        setSel({ kind: "row", index: row, sha });
-        setScrollTo({ index: row + wipOff, nonce: Date.now() });
-      }
+      if (n !== refind.current) return;
+      setSel((cur) => {
+        if (cur.kind !== "row" || cur.sha !== sha) return cur;
+        if (row === null) return { kind: "wip" };
+        if (row !== cur.index) setScrollTo({ index: row + wipOff, nonce: Date.now() });
+        return row === cur.index ? cur : { kind: "row", index: row, sha };
+      });
     });
   }, [api.gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const jumpToSha = useCallback(
-    async (sha: string) => {
-      const row = await api.findRow(sha);
-      if (row === null) api.toast({ kind: "info", text: t("그래프에 없는 커밋입니다"), sub: sha.slice(0, 7) });
-      else selectRow(row, true);
-    },
-    [api, selectRow],
+  const jumpToSha = useStable(async (sha: string) => {
+    setSide(null);
+    const row = await api.findRow(sha);
+    if (row === null) api.toast({ kind: "info", text: t("그래프에 없는 커밋입니다"), sub: sha.slice(0, 7) });
+    else selectRow(row, true);
+  });
+
+  // ───────────── actions ─────────────
+
+  const run = api.run;
+  const shortOf = (sha: string) => sha.slice(0, 7);
+
+  const fetchNow = (remote: string | null = null) => run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" });
+  const pullNow = (mode = pullMode) => run({ type: "pull", mode }, t("Pull하지 못했습니다"), { label: "Pull" });
+  const pushNow = (force = false) =>
+    run({ type: "push", force, setUpstream: !status?.upstream }, force ? t("강제 Push하지 못했습니다") : t("Push하지 못했습니다"), {
+      label: "Push",
+      onError: (err) => {
+        // Rejected as non-fast-forward: offer --force-with-lease with a warning.
+        if (force || !/\[rejected\][\s\S]*(non-fast-forward|fetch first)|failed to push some refs/.test(err.message)) return false;
+        api.setError({
+          title: t("Push하지 못했습니다"),
+          hint: t("원격에 새 커밋이 있습니다. 먼저 Pull하세요."),
+          detail: err.message,
+          actions: [
+            { label: t("Pull"), run: () => void pullNow() },
+            { label: t("강제 Push…"), danger: true, run: () => open((c) => <ForcePushDialog branch={headBranch ?? "HEAD"} onConfirm={() => void pushNow(true)} onClose={c} />) },
+          ],
+        });
+        return true;
+      },
+    });
+
+  const op = (kind: "fetch" | "pull" | "push") => void (kind === "fetch" ? fetchNow() : kind === "pull" ? pullNow() : pushNow());
+
+  const askCheckout = useStable((name: string, remote: boolean) =>
+    open((c) => (
+      <ConfirmDialog
+        title={t("브랜치 전환")}
+        confirmLabel={t("전환")}
+        message={
+          <>
+            {remote
+              ? t("{remote:을} 받아 {local} 브랜치로 전환합니다.", { remote: name, local: name.replace(/^[^/]+\//, "") })
+              : t("{name:으로} 전환합니다.", { name })}
+            {hasWip && <span className="dialog-note">{t("바뀐 파일 {n}개는 그대로 따라갑니다.", { n: changeCount })}</span>}
+          </>
+        }
+        onConfirm={() => void run({ type: "checkout", branch: name }, t("전환하지 못했습니다"))}
+        onClose={c}
+      />
+    )),
   );
+
+  const checkoutDetached = (rev: string, label: string) =>
+    open((c) => (
+      <ConfirmDialog
+        title={t("커밋으로 전환")}
+        confirmLabel={t("전환")}
+        message={
+          <>
+            {t("{label:으로} 전환합니다. 브랜치가 아닌 커밋을 가리키는 분리된 HEAD가 됩니다.", { label })}
+            <span className="dialog-note">{t("여기서 커밋하려면 먼저 브랜치를 만드세요.")}</span>
+          </>
+        }
+        onConfirm={() => void run({ type: "checkout", branch: rev }, t("전환하지 못했습니다"))}
+        onClose={c}
+      />
+    ));
+
+  const newBranch = useStable((start: string | null = null) =>
+    open((c) => (
+      <BranchDialog
+        from={start ? t("커밋 {sha}", { sha: shortOf(start) }) : headBranch ?? `HEAD ${api.info.headSha?.slice(0, 7) ?? ""}`}
+        onCreate={(name, co) => run({ type: "createBranch", name, start, checkout: co }, t("브랜치를 만들지 못했습니다"))}
+        onClose={c}
+      />
+    )),
+  );
+
+  const newTag = (targetSha: string) =>
+    open((c) => (
+      <FormDialog
+        title={t("태그 만들기")}
+        note={t("커밋 {sha}에 태그를 붙입니다. 메시지를 적으면 주석 태그가 됩니다.", { sha: shortOf(targetSha) })}
+        fields={[
+          { key: "name", label: t("이름"), placeholder: "v1.2.0", validate: validators.refName, mono: true },
+          { key: "message", label: t("메시지 (선택)"), multiline: true, optional: true },
+        ]}
+        checks={[{ key: "push", label: t("만들고 바로 Push") }]}
+        confirmLabel={t("만들기")}
+        onSubmit={async (v, f) => {
+          const ok = await run({ type: "createTag", name: v.name, target: targetSha, message: v.message || null }, t("태그를 만들지 못했습니다"));
+          if (ok && f.push) void run({ type: "pushTag", name: v.name, remote: null }, t("태그를 Push하지 못했습니다"), { label: "Push" });
+          return ok;
+        }}
+        onClose={c}
+      />
+    ));
+
+  const askReset = (rev: string, label: string, mode: ResetMode) => {
+    const what: Record<ResetMode, string> = {
+      soft: t("그 뒤 커밋의 변경은 스테이징된 채로 남습니다."),
+      mixed: t("그 뒤 커밋의 변경은 스테이징 안 된 채로 남습니다."),
+      hard: t("그 뒤 커밋과 작업 중인 변경을 모두 버립니다. 되돌릴 수 없습니다."),
+    };
+    open((c) => (
+      <ConfirmDialog
+        title={t("{mode} Reset", { mode: mode === "soft" ? "Soft" : mode === "mixed" ? "Mixed" : "Hard" })}
+        danger={mode === "hard"}
+        confirmLabel={t("Reset")}
+        message={
+          <>
+            {t("{branch:을} {label:으로} 옮깁니다.", { branch: headBranch ?? "HEAD", label })}
+            <span className="dialog-note">{what[mode]}</span>
+          </>
+        }
+        onConfirm={() => void run({ type: "reset", target: rev, mode }, t("Reset하지 못했습니다"))}
+        onClose={c}
+      />
+    ));
+  };
+
+  const askConfirm = (title: string, message: ReactNode, label: string, req: Request, fail: string, danger = false, runLabel?: string) =>
+    open((c) => <ConfirmDialog title={title} danger={danger} confirmLabel={label} message={message} onConfirm={() => void run(req, fail, runLabel ? { label: runLabel } : {})} onClose={c} />);
+
+  const setGraphFilter = (next: { hidden: string[]; solo: string[] }) => {
+    setFilter(next);
+    writeJson(`strata.filter:${repoKey}`, next);
+    void run({ type: "setGraphFilter", hidden: next.hidden, solo: next.solo }, t("그래프 필터를 바꾸지 못했습니다"));
+  };
+  const clearFilter = useStable(() => setGraphFilter({ hidden: [], solo: [] }));
+
+  const deleteBranch = (name: string) =>
+    open((c) => (
+      <FormDialog
+        title={t("브랜치 지우기")}
+        note={t("{name} 브랜치를 지웁니다.", { name })}
+        fields={[]}
+        checks={[{ key: "force", label: t("Merge하지 않은 커밋이 있어도 지우기"), hint: t("다른 브랜치에 없는 커밋은 찾기 어려워집니다.") }]}
+        confirmLabel={t("지우기")}
+        danger
+        onSubmit={(_, f) =>
+          run({ type: "deleteBranch", name, force: !!f.force }, t("브랜치를 지우지 못했습니다"), {
+            onError: (err) => {
+              if (f.force || !/not fully merged/.test(err.message)) return false;
+              api.setError({
+                title: t("브랜치를 지우지 못했습니다"),
+                hint: t("{name}에는 다른 곳에 Merge하지 않은 커밋이 있습니다.", { name }),
+                detail: err.message,
+                actions: [{ label: t("그래도 지우기"), danger: true, run: () => void run({ type: "deleteBranch", name, force: true }, t("브랜치를 지우지 못했습니다")) }],
+              });
+              return true;
+            },
+          })
+        }
+        onClose={c}
+      />
+    ));
+
+  const renameBranch = (from: string) =>
+    open((c) => (
+      <FormDialog
+        title={t("브랜치 이름 바꾸기")}
+        fields={[{ key: "to", label: t("새 이름"), initial: from, validate: validators.refName, mono: true }]}
+        confirmLabel={t("바꾸기")}
+        onSubmit={(v) => (v.to === from ? Promise.resolve(true) : run({ type: "renameBranch", from, to: v.to }, t("이름을 바꾸지 못했습니다")))}
+        onClose={c}
+      />
+    ));
+
+  const remoteForm = (mode: "add" | "rename" | "url", r?: Remote) =>
+    open((c) => (
+      <FormDialog
+        title={mode === "add" ? t("원격 추가") : mode === "rename" ? t("원격 이름 바꾸기") : t("원격 주소 바꾸기")}
+        fields={
+          mode === "add"
+            ? [
+                { key: "name", label: t("이름"), placeholder: "upstream", validate: validators.refName, mono: true },
+                { key: "url", label: t("주소"), placeholder: "git@git.example.com:team/repo.git", mono: true },
+              ]
+            : mode === "rename"
+              ? [{ key: "name", label: t("새 이름"), initial: r?.name, validate: validators.refName, mono: true }]
+              : [{ key: "url", label: t("주소"), initial: r?.url ?? "", mono: true }]
+        }
+        confirmLabel={mode === "add" ? t("추가") : t("바꾸기")}
+        onSubmit={(v) =>
+          mode === "add"
+            ? run({ type: "addRemote", name: v.name, url: v.url }, t("원격을 추가하지 못했습니다"))
+            : mode === "rename"
+              ? run({ type: "renameRemote", from: r!.name, to: v.name }, t("원격 이름을 바꾸지 못했습니다"))
+              : run({ type: "setRemoteUrl", name: r!.name, url: v.url }, t("원격 주소를 바꾸지 못했습니다"))
+        }
+        onClose={c}
+      />
+    ));
+  const addRemote = useStable(() => remoteForm("add"));
+
+  const stashReq = (kind: "apply" | "pop" | "drop", s: Stash): Request =>
+    kind === "apply" ? { type: "stashApply", index: s.index, sha: s.sha } : kind === "pop" ? { type: "stashPop", index: s.index, sha: s.sha } : { type: "stashDrop", index: s.index, sha: s.sha };
+  // L4: send the stash sha; if the list moved, refresh and say so.
+  const stashRun = (kind: "apply" | "pop" | "drop", s: Stash) =>
+    run(stashReq(kind, s), kind === "drop" ? t("Stash를 지우지 못했습니다") : t("Stash를 되살리지 못했습니다"), {
+      onError: (err) => {
+        if (err.code !== "conflict" || !/stash/i.test(err.message)) return false;
+        api.toast({ kind: "info", text: t("Stash 목록이 바뀌었습니다. 다시 고르세요.") });
+        return true;
+      },
+    });
+  const onStash = useStable((action: "apply" | "pop" | "drop" | "view", s: Stash) => {
+    if (action === "view") return setSel({ kind: "stash", stash: s });
+    if (action === "drop") askConfirm(t("Stash 지우기"), t("{name:을} 지웁니다. 되돌릴 수 없습니다.", { name: s.message }), t("지우기"), stashReq("drop", s), t("Stash를 지우지 못했습니다"), true);
+    else void stashRun(action, s);
+  });
+  const clearStashes = useStable(() =>
+    askConfirm(t("Stash 모두 지우기"), t("Stash {n}개를 모두 지웁니다. 되돌릴 수 없습니다.", { n: refs?.stashes.length ?? 0 }), t("모두 지우기"), { type: "stashClear" }, t("Stash를 지우지 못했습니다"), true),
+  );
+  const openStashDialog = () =>
+    status &&
+    open((c) => (
+      <StashDialog
+        files={[...status.unstaged, ...status.staged.filter((f) => !status.unstaged.some((u) => u.path === f.path))]}
+        onSubmit={(message, paths, untracked) => run({ type: "stashSave", message, includeUntracked: untracked, paths }, t("Stash하지 못했습니다"))}
+        onClose={c}
+      />
+    ));
+
+  const opAction = (a: "continue" | "skip" | "abort") => {
+    const opName = operationName(status?.operation ?? "");
+    if (a === "abort")
+      askConfirm(t("{op} 중단", { op: opName }), t("{op:을} 시작하기 전 상태로 돌아갑니다. 지금까지 푼 충돌도 버립니다.", { op: opName }), t("중단"), { type: "operation", action: "abort" }, t("중단하지 못했습니다"), true);
+    else void run({ type: "operation", action: a }, a === "continue" ? t("계속하지 못했습니다") : t("건너뛰지 못했습니다"));
+  };
+
+  const copy = (text: string, what: string) =>
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => notify(t("{what:을} 복사했습니다", { what })))
+      .catch(() => {});
+
+  // ───────────── menus ─────────────
+
+  const rowMenu = useStable((e: { clientX: number; clientY: number; preventDefault?: () => void }, d: number) => {
+    if (d < wipOff) {
+      menu.open(e, [
+        { label: t("Stash…"), icon: <ArrowDownToLine size={13} />, disabled: offline || !hasWip, onSelect: openStashDialog },
+        { label: t("작업 중인 변경 보기"), onSelect: () => setSel({ kind: "wip" }) },
+      ]);
+      return;
+    }
+    const row: GraphRow | undefined = api.get(d - wipOff);
+    if (!row) return;
+    const isHead = row.sha === api.info.headSha;
+    const other = sel.kind === "row" && selSha && selSha !== row.sha ? selSha : null;
+    const localHere = row.refs.filter((r) => r.kind === "local" || r.kind === "head").map((r) => r.name);
+    const items: MenuItem[] = [
+      ...localHere.filter((n) => n !== headBranch).map((n) => ({ label: t("{name:으로} 전환", { name: n }), icon: <ArrowRightLeft size={13} />, disabled: offline, onSelect: () => askCheckout(n, false) })),
+      { label: t("이 커밋으로 전환 (분리된 HEAD)"), icon: <GitCommitHorizontal size={13} />, disabled: offline || isHead, onSelect: () => checkoutDetached(row.sha, row.short) },
+      { kind: "sep" },
+      { label: t("여기서 브랜치 만들기…"), icon: <GitBranchPlus size={13} />, disabled: offline, onSelect: () => newBranch(row.sha) },
+      { label: t("여기에 태그 붙이기…"), icon: <TagIcon size={13} />, disabled: offline, onSelect: () => newTag(row.sha) },
+      { kind: "sep" },
+      { label: t("Cherry-pick"), icon: <GitMerge size={13} />, disabled: offline || isHead || !headBranch, tip: !headBranch ? t("분리된 HEAD에서는 쓸 수 없습니다") : undefined, onSelect: () => void run({ type: "cherryPick", sha: row.sha }, t("Cherry-pick하지 못했습니다")) },
+      {
+        label: t("Revert"),
+        icon: <Undo2 size={13} />,
+        disabled: offline || row.parents.length > 1,
+        tip: row.parents.length > 1 ? t("Merge 커밋은 되돌릴 수 없습니다") : undefined,
+        onSelect: () => askConfirm(t("Revert"), t("{sha}의 변경을 거꾸로 적용한 새 커밋을 만듭니다.", { sha: row.short }), t("Revert"), { type: "revert", sha: row.sha }, t("Revert하지 못했습니다")),
+      },
+      { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" }) },
+      { label: "Soft", icon: <RotateCcw size={13} />, disabled: offline || isHead, onSelect: () => askReset(row.sha, row.short, "soft") },
+      { label: "Mixed", icon: <RotateCcw size={13} />, disabled: offline || isHead, onSelect: () => askReset(row.sha, row.short, "mixed") },
+      { label: "Hard", icon: <RotateCcw size={13} />, danger: true, disabled: offline || isHead, onSelect: () => askReset(row.sha, row.short, "hard") },
+      { kind: "sep" },
+      { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
+      {
+        label: other ? t("고른 커밋 {sha}와 비교", { sha: shortOf(other) }) : t("고른 커밋과 비교"),
+        icon: <GitCompare size={13} />,
+        disabled: !other,
+        tip: other ? undefined : t("먼저 다른 커밋을 고르세요"),
+        onSelect: () => other && setSide({ kind: "compare", from: other, to: row.sha, fromLabel: shortOf(other), toLabel: row.short }),
+      },
+      { kind: "sep" },
+      { label: t("SHA 복사"), icon: <Copy size={13} />, onSelect: () => copy(row.sha, "SHA") },
+      { label: t("메시지 복사"), icon: <Copy size={13} />, onSelect: () => copy(row.summary, t("메시지")) },
+    ];
+    menu.open(e, items);
+  });
+
+  const branchMenu = useStable((e: React.MouseEvent, b: Branch, remote: boolean) => {
+    const short = remote ? b.name.replace(/^[^/]+\//, "") : b.name;
+    const hidden = filter.hidden.includes(b.name);
+    const soloed = filter.solo.includes(b.name);
+    const isCur = !remote && b.isHead;
+    const items: MenuItem[] = remote
+      ? [
+          { label: t("{name:으로} 받아서 전환", { name: short }), icon: <ArrowRightLeft size={13} />, disabled: offline, onSelect: () => askCheckout(b.name, true) },
+          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: offline || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
+          { label: t("원격에서 지우기"), icon: <Trash2 size={13} />, disabled: true, tip: t("아직 지원하지 않습니다"), onSelect: () => {} },
+        ]
+      : [
+          { label: t("전환"), icon: <ArrowRightLeft size={13} />, disabled: offline || isCur, onSelect: () => askCheckout(b.name, false) },
+          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: offline || isCur || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
+          {
+            label: t("현재 브랜치를 이 위로 Rebase"),
+            icon: <GitMerge size={13} />,
+            disabled: offline || isCur || !headBranch,
+            onSelect: () => askConfirm(t("Rebase"), t("{cur}의 커밋을 {name} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { cur: headBranch ?? "", name: b.name }), "Rebase", { type: "rebase", onto: b.name }, t("Rebase하지 못했습니다"), false, "Rebase"),
+          },
+          { kind: "sep" },
+          { label: t("Push"), icon: <ArrowUpFromLine size={13} />, disabled: offline || !isCur, tip: isCur ? undefined : t("현재 브랜치만 Push할 수 있습니다"), onSelect: () => void pushNow() },
+          {
+            label: t("추적 브랜치 정하고 Push"),
+            icon: <Link size={13} />,
+            disabled: offline || !isCur || !!b.upstream,
+            tip: b.upstream ? t("이미 {up:을} 추적합니다", { up: b.upstream }) : !isCur ? t("현재 브랜치만 Push할 수 있습니다") : undefined,
+            onSelect: () => void run({ type: "push", force: false, setUpstream: true }, t("Push하지 못했습니다"), { label: "Push" }),
+          },
+          { kind: "sep" },
+          { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => renameBranch(b.name) },
+          { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline || isCur, tip: isCur ? t("현재 브랜치는 지울 수 없습니다") : undefined, onSelect: () => deleteBranch(b.name) },
+        ];
+    items.push({ kind: "sep" });
+    items.push({
+      label: hidden ? t("그래프에 다시 보이기") : t("그래프에서 숨기기"),
+      icon: hidden ? <Eye size={13} /> : <EyeOff size={13} />,
+      disabled: offline,
+      onSelect: () => setGraphFilter({ solo: filter.solo.filter((n) => n !== b.name), hidden: hidden ? filter.hidden.filter((n) => n !== b.name) : [...filter.hidden, b.name] }),
+    });
+    items.push({
+      label: soloed ? t("이 브랜치만 보기 끄기") : t("이 브랜치만 보기"),
+      icon: <Eye size={13} />,
+      disabled: offline,
+      onSelect: () => setGraphFilter({ hidden: [], solo: soloed ? filter.solo.filter((n) => n !== b.name) : [...filter.solo, b.name] }),
+    });
+    items.push({ kind: "sep" }, { label: t("이름 복사"), icon: <Copy size={13} />, onSelect: () => copy(b.name, t("이름")) });
+    menu.open(e, items);
+  });
+
+  const tagMenu = useStable((e: React.MouseEvent, tag: Tag) =>
+    menu.open(e, [
+      { label: t("이 태그로 전환 (분리된 HEAD)"), icon: <ArrowRightLeft size={13} />, disabled: offline, onSelect: () => checkoutDetached(tag.name, tag.name) },
+      { label: t("Push"), icon: <ArrowUpFromLine size={13} />, disabled: offline, onSelect: () => void run({ type: "pushTag", name: tag.name, remote: null }, t("태그를 Push하지 못했습니다"), { label: "Push" }) },
+      { kind: "sep" },
+      { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline, onSelect: () => askConfirm(t("태그 지우기"), t("{name} 태그를 이 저장소에서 지웁니다. 원격에는 남습니다.", { name: tag.name }), t("지우기"), { type: "deleteTag", name: tag.name }, t("태그를 지우지 못했습니다"), true) },
+      {
+        label: t("원격에서 지우기…"),
+        icon: <Trash2 size={13} />,
+        danger: true,
+        disabled: offline,
+        onSelect: () => askConfirm(t("원격 태그 지우기"), t("{name} 태그를 원격에서 지웁니다. 다른 사람이 받은 태그는 남습니다.", { name: tag.name }), t("지우기"), { type: "pushTag", name: tag.name, remote: null, delete: true }, t("원격 태그를 지우지 못했습니다"), true, "Push"),
+      },
+      { kind: "sep" },
+      { label: t("이름 복사"), icon: <Copy size={13} />, onSelect: () => copy(tag.name, t("이름")) },
+    ]),
+  );
+
+  const stashMenu = useStable((e: React.MouseEvent, s: Stash) =>
+    menu.open(e, [
+      { label: t("내용 보기"), onSelect: () => setSel({ kind: "stash", stash: s }) },
+      { kind: "sep" },
+      { label: t("적용하고 Stash는 남기기"), disabled: offline, onSelect: () => void stashRun("apply", s) },
+      { label: t("Pop: 적용하고 지우기"), disabled: offline, onSelect: () => void stashRun("pop", s) },
+      { label: t("지우기…"), danger: true, disabled: offline, onSelect: () => onStash("drop", s) },
+    ]),
+  );
+
+  const remoteMenu = useStable((e: React.MouseEvent, r: Remote) =>
+    menu.open(e, [
+      { label: t("이 원격 Fetch"), icon: <ArrowDownToLine size={13} />, disabled: offline, onSelect: () => void fetchNow(r.name) },
+      { kind: "sep" },
+      { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => remoteForm("rename", r) },
+      { label: t("주소 바꾸기…"), icon: <Link size={13} />, disabled: offline, onSelect: () => remoteForm("url", r) },
+      { label: t("주소 복사"), icon: <Copy size={13} />, disabled: !r.url, onSelect: () => r.url && copy(r.url, t("주소")) },
+      { kind: "sep" },
+      { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline, onSelect: () => askConfirm(t("원격 지우기"), t("{name} 원격과 그 원격 브랜치 정보를 이 저장소에서 지웁니다. 서버의 저장소는 그대로입니다.", { name: r.name }), t("지우기"), { type: "removeRemote", name: r.name }, t("원격을 지우지 못했습니다"), true) },
+    ]),
+  );
+
+  const openVscode = () =>
+    void bridge
+      .openInVscode(target, info.root)
+      .then(() => notify(t("VS Code를 여는 중입니다")))
+      .catch((e) => notify(t("VS Code를 열지 못했습니다. Remote - SSH 확장이 있는지 확인하세요.") + (e?.message ? ` (${e.message})` : ""), "error"));
+
+  const repoMenu = useStable((el: HTMLElement) =>
+    menu.openAt(el, [
+      { label: t("다른 저장소 열기"), icon: <FolderOpen size={13} />, disabled: offline, onSelect: onOpenPicker },
+      { label: t("VS Code로 열기"), icon: <Terminal size={13} />, onSelect: openVscode },
+      { label: t("ssh 명령 복사"), icon: <Copy size={13} />, onSelect: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { kind: "sep" },
+      { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
+      { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
+      { kind: "sep" },
+      { label: t("명령 찾기"), kbd: "Ctrl P", onSelect: () => open((c) => <CommandPalette actions={actions} onClose={c} />) },
+      { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
+    ]),
+  );
+
+  const pullMenu = (el: HTMLElement) => {
+    const labels = PULL_LABEL();
+    menu.openAt(el, [
+      { kind: "header", label: t("Pull 방식") },
+      ...(["default", "fastForwardOnly", "merge", "rebase"] as PullMode[]).map((m) => ({
+        label: labels[m],
+        checked: pullMode === m,
+        onSelect: () => {
+          setPullMode(m);
+          writeJson(`strata.pull:${repoKey}`, m);
+        },
+      })),
+      { kind: "sep" },
+      { label: t("이 방식으로 지금 Pull"), icon: <ArrowDownToLine size={13} />, onSelect: () => void pullNow() },
+    ]);
+  };
+
+  const fetchMenu = (el: HTMLElement) =>
+    menu.openAt(el, [
+      { label: t("모든 원격 Fetch"), icon: <ArrowDownToLine size={13} />, onSelect: () => void fetchNow(null) },
+      ...(refs?.remotes ?? []).map((r) => ({ label: t("{name}만 Fetch", { name: r.name }), onSelect: () => void fetchNow(r.name) })),
+      { kind: "sep" },
+      {
+        label: t("지워진 원격 브랜치 정리 (prune)"),
+        checked: prune,
+        onSelect: () => {
+          setPrune(!prune);
+          writeJson(`strata.prune:${repoKey}`, !prune);
+        },
+      },
+    ]);
+
+  // Optional auto-fetch (off by default; set in the settings menu).
+  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  useEffect(() => {
+    const on = () => setAutoMin(readJson<number>(AUTO_FETCH_KEY, 0));
+    window.addEventListener("strata-settings", on);
+    return () => window.removeEventListener("strata-settings", on);
+  }, []);
+  useEffect(() => {
+    if (!autoMin || offline || !(refs?.remotes.length ?? 0)) return;
+    const id = window.setInterval(() => {
+      if (!api.busy) void call(sessionId, { type: "fetch", remote: null, prune }, "done").catch(() => {});
+    }, autoMin * 60_000);
+    return () => clearInterval(id);
+  }, [autoMin, offline, refs?.remotes.length, sessionId, prune]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ───────────── command palette ─────────────
+
+  const actions: Action[] = useMemo(() => {
+    const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기") };
+    return [
+      { id: "fetch", group: g.repo, label: t("Fetch"), disabled: offline, run: () => void fetchNow() },
+      { id: "pull", group: g.repo, label: t("Pull ({mode})", { mode: PULL_LABEL()[pullMode] }), disabled: offline || !status?.upstream, run: () => void pullNow() },
+      { id: "push", group: g.repo, label: t("Push"), disabled: offline || !headBranch, run: () => void pushNow() },
+      { id: "vscode", group: g.repo, label: t("VS Code로 열기"), run: openVscode },
+      { id: "ssh", group: g.repo, label: t("ssh 명령 복사"), run: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { id: "picker", group: g.repo, label: t("다른 저장소 열기"), disabled: offline, run: onOpenPicker },
+      { id: "remote", group: g.repo, label: t("원격 추가…"), disabled: offline, run: () => remoteForm("add") },
+      { id: "branch", group: g.branch, label: t("새 브랜치…"), disabled: offline, run: () => newBranch(null) },
+      ...(refs?.local ?? []).filter((b) => !b.isHead).map((b) => ({ id: `co:${b.name}`, group: g.branch, label: t("{name:으로} 전환", { name: b.name }), disabled: offline, run: () => askCheckout(b.name, false) })),
+      { id: "tag", group: g.branch, label: t("HEAD에 태그 붙이기…"), disabled: offline || !api.info.headSha, run: () => api.info.headSha && newTag(api.info.headSha) },
+      { id: "stash", group: g.changes, label: t("Stash…"), disabled: offline || !hasWip, run: openStashDialog },
+      { id: "pop", group: g.changes, label: t("Pop: 마지막 Stash 되살리기"), disabled: offline || !refs?.stashes.length, run: () => refs?.stashes[0] && void stashRun("pop", refs.stashes[0]) },
+      { id: "undo", group: g.changes, label: t("마지막 커밋 되돌리기 (Soft Reset)"), disabled: offline || !api.info.headSha, run: () => askReset("HEAD~1", "HEAD~1", "soft") },
+      { id: "wip", group: g.view, label: t("작업 중인 변경 보기"), run: () => setSel({ kind: "wip" }) },
+      { id: "search", group: g.view, label: t("커밋 검색"), kbd: "Ctrl K", run: () => searchRef.current?.focus() },
+      { id: "showall", group: g.view, label: t("숨긴 브랜치 모두 보이기"), disabled: !filter.hidden.length && !filter.solo.length, run: clearFilter },
+      { id: "keys", group: g.view, label: t("단축키"), kbd: "Ctrl /", run: () => open((c) => <ShortcutsDialog onClose={c} />) },
+    ];
+  }, [offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global keys while this tab is visible.
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
+      // App.tsx blocks browser chords (Ctrl+P print) with preventDefault, so only
+      // Escape honours defaultPrevented (overlays stop their own Esc).
       if (e.isComposing) return;
-      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "f")) {
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (k === "k" || k === "f")) {
         e.preventDefault();
         searchRef.current?.focus();
-      } else if (e.key === "Escape" && !isEditable(e.target) && sel.kind === "row" && !document.querySelector(".scrim")) {
-        setSel({ kind: "wip" });
+      } else if ((e.ctrlKey || e.metaKey) && k === "p") {
+        e.preventDefault();
+        if (!document.querySelector(".scrim")) open((c) => <CommandPalette actions={actions} onClose={c} />);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+        e.preventDefault();
+        if (!document.querySelector(".scrim")) open((c) => <ShortcutsDialog onClose={c} />);
+      } else if (e.key === "Escape" && !e.defaultPrevented && !isEditable(e.target) && !document.querySelector(".scrim, .diff-overlay, .sideview, .ctx-menu")) {
+        // M6: overlays handle their own Esc first (and stop it).
+        if (sel.kind !== "wip") setSel({ kind: "wip" });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, sel.kind]);
+  }, [active, sel.kind, actions]);
 
   // Dev presets.
   useEffect(() => {
@@ -177,20 +716,25 @@ export function RepoView({
       for (let i = 1; i < 40; i++) if ((api.get(i)?.parents.length ?? 0) > 1) (pick = i), (i = 99);
       selectRow(pick, true);
     }
-    if (isDemo("push-error")) void op("push");
+    if (isDemo("push-error")) void pushNow();
     if (isDemo("closed")) (window as unknown as { __strataMock?: { drop: (s: string) => void } }).__strataMock?.drop(sessionId);
     if (isDemo("loading")) setScrollTo({ index: 2400, nonce: 1 });
+    if (isDemo("history")) setSide({ kind: "history", path: "src/graph/lanes.ts" });
+    if (isDemo("blame")) setSide({ kind: "blame", path: "src/graph/lanes.ts", rev: null });
+    if (isDemo("compare")) {
+      const a = api.get(3)?.sha;
+      const b = api.get(9)?.sha;
+      if (a && b) setSide({ kind: "compare", from: b, to: a, fromLabel: b.slice(0, 7), toLabel: a.slice(0, 7) });
+    }
+    if (isDemo("palette")) open((c) => <CommandPalette actions={actions} onClose={c} />);
+    if (isDemo("ctxmenu")) {
+      const box = paneRef.current?.getBoundingClientRect();
+      if (box) rowMenu({ clientX: box.left + 420, clientY: box.top + 160 }, wipOff + 1);
+    }
+    if (isDemo("stashview") && refs.stashes[0]) setSel({ kind: "stash", stash: refs.stashes[0] });
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const op = async (kind: "fetch" | "pull" | "push") => {
-    if (kind === "fetch") await api.run({ type: "fetch", remote: null }, t("Fetch하지 못했습니다"), "Fetch");
-    else if (kind === "pull") await api.run({ type: "pull" }, t("Pull하지 못했습니다"), "Pull");
-    else await api.run({ type: "push", force: false, setUpstream: !status?.upstream }, t("Push하지 못했습니다"), "Push");
-  };
-
   const busyOp = api.busy ? (api.busy.label.toLowerCase() as "fetch" | "pull" | "push") : null;
-  const headBranch = status?.branch !== undefined ? status.branch : api.info.headBranch;
-  const fromLabel = sel.kind === "row" && selSha ? t("커밋 {sha}", { sha: selSha.slice(0, 7) }) : headBranch ?? `HEAD ${api.info.headSha?.slice(0, 7) ?? ""}`;
   const conn = tab.conn === "ready" ? "ok" : tab.conn === "connecting" || tab.conn === "uploading" ? "wait" : "off";
 
   const searchFn = useCallback(
@@ -205,7 +749,12 @@ export function RepoView({
     [sessionId, api],
   );
 
-  const wipLabel = status ? t("파일 {n}개 바뀜", { n: changeCount }) + (status.operation ? ` · ${status.operation === "merge" ? t("Merge 중") : status.operation}` : "") : "";
+  const wipLabel = status ? t("파일 {n}개 바뀜", { n: changeCount }) + (status.operation ? ` · ${t("{op} 중", { op: operationName(status.operation) })}` : "") : "";
+  // M5: chips and fallbacks only from the row that really is the selected commit.
+  const selRow = sel.kind === "row" ? api.get(sel.index) : undefined;
+  const onHistory = useStable((path: string) => setSide({ kind: "history", path }));
+  const onBlame = useStable((path: string, rev: string | null = null) => setSide({ kind: "blame", path, rev }));
+  const closeSide = useCallback(() => setSide(null), []);
 
   return (
     <div className="main" ref={mainRef} style={{ ["--side-w" as string]: `${sideNow}px`, ["--panel-w" as string]: `${panelNow}px` }}>
@@ -218,14 +767,20 @@ export function RepoView({
         onTheme={onTheme}
         onUpdate={onUpdate}
         onSelectSha={jumpToSha}
-        onCheckout={(name, remote) => setCheckout({ name, remote })}
-        onStash={(action, index) => {
-          if (action === "drop") setDropStash(index);
-          else void api.run(action === "pop" ? { type: "stashPop", index } : { type: "stashApply", index }, t("Stash를 되살리지 못했습니다"));
-        }}
-        onNewBranch={() => setBranchDlg(true)}
-        onSearch={() => searchRef.current?.focus()}
-        onOpenPicker={onOpenPicker}
+        onCheckout={askCheckout}
+        onStash={onStash}
+        onNewBranch={newBranch}
+        onSearch={useStable(() => searchRef.current?.focus())}
+        onRepoMenu={repoMenu}
+        onBranchMenu={branchMenu}
+        onTagMenu={tagMenu}
+        onStashMenu={stashMenu}
+        onRemoteMenu={remoteMenu}
+        onAddRemote={addRemote}
+        onClearStashes={clearStashes}
+        hidden={filter.hidden}
+        solo={filter.solo}
+        onClearFilter={clearFilter}
         offline={offline}
       />
       <Splitter
@@ -259,10 +814,13 @@ export function RepoView({
               hasRemote={(refs?.remotes.length ?? 0) > 0}
               hasUpstream={!!status?.upstream}
               onOp={op}
-              onCheckout={(name, remote) => setCheckout({ name, remote })}
-              onNewBranch={() => setBranchDlg(true)}
-              onStash={() => api.run({ type: "stashSave", message: null, includeUntracked: true }, t("Stash하지 못했습니다"))}
-              onPop={() => api.run({ type: "stashPop", index: 0 }, t("Pop하지 못했습니다"))}
+              onPullMenu={pullMenu}
+              onFetchMenu={fetchMenu}
+              pullModeLabel={PULL_LABEL()[pullMode]}
+              onCheckout={askCheckout}
+              onNewBranch={() => newBranch(null)}
+              onStash={openStashDialog}
+              onPop={() => refs?.stashes[0] && void stashRun("pop", refs.stashes[0])}
               search={
                 <SearchBox
                   ref={searchRef}
@@ -271,12 +829,14 @@ export function RepoView({
                   get={api.get}
                   ensure={api.ensure}
                   version={api.version}
+                  gen={api.gen}
                   onJump={(row) => selectRow(row, true)}
                   initialQuery={isDemo("search") ? "lane" : undefined}
                 />
               }
             />
             {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
+            {status?.operation && <OpBanner operation={status.operation} conflicts={conflicts} busy={offline || !!api.busy} onAction={opAction} />}
             <Graph
               total={api.total ?? 0}
               hasWip={hasWip}
@@ -287,6 +847,7 @@ export function RepoView({
               gen={api.gen}
               selected={selectedDisplay}
               onSelect={onSelect}
+              onRowMenu={rowMenu}
               scrollTo={scrollTo}
               headSha={api.info.headSha}
               headRow={api.headRow}
@@ -309,6 +870,9 @@ export function RepoView({
               compact={paneW < 640}
               offline={offline}
             />
+            {side?.kind === "history" && <HistoryView sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
+            {side?.kind === "blame" && <BlameView sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
+            {side?.kind === "compare" && <CompareView sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
           </div>
           <Splitter
             className="panel-split"
@@ -335,68 +899,36 @@ export function RepoView({
               <button
                 type="button"
                 role="tab"
-                aria-selected={sel.kind === "row"}
-                className={cx("ptab", sel.kind === "row" && "on")}
-                disabled={!lastRow}
-                data-tip={lastRow ? undefined : t("그래프에서 커밋을 고르세요")}
+                aria-selected={sel.kind !== "wip"}
+                className={cx("ptab", sel.kind !== "wip" && "on")}
+                disabled={!lastRow && sel.kind !== "stash"}
+                data-tip={lastRow || sel.kind === "stash" ? undefined : t("그래프에서 커밋을 고르세요")}
                 onClick={() => lastRow && setSel(lastRow)}
               >
-                {t("커밋 정보")}
+                {sel.kind === "stash" ? "Stash" : t("커밋 정보")}
               </button>
             </div>
             <DiffHost.Provider value={graphHost}>
-            {sel.kind === "row" ? (
-              selSha ? (
-                <CommitInfo key={selSha} sessionId={sessionId} sha={selSha} row={api.get(sel.index)} onJump={jumpToSha} />
+              {sel.kind === "stash" ? (
+                <CommitInfo key={sel.stash.sha} sessionId={sessionId} sha={sel.stash.sha} row={undefined} onJump={jumpToSha} onHistory={onHistory} stash={{ index: sel.stash.index, message: sel.stash.message }} />
+              ) : sel.kind === "row" ? (
+                selSha ? (
+                  <CommitInfo key={selSha} sessionId={sessionId} sha={selSha} row={selRow?.sha === selSha ? selRow : undefined} onJump={jumpToSha} onHistory={onHistory} onBlame={onBlame} />
+                ) : (
+                  <div className="panel-body" />
+                )
               ) : (
-                <div className="panel-body" />
-              )
-            ) : (
-              <ChangesPanel api={api} sessionId={sessionId} offline={offline} />
-            )}
+                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} />
+              )}
             </DiffHost.Provider>
           </div>
         </div>
       </div>
 
-      {checkout && (
-        <ConfirmDialog
-          title={t("브랜치 전환")}
-          confirmLabel={t("전환")}
-          message={
-            <>
-              {checkout.remote
-                ? t("{remote:을} 받아 {local} 브랜치로 전환합니다.", { remote: checkout.name, local: checkout.name.replace(/^[^/]+\//, "") })
-                : t("{name:으로} 전환합니다.", { name: checkout.name })}
-              {hasWip && <span className="dialog-note">{t("바뀐 파일 {n}개는 그대로 따라갑니다.", { n: changeCount })}</span>}
-            </>
-          }
-          onConfirm={() => api.run({ type: "checkout", branch: checkout.name }, t("전환하지 못했습니다"))}
-          onClose={() => setCheckout(null)}
-        />
-      )}
-      {dropStash !== null && (
-        <ConfirmDialog
-          title={t("Stash 지우기")}
-          danger
-          confirmLabel={t("지우기")}
-          message={
-            <>
-              {t("{name:을} 지웁니다. 되돌릴 수 없습니다.", { name: refs?.stashes[dropStash]?.message ?? `stash@{${dropStash}}` })}
-            </>
-          }
-          onConfirm={() => api.run({ type: "stashDrop", index: dropStash }, t("Stash를 지우지 못했습니다"))}
-          onClose={() => setDropStash(null)}
-        />
-      )}
-      {branchDlg && (
-        <BranchDialog
-          from={fromLabel}
-          onCreate={(name, co) => api.run({ type: "createBranch", name, start: sel.kind === "row" ? selSha : null, checkout: co }, t("브랜치를 만들지 못했습니다"))}
-          onClose={() => setBranchDlg(false)}
-        />
-      )}
-      {api.error && <ErrorDialog title={api.error.title} hint={api.error.hint} detail={api.error.detail} onClose={() => api.setError(null)} />}
+      {/* M7: dialogs from a background tab wait until it's shown. */}
+      {active && dialog?.(close)}
+      {active && menu.node}
+      {active && api.error && <ErrorDialog title={api.error.title} hint={api.error.hint} detail={api.error.detail} actions={api.error.actions} onClose={() => api.setError(null)} />}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileClock, History, Maximize2 } from "lucide-react";
+import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
 import type { CommitDetail, FileDiff, GraphRow } from "../protocol";
 import { avatarColor } from "../core/graph";
@@ -18,12 +19,21 @@ export function CommitInfo({
   sha,
   row,
   onJump,
+  onHistory,
+  onBlame,
+  stash,
 }: {
   sessionId: string;
   sha: string;
   row: GraphRow | undefined;
   onJump: (sha: string) => void;
+  onHistory?: (path: string) => void;
+  onBlame?: (path: string, rev: string) => void;
+  /** Showing a stash: the header says so and parents aren't commits to jump to. */
+  stash?: { index: number; message: string };
 }) {
+  const menu = useMenu();
+  const [bigNonce, setBigNonce] = useState(0);
   const [detail, setDetail] = useState<CommitDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
@@ -62,6 +72,28 @@ export function CommitInfo({
       .catch((e) => s === seq.current && setDiffErr(toRpcError(e).message))
       .finally(() => s === seq.current && setDiffLoading(false));
   }, [file, sha, sessionId]);
+
+  const revsFor = (path: string) => {
+    const fc = detail?.files.find((f) => f.path === path);
+    return { before: fc?.kind === "added" ? undefined : `${sha}^`, after: fc?.kind === "deleted" ? undefined : sha };
+  };
+
+  const fileMenu = (e: React.MouseEvent, path: string) => {
+    const items: MenuItem[] = [
+      {
+        label: t("크게 보기"),
+        icon: <Maximize2 size={13} />,
+        onSelect: () => {
+          setFile(path);
+          setBigNonce((x) => x + 1);
+        },
+      },
+    ];
+    if (onHistory) items.push({ label: t("파일 기록"), icon: <History size={13} />, onSelect: () => onHistory(path) });
+    if (onBlame && !stash) items.push({ label: t("이 커밋 기준 줄별 작성자"), icon: <FileClock size={13} />, onSelect: () => onBlame(path, sha) });
+    items.push({ kind: "sep" }, { label: t("경로 복사"), icon: <Copy size={13} />, onSelect: () => void navigator.clipboard.writeText(path).catch(() => {}) });
+    menu.open(e, items);
+  };
 
   const copy = async () => {
     try {
@@ -165,13 +197,14 @@ export function CommitInfo({
           ) : (
             <div role="listbox" aria-label={t("바뀐 파일")}>
               {detail.files.map((f) => (
-                <FileRow key={f.path} f={f} selected={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)} />
+                <FileRow key={f.path} f={f} selected={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)} onContextMenu={(e) => fileMenu(e, f.path)} />
               ))}
             </div>
           )}
         </div>
         {detail?.filesTruncated && <p className="blk-note">{t("파일이 많아 {n}개까지만 보여 줍니다", { n: fmtNum(detail.files.length) })}</p>}
-        {file && <DiffView diff={diff} loading={diffLoading} error={diffErr} path={file} hunkAction={null} busyHunk={null} />}
+        {file && <DiffView diff={diff} loading={diffLoading} error={diffErr} path={file} side={null} busy={false} sessionId={sessionId} revs={revsFor(file)} bigNonce={bigNonce} />}
+        {menu.node}
       </div>
     </div>
   );

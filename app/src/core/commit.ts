@@ -1,0 +1,69 @@
+// Commit message helpers: co-author trailers, templates, and small git text bits.
+
+export interface Person {
+  name: string;
+  email: string;
+}
+
+/** Appends `Co-authored-by:` trailers (once each), keeping one blank line before trailers. */
+export function withCoAuthors(message: string, people: Person[]): string {
+  if (!people.length) return message;
+  const existing = new Set(
+    [...message.matchAll(/^Co-authored-by:\s*.*<([^>]+)>\s*$/gim)].map((m) => m[1].toLowerCase()),
+  );
+  const add = people.filter((p) => !existing.has(p.email.toLowerCase())).map((p) => `Co-authored-by: ${p.name} <${p.email}>`);
+  if (!add.length) return message;
+  const body = message.trimEnd();
+  const lastPara = body.slice(body.lastIndexOf("\n\n") + 2);
+  const endsWithTrailers = /^[A-Za-z][\w-]*: .+$/m.test(lastPara) && lastPara.split("\n").every((l) => /^[A-Za-z][\w-]*: .+$/.test(l));
+  return `${body}${endsWithTrailers ? "\n" : "\n\n"}${add.join("\n")}`;
+}
+
+/** commit.template text with `#` comment lines dropped, split into summary + description. */
+export function parseTemplate(text: string): { summary: string; description: string } {
+  const lines = text.split("\n").filter((l) => !l.startsWith("#"));
+  const trimmed = lines.join("\n").replace(/^\s+|\s+$/g, "");
+  const [summary, ...rest] = trimmed.split("\n");
+  return { summary: (summary ?? "").trim(), description: rest.join("\n").trim() };
+}
+
+/** Distinct authors seen in loaded graph rows, most frequent first. */
+export function recentAuthors(rows: { author: string; email: string }[], exclude?: string, limit = 12): Person[] {
+  const count = new Map<string, { p: Person; n: number }>();
+  for (const r of rows) {
+    if (!r.email) continue;
+    const key = r.email.toLowerCase();
+    if (exclude && key === exclude.toLowerCase()) continue;
+    const hit = count.get(key);
+    if (hit) hit.n++;
+    else count.set(key, { p: { name: r.author, email: r.email }, n: 1 });
+  }
+  return [...count.values()].sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.p);
+}
+
+/** POSIX single-quote for the remote shell. */
+export function shellQuote(s: string): string {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** `ssh <target> -t 'cd <path> && exec $SHELL -l'` for the "copy ssh command" action. */
+export function sshCommand(target: string, path: string): string {
+  return `ssh ${target} -t ${shellQuote(`cd ${shellQuote(path)} && exec $SHELL -l`)}`;
+}
+
+/** Ignore patterns offered for a path: the file itself, its extension, its folder. */
+export function ignoreOptions(path: string): string[] {
+  const out = [path];
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const dot = name.lastIndexOf(".");
+  if (dot > 0) out.push(`*${name.slice(dot)}`);
+  const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
+  if (dir) out.push(dir);
+  return out;
+}
+
+/** Display name for an operation in progress (glossary: Merge, Rebase, Cherry-pick, Revert). */
+export function operationName(op: string): string {
+  const known: Record<string, string> = { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect", am: "am" };
+  return known[op] ?? op;
+}

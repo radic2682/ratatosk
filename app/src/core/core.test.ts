@@ -61,7 +61,7 @@ describe("graph helpers", () => {
     expect(columnsFor(1000).sha).toBeGreaterThan(0);
   });
   it("graph column grows with lanes up to a cap", () => {
-    expect(graphWidth(1, 200)).toBe(64);
+    expect(graphWidth(1, 200)).toBe(66);
     expect(graphWidth(30, 200)).toBe(200);
   });
   it("counts distinct changed paths", () => {

@@ -14,6 +14,23 @@ export interface Toast {
   kind: "live" | "error" | "info";
   text: string;
   sub?: string;
+  /** A button on the toast, e.g. 되돌리기 right after a commit. */
+  action?: { label: string; run: () => void };
+}
+
+export interface ErrorState {
+  title: string;
+  hint: string;
+  detail: string;
+  /** Extra buttons, e.g. "강제 Push" after a rejected push. */
+  actions?: { label: string; danger?: boolean; run: () => void }[];
+}
+
+export interface RunOptions {
+  /** Label for the progress toast of a streaming request. */
+  label?: string;
+  /** Return true when the error was handled (no dialog). */
+  onError?: (err: RpcError) => boolean;
 }
 
 export interface Busy {
@@ -23,7 +40,30 @@ export interface Busy {
   clientId: string;
 }
 
-const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge"]);
+const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "clone", "pushTag"]);
+const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore"]);
+
+/** Wraps an async refresh so calls during a run collapse into one trailing run. */
+function useCoalesced(fn: () => Promise<void>): () => Promise<void> {
+  const st = useRef({ running: false, again: false, fn });
+  st.current.fn = fn;
+  return useCallback(async () => {
+    const s = st.current;
+    if (s.running) {
+      s.again = true;
+      return;
+    }
+    s.running = true;
+    try {
+      do {
+        s.again = false;
+        await s.fn();
+      } while (s.again);
+    } finally {
+      s.running = false;
+    }
+  }, []);
+}
 
 let clientSeq = 0;
 const newClientId = () => `ui-${Date.now().toString(36)}-${++clientSeq}`;
@@ -38,13 +78,14 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [flash, setFlash] = useState<{ paths: Set<string>; nonce: number }>({ paths: new Set(), nonce: 0 });
   const [busy, setBusy] = useState<Busy | null>(null);
-  const [error, setError] = useState<{ title: string; hint: string; detail: string } | null>(null);
+  const [error, setError] = useState<ErrorState | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
   const [watchMode, setWatchMode] = useState(initial.watchMode);
   const [headRow, setHeadRow] = useState<number | null>(null);
 
   const pages = useRef(new Map<number, { gen: number; rows: GraphRow[] }>());
   const pending = useRef(new Map<number, number>()); // page -> gen in flight
+  const failures = useRef(new Map<number, number>()); // page -> failed attempts
   const genRef = useRef(0);
   const toastSeq = useRef(0);
   const lastLocal = useRef(0);
@@ -61,7 +102,13 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   const toast = useCallback((t: Omit<Toast, "id">, ms = 3200) => {
     const id = ++toastSeq.current;
-    setToasts((ts) => [...ts.filter((x) => x.kind !== t.kind || t.kind === "error"), { ...t, id }].slice(-3));
+    let dup = false;
+    setToasts((ts) => {
+      // The same error twice (a page that keeps failing while scrolling) shows once.
+      dup = ts.some((x) => x.kind === t.kind && x.text === t.text && x.sub === t.sub);
+      if (dup) return ts;
+      return [...ts.filter((x) => x.kind !== t.kind || t.kind === "error"), { ...t, id }].slice(-3);
+    });
     const hold = isDemo("main", "commit", "binary", "huge") && t.kind === "live";
     window.setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), hold ? 600000 : ms);
   }, []);
@@ -81,6 +128,9 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   // ───────────── graph pages ─────────────
 
+  /** Rows loaded so far (for author suggestions); newest first. */
+  const loadedRows = useCallback(() => [...pages.current.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, p]) => p.rows).slice(0, 3000), []);
+
   const get = useCallback((i: number) => {
     const pg = pages.current.get(Math.floor(i / PAGE));
     return pg?.rows[i % PAGE];
@@ -98,13 +148,27 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
         setTotal(res.total);
         setVersion((v) => v + 1);
       } catch (e) {
-        if (g === genRef.current) readError(t("커밋 기록을 읽지 못했습니다"), e);
+        if (g !== genRef.current) return;
+        readError(t("커밋 기록을 읽지 못했습니다"), e);
+        // Retry on our own with backoff; scrolling no longer floods requests.
+        const n = (failures.current.get(p) ?? 0) + 1;
+        failures.current.set(p, n);
+        if (n <= 4)
+          window.setTimeout(() => {
+            if (!alive.current || g !== genRef.current) return;
+            pending.current.delete(p);
+            void loadPageRef.current(p);
+          }, 1000 * 2 ** (n - 1));
+        return;
       } finally {
-        if (pending.current.get(p) === g) pending.current.delete(p);
+        if (pending.current.get(p) === g && !failures.current.has(p)) pending.current.delete(p);
       }
+      failures.current.delete(p);
     },
     [sessionId, readError],
   );
+  const loadPageRef = useRef(loadPage);
+  loadPageRef.current = loadPage;
 
   const ensure = useCallback(
     (start: number, end: number) => {
@@ -132,7 +196,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   // ───────────── refresh ─────────────
 
-  const refreshStatus = useCallback(async () => {
+  const refreshStatusNow = useCallback(async () => {
     try {
       const res = await call(sessionId, { type: "status" }, "status");
       if (alive.current) setStatus(res.status);
@@ -141,7 +205,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     }
   }, [sessionId, readError]);
 
-  const refreshRefs = useCallback(async () => {
+  const refreshRefsNow = useCallback(async () => {
     try {
       const res = await call(sessionId, { type: "refs" }, "refs");
       if (!alive.current) return;
@@ -158,6 +222,11 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
       readError(t("브랜치 목록을 읽지 못했습니다"), e);
     }
   }, [sessionId, readError, findRow]);
+
+  // One request in flight per kind plus at most one queued: answers arrive in order and a
+  // burst of watcher events doesn't pile up `git status` runs on the server.
+  const refreshStatus = useCoalesced(refreshStatusNow);
+  const refreshRefs = useCoalesced(refreshRefsNow);
 
   const reloadGraph = useCallback(
     (newTotal: number) => {
@@ -247,10 +316,11 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   /** Runs a mutation; errors open a dialog titled `failTitle` with git stderr under 자세히. Returns success. */
   const run = useCallback(
-    async (req: Request, failTitle: string, label?: string): Promise<boolean> => {
+    async (req: Request, failTitle: string, opts: RunOptions | string = {}): Promise<boolean> => {
+      const o: RunOptions = typeof opts === "string" ? { label: opts } : opts;
       const streaming = STREAMING.has(req.type);
       const clientId = newClientId();
-      if (streaming) setBusy({ label: label ?? req.type, line: null, clientId });
+      if (streaming) setBusy({ label: o.label ?? req.type, line: null, clientId });
       lastLocal.current = Date.now();
       try {
         await call(sessionId, req, "done", clientId);
@@ -262,6 +332,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
           discRef.current(err.message);
           return false;
         }
+        if (alive.current && o.onError?.(err)) return false;
         if (alive.current && err.code !== "cancelled") setError({ title: failTitle, hint: errorHint(err.code, err.message), detail: err.message });
         if (alive.current && err.code === "cancelled") toast({ kind: "info", text: t("취소했습니다.") });
         return false;
@@ -270,7 +341,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
         // The server also pushes events; refreshing here keeps us right if one is missed.
         if (alive.current) {
           void refreshStatus();
-          if (!["stage", "unstage", "stageHunk", "discard"].includes(req.type)) void refreshRefs();
+          if (!INDEX_ONLY.has(req.type)) void refreshRefs();
         }
       }
     },
@@ -282,6 +353,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   }, [busy, sessionId]);
 
   return {
+    loadedRows,
     info,
     refs,
     status,

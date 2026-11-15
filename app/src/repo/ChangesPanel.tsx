@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CircleCheck, GitBranch, GitMerge, Minus, Plus, TriangleAlert, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, History, Maximize2, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
-import type { FileChange, FileDiff } from "../protocol";
+import type { FileChange, FileDiff, Hunk, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
+import { ignoreOptions, parseTemplate, recentAuthors, withCoAuthors, type Person } from "../core/commit";
+import { coversHunk } from "../core/lines";
+import { readDraft, writeDraft } from "../core/storage";
 import { splitPath } from "../core/text";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
+import { useMenu, type MenuItem } from "../ui/Menu";
 import { Button, Checkbox, ConfirmDialog, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
-import { DiffView } from "./DiffView";
+import { DiffView, type HunkAction } from "./DiffView";
 import { FileRow } from "./FileRow";
 import type { RepoApi } from "./useRepo";
 
@@ -17,32 +21,84 @@ type Sel = { path: string; staged: boolean } | null;
 function demoSel(unstaged: FileChange[]): Sel {
   if (isDemo("binary")) return { path: "assets/logo.png", staged: false };
   if (isDemo("huge")) return { path: "data/fixtures/huge-log.json", staged: false };
-  if (isDemo("main", "discard", "bigdiff")) return unstaged[0] ? { path: unstaged[0].path, staged: false } : null;
+  if (isDemo("main", "discard", "bigdiff", "lines")) return unstaged[0] ? { path: unstaged[0].path, staged: false } : null;
   return null;
 }
 
-export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessionId: string; offline: boolean }) {
+/** What makes a file's diff change; the diff is refetched only when this changes. */
+const sig = (f: FileChange | undefined) => (f ? `${f.kind}|${f.added}|${f.removed}|${f.oldPath}` : "");
+
+interface Draft {
+  summary: string;
+  desc: string;
+}
+
+export function ChangesPanel({
+  api,
+  sessionId,
+  offline,
+  draftKey,
+  onHistory,
+  onBlame,
+}: {
+  api: RepoApi;
+  sessionId: string;
+  offline: boolean;
+  draftKey: string;
+  onHistory: (path: string) => void;
+  onBlame: (path: string) => void;
+}) {
   const { status, flash } = api;
   const [sel, setSel] = useState<Sel>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffErr, setDiffErr] = useState<string | null>(null);
-  const [busyHunk, setBusyHunk] = useState<number | null>(null);
+  const [ignoreWs, setIgnoreWs] = useState(false);
+  // H3: hunk buttons wait until a diff fetched after the last mutation is on screen.
+  const [mutating, setMutating] = useState(false);
+  const [staleUntil, setStaleUntil] = useState(0);
+  const [shownSeq, setShownSeq] = useState(0);
   const [busyPaths, setBusyPaths] = useState<Set<string>>(new Set());
-  const [summary, setSummary] = useState(isDemo("main") ? "Tune graph scroll buffer" : "");
-  const [desc, setDesc] = useState("");
+  const initial = useMemo(() => readDraft<Draft>(draftKey, { summary: isDemo("main") ? "Tune graph scroll buffer" : "", desc: "" }), [draftKey]);
+  const [summary, setSummary] = useState(initial.summary);
+  const [desc, setDesc] = useState(initial.desc);
   const [amend, setAmend] = useState(false);
+  const [signOff, setSignOff] = useState(false);
+  const [noVerify, setNoVerify] = useState(false);
+  const [coAuthors, setCoAuthors] = useState<Person[]>([]);
+  const [showOpts, setShowOpts] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [discard, setDiscard] = useState<string[] | null>(null);
+  const [confirmHunk, setConfirmHunk] = useState<{ index: number; hunk: Hunk; lines: number[] | null } | null>(null);
+  const [bigNonce, setBigNonce] = useState(0);
   const demoDone = useRef(false);
-  const summaryRef = useRef<HTMLInputElement>(null);
   const diffSeq = useRef(0);
+  const menu = useMenu();
+  const templateTried = useRef(false);
 
   const unstaged = status?.unstaged ?? [];
   const staged = status?.staged ?? [];
   const conflicted = unstaged.filter((f) => f.kind === "conflicted");
 
-  // Demo presets pick a file once the status arrives.
+  // Commit draft survives tab switches, remounts and reconnects.
+  useEffect(() => {
+    writeDraft(draftKey, summary || desc ? { summary, desc } : null);
+  }, [draftKey, summary, desc]);
+
+  // Prefill from commit.template once, when the box is empty.
+  useEffect(() => {
+    if (templateTried.current || offline || summary || desc) return;
+    templateTried.current = true;
+    call(sessionId, { type: "commitTemplate" }, "template")
+      .then((r) => {
+        if (!r.text) return;
+        const tpl = parseTemplate(r.text);
+        setSummary((s) => s || tpl.summary);
+        setDesc((d) => d || tpl.description);
+      })
+      .catch(() => {});
+  }, [sessionId, offline]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!status || demoDone.current) return;
     demoDone.current = true;
@@ -54,13 +110,18 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
   // Follow the selected file across lists; drop it when it is gone.
   useEffect(() => {
     if (!sel || !status) return;
-    const inList = (staged: boolean) => (staged ? status.staged : status.unstaged).some((f) => f.path === sel.path);
+    const inList = (st: boolean) => (st ? status.staged : status.unstaged).some((f) => f.path === sel.path);
     if (inList(sel.staged)) return;
     if (inList(!sel.staged)) setSel({ path: sel.path, staged: !sel.staged });
     else setSel(null);
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load the diff for the selection; reload whenever status changes.
+  const selChange = sel ? (sel.staged ? staged : unstaged).find((f) => f.path === sel.path) : undefined;
+  const selSig = sig(selChange);
+  const flashedSel = sel && flash.paths.has(sel.path) ? flash.nonce : 0;
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // M2: refetch only when the selected file itself changed (or a mutation asked for it).
   useEffect(() => {
     if (!sel) {
       setDiff(null);
@@ -69,14 +130,17 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
     const seq = ++diffSeq.current;
     setDiffLoading(true);
     setDiffErr(null);
-    call(sessionId, { type: "diff", target: { type: sel.staged ? "staged" : "unstaged" }, path: sel.path }, "diff")
-      .then((r) => seq === diffSeq.current && setDiff(r.diff))
+    call(sessionId, { type: "diff", target: { type: sel.staged ? "staged" : "unstaged" }, path: sel.path, ignoreWhitespace: ignoreWs }, "diff")
+      .then((r) => {
+        if (seq !== diffSeq.current) return;
+        setDiff(r.diff);
+        setShownSeq(seq);
+      })
       .catch((e) => seq === diffSeq.current && (setDiff(null), setDiffErr(toRpcError(e).message)))
       .finally(() => seq === diffSeq.current && setDiffLoading(false));
-  }, [sel?.path, sel?.staged, status, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sel?.path, sel?.staged, selSig, flashedSel, reloadTick, ignoreWs, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    // A new selection should not show the previous file's diff.
     setDiff(null);
   }, [sel?.path, sel?.staged]);
 
@@ -92,12 +156,45 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
   const stage = (paths: string[]) => withPaths(paths, () => api.run({ type: "stage", paths }, t("스테이징하지 못했습니다")));
   const unstage = (paths: string[]) => withPaths(paths, () => api.run({ type: "unstage", paths }, t("빼지 못했습니다")));
 
-  const hunk = async (i: number) => {
-    if (!sel) return;
-    setBusyHunk(i);
-    await api.run({ type: "stageHunk", path: sel.path, hunk: i, reverse: sel.staged }, sel.staged ? t("이 부분을 빼지 못했습니다") : t("이 부분을 스테이징하지 못했습니다"));
-    setBusyHunk(null);
+  const onConflict = useCallback(
+    (err: RpcError) => {
+      if (err.code !== "conflict") return false;
+      api.toast({ kind: "info", text: t("바뀐 내용이 달라졌습니다. 다시 시도하세요.") });
+      setReloadTick((x) => x + 1);
+      return true;
+    },
+    [api],
+  );
+
+  // Every hunk/line mutation: buttons stay off until a newer diff arrives.
+  const mutateDiff = async (req: Parameters<RepoApi["run"]>[0], failTitle: string) => {
+    setMutating(true);
+    setStaleUntil(diffSeq.current + 1);
+    await api.run(req, failTitle, { onError: onConflict });
+    setMutating(false);
+    setReloadTick((x) => x + 1);
   };
+
+  const onHunk = (index: number, hunk: Hunk, action: HunkAction) => {
+    if (!sel) return;
+    if (action === "discard") return setConfirmHunk({ index, hunk, lines: null });
+    void mutateDiff(
+      { type: "stageHunk", path: sel.path, hunk: index, reverse: action === "unstage", hunkId: hunk.id || null },
+      action === "unstage" ? t("이 부분을 빼지 못했습니다") : t("이 부분을 스테이징하지 못했습니다"),
+    );
+  };
+
+  const onLines = (index: number, hunk: Hunk, lines: number[], action: HunkAction) => {
+    if (!sel) return;
+    if (action === "discard") return setConfirmHunk({ index, hunk, lines });
+    if (coversHunk({ hunk: index, lines }, hunk)) return onHunk(index, hunk, action);
+    void mutateDiff(
+      { type: "stageLines", path: sel.path, hunk: index, lines, reverse: action === "unstage", hunkId: hunk.id || null },
+      action === "unstage" ? t("선택한 줄을 빼지 못했습니다") : t("선택한 줄을 스테이징하지 못했습니다"),
+    );
+  };
+
+  const busy = offline || mutating || diffLoading || shownSeq < staleUntil;
 
   const canCommit = !offline && !committing && summary.trim().length > 0 && (staged.length > 0 || amend) && conflicted.length === 0;
   const commitBlock = offline
@@ -110,16 +207,28 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
           ? t("커밋 메시지를 쓰세요")
           : undefined;
 
+  // Undo the last commit: only when it isn't pushed and isn't a merge.
+  const headRow = api.headRow !== null ? api.get(api.headRow) : undefined;
+  const canUndo = !offline && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
+  const undoLast = async () => {
+    const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("되돌리지 못했습니다"));
+    if (ok) api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다. 바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
+  };
+
   const commit = async () => {
     if (!canCommit) return;
     setCommitting(true);
-    const message = desc.trim() ? `${summary.trim()}\n\n${desc.trim()}` : summary.trim();
-    const ok = await api.run({ type: "commit", message, amend }, t("커밋하지 못했습니다"));
+    const base = desc.trim() ? `${summary.trim()}\n\n${desc.trim()}` : summary.trim();
+    const message = withCoAuthors(base, coAuthors);
+    const ok = await api.run({ type: "commit", message, amend, signOff, noVerify }, t("커밋하지 못했습니다"));
     setCommitting(false);
     if (ok) {
       setSummary("");
       setDesc("");
       setAmend(false);
+      setCoAuthors([]);
+      if (!amend)
+        api.toast({ kind: "info", text: t("커밋했습니다"), sub: summary.trim(), action: { label: t("되돌리기"), run: () => void undoLast() } }, 8000);
     }
   };
 
@@ -145,6 +254,49 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
     }
   };
 
+  const pickCoAuthor = (el: HTMLElement) => {
+    const people = recentAuthors(api.loadedRows(), undefined, 12).filter((p) => !coAuthors.some((c) => c.email === p.email));
+    const items: MenuItem[] = people.length
+      ? [{ kind: "header", label: t("최근 작성자") }, ...people.map((p) => ({ label: `${p.name} <${p.email}>`, onSelect: () => setCoAuthors((c) => [...c, p]) }))]
+      : [{ label: t("아직 고를 사람이 없습니다"), disabled: true, onSelect: () => {} }];
+    menu.openAt(el, items);
+  };
+
+  const fileMenu = (e: React.MouseEvent, f: FileChange, isStaged: boolean) => {
+    const items: MenuItem[] = [];
+    if (isStaged) items.push({ label: t("빼기"), icon: <Minus size={13} />, onSelect: () => void unstage([f.path]) });
+    else {
+      items.push({ label: f.kind === "conflicted" ? t("해결한 것으로 스테이징") : t("스테이징"), icon: <Plus size={13} />, onSelect: () => void stage([f.path]) });
+      items.push({ label: t("변경 버리기"), icon: <Undo2 size={13} />, danger: true, onSelect: () => setDiscard([f.path]) });
+    }
+    if (f.kind === "conflicted") {
+      items.push({ kind: "sep" });
+      items.push({ label: t("우리 것으로 해결"), onSelect: () => void resolve(f.path, "ours") });
+      items.push({ label: t("상대 것으로 해결"), onSelect: () => void resolve(f.path, "theirs") });
+    }
+    items.push({ kind: "sep" });
+    items.push({
+      label: t("크게 보기"),
+      icon: <Maximize2 size={13} />,
+      onSelect: () => {
+        setSel({ path: f.path, staged: isStaged });
+        setBigNonce((x) => x + 1);
+      },
+    });
+    items.push({ label: t("파일 기록"), icon: <History size={13} />, onSelect: () => onHistory(f.path) });
+    items.push({ label: t("줄별 작성자 보기"), icon: <FileClock size={13} />, disabled: f.kind === "untracked" || f.kind === "added", onSelect: () => onBlame(f.path) });
+    if (f.kind === "untracked") {
+      items.push({ kind: "sep" });
+      for (const pat of ignoreOptions(f.path)) items.push({ label: t("{pattern} 무시", { pattern: pat }), icon: <EyeOff size={13} />, onSelect: () => void api.run({ type: "ignore", pattern: pat }, t("무시 목록에 넣지 못했습니다")) });
+    }
+    items.push({ kind: "sep" });
+    items.push({ label: t("경로 복사"), icon: <Copy size={13} />, onSelect: () => void navigator.clipboard.writeText(f.path).catch(() => {}) });
+    menu.open(e, items);
+  };
+
+  const resolve = (path: string, side: "ours" | "theirs") =>
+    withPaths([path], () => api.run({ type: "resolveConflict", path, side }, t("충돌을 풀지 못했습니다")));
+
   const total = useMemo(() => changedCount(staged, unstaged), [unstaged, staged]);
   const branchLabel = status ? status.branch ?? t("분리된 HEAD · {sha}", { sha: api.info.headSha?.slice(0, 7) ?? "" }) : api.info.headBranch ?? "";
   const len = summary.length;
@@ -153,18 +305,19 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
     files.map((f) => {
       const isSel = sel?.path === f.path && sel.staged === isStaged;
       const flashing = flash.paths.has(f.path);
-      const busy = busyPaths.has(f.path);
+      const fbusy = busyPaths.has(f.path);
       return (
         <FileRow
-          key={`${f.path}${flashing ? `#${flash.nonce}` : ""}`}
+          key={f.path}
           f={f}
           selected={isSel}
           flash={flashing}
           flashKey={flash.nonce}
           onClick={() => setSel({ path: f.path, staged: isStaged })}
           onDoubleClick={() => (isStaged ? unstage([f.path]) : stage([f.path]))}
+          onContextMenu={(e) => fileMenu(e, f, isStaged)}
           actions={
-            busy ? (
+            fbusy ? (
               <span className="f-busy">
                 <Spinner size={13} />
               </span>
@@ -172,12 +325,24 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
               <IconButton tip={t("빼기")} className="sm" disabled={offline} onClick={() => unstage([f.path])}>
                 <Minus size={14} />
               </IconButton>
+            ) : f.kind === "conflicted" ? (
+              <>
+                <button type="button" className="mini-btn" disabled={offline} onClick={() => resolve(f.path, "ours")} data-tip={t("우리 쪽 내용으로 해결하고 스테이징")}>
+                  {t("우리 것")}
+                </button>
+                <button type="button" className="mini-btn" disabled={offline} onClick={() => resolve(f.path, "theirs")} data-tip={t("상대 쪽 내용으로 해결하고 스테이징")}>
+                  {t("상대 것")}
+                </button>
+                <IconButton tip={t("해결한 것으로 스테이징")} className="sm" disabled={offline} onClick={() => stage([f.path])}>
+                  <Check size={14} />
+                </IconButton>
+              </>
             ) : (
               <>
                 <IconButton tip={t("변경 버리기")} className="sm danger" disabled={offline} onClick={() => setDiscard([f.path])}>
                   <Undo2 size={14} />
                 </IconButton>
-                <IconButton tip={f.kind === "conflicted" ? t("해결한 것으로 스테이징") : t("스테이징")} className="sm" disabled={offline} onClick={() => stage([f.path])}>
+                <IconButton tip={t("스테이징")} className="sm" disabled={offline} onClick={() => stage([f.path])}>
                   <Plus size={14} />
                 </IconButton>
               </>
@@ -194,14 +359,15 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
         loading={diffLoading}
         error={diffErr}
         path={sel.path}
-        busyHunk={busyHunk}
-        hunkAction={
-          offline || conflicted.some((c) => c.path === sel.path)
-            ? null
-            : forStaged
-              ? { label: t("빼기"), tip: t("이 부분 빼기"), kind: "unstage", run: hunk }
-              : { label: t("스테이징"), tip: t("이 부분 스테이징"), kind: "stage", run: hunk }
-        }
+        side={forStaged ? "staged" : "unstaged"}
+        busy={busy}
+        onHunk={onHunk}
+        onLines={onLines}
+        ignoreWs={ignoreWs}
+        onToggleWs={() => setIgnoreWs(!ignoreWs)}
+        sessionId={sessionId}
+        revs={forStaged ? { before: selChange?.kind === "added" ? undefined : "HEAD", after: ":" } : { before: selChange?.kind === "untracked" ? undefined : ":", after: selChange?.kind === "deleted" ? undefined : null }}
+        bigNonce={bigNonce}
       />
     ) : null;
 
@@ -214,16 +380,6 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
         </b>
         <span className="nowrap">· {t("파일 {n}개", { n: total })}</span>
       </div>
-
-      {status?.operation && (
-        <div className="op-banner">
-          <GitMerge size={15} />
-          <div>
-            <b>{status.operation === "merge" ? t("Merge 중") : t("{op} 중", { op: status.operation })}</b>
-            <span>{conflicted.length ? t("충돌 파일이 {n}개 있습니다. 고친 뒤 스테이징하세요.", { n: conflicted.length }) : t("충돌을 모두 풀었습니다. 커밋하면 끝납니다.")}</span>
-          </div>
-        </div>
-      )}
 
       <div className="panel-scroll">
         {!status ? (
@@ -247,7 +403,7 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
               <div className="bh">
                 {t("스테이징 안 됨")} {unstaged.length}
                 {unstaged.length > 0 && (
-                  <Button variant="primary" className="xs" disabled={offline} onClick={() => stage(unstaged.map((f) => f.path))}>
+                  <Button variant="primary" className="xs" disabled={offline} onClick={() => stage(unstaged.filter((f) => f.kind !== "conflicted").map((f) => f.path))}>
                     {t("모두 스테이징")}
                   </Button>
                 )}
@@ -286,7 +442,6 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
         )}
         <div className="commit-sum">
           <input
-            ref={summaryRef}
             className="input"
             placeholder={t("커밋 메시지")}
             value={summary}
@@ -305,8 +460,33 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
           disabled={offline}
           aria-label={t("설명")}
         />
+        {coAuthors.length > 0 && (
+          <div className="coauthors">
+            <Users size={13} />
+            {coAuthors.map((p) => (
+              <span key={p.email} className="chip" data-tip={p.email}>
+                {p.name}
+                <button type="button" aria-label={t("빼기")} onClick={() => setCoAuthors((c) => c.filter((x) => x.email !== p.email))}>
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {showOpts && (
+          <div className="commit-opts">
+            <Checkbox checked={signOff} onChange={setSignOff} label={t("Signed-off-by 붙이기")} disabled={offline} />
+            <Checkbox checked={noVerify} onChange={setNoVerify} label={t("훅 건너뛰기")} disabled={offline} />
+          </div>
+        )}
         <div className="crow">
           <Checkbox checked={amend} onChange={toggleAmend} label="Amend" disabled={offline || !api.info.headSha} />
+          <IconButton tip={t("공동 작성자 추가")} className="sm" disabled={offline} onClick={(e) => pickCoAuthor(e.currentTarget)}>
+            <UserPlus size={14} />
+          </IconButton>
+          <IconButton tip={t("커밋 옵션")} className="sm" active={showOpts || signOff || noVerify} aria-pressed={showOpts} onClick={() => setShowOpts(!showOpts)}>
+            <Settings2 size={14} />
+          </IconButton>
           <span className={cx("cnt mono", len > 72 && "over")} data-tip={t("첫 줄은 72자 안쪽이 읽기 좋습니다")}>
             {len}/72
           </span>
@@ -317,6 +497,12 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
             </Button>
           </span>
         </div>
+        {canUndo && (
+          <button type="button" className="link-btn undo-last" onClick={undoLast} data-tip={t("Push 전인 마지막 커밋을 풀고 바뀐 파일을 스테이징된 채로 둡니다")}>
+            <Undo2 size={12} />
+            {t("마지막 커밋 되돌리기")}
+          </button>
+        )}
       </div>
 
       {discard && (
@@ -325,16 +511,30 @@ export function ChangesPanel({ api, sessionId, offline }: { api: RepoApi; sessio
           danger
           confirmLabel={t("버리기")}
           message={
-            <>
-              {discard.length === 1
-                ? t("{name:의} 스테이징 안 된 변경을 버립니다. 새 파일이면 지워집니다. 되돌릴 수 없습니다.", { name: splitPath(discard[0]).name })
-                : t("파일 {n}개의 스테이징 안 된 변경을 버립니다. 새 파일은 지워집니다. 되돌릴 수 없습니다.", { n: discard.length })}
-            </>
+            discard.length === 1
+              ? t("{name:의} 스테이징 안 된 변경을 버립니다. 새 파일이면 지워집니다. 되돌릴 수 없습니다.", { name: splitPath(discard[0]).name })
+              : t("파일 {n}개의 스테이징 안 된 변경을 버립니다. 새 파일은 지워집니다. 되돌릴 수 없습니다.", { n: discard.length })
           }
           onConfirm={() => withPaths(discard, () => api.run({ type: "discard", paths: discard }, t("변경을 버리지 못했습니다")))}
           onClose={() => setDiscard(null)}
         />
       )}
+      {confirmHunk && sel && (
+        <ConfirmDialog
+          title={confirmHunk.lines ? t("선택한 줄 버리기") : t("이 부분 버리기")}
+          danger
+          confirmLabel={t("버리기")}
+          message={confirmHunk.lines ? t("고른 줄 {n}개의 변경을 작업 폴더에서 버립니다. 되돌릴 수 없습니다.", { n: confirmHunk.lines.length }) : t("이 부분의 변경을 작업 폴더에서 버립니다. 되돌릴 수 없습니다.")}
+          onConfirm={() =>
+            void mutateDiff(
+              { type: "discardHunk", path: sel.path, hunk: confirmHunk.index, lines: confirmHunk.lines, hunkId: confirmHunk.hunk.id || null },
+              t("변경을 버리지 못했습니다"),
+            )
+          }
+          onClose={() => setConfirmHunk(null)}
+        />
+      )}
+      {menu.node}
     </div>
   );
 }

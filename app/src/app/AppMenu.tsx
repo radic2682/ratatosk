@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { Check, ClipboardCopy, Download, ExternalLink, Info, Settings } from "lucide-react";
 import pkg from "../../package.json";
 import { bridge, toRpcError, type UpdateInfo } from "../bridge";
+import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
 import { isDemo } from "../demo";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { Logo } from "../ui/Logo";
@@ -60,6 +61,12 @@ export function AppMenu({
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, ref, close);
   const lang = getLangPref();
+  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  const pickAuto = (m: number) => {
+    setAutoMin(m);
+    writeJson(AUTO_FETCH_KEY, m);
+    window.dispatchEvent(new Event("strata-settings"));
+  };
 
   const check = async () => {
     setChecking(true);
@@ -98,6 +105,10 @@ export function AppMenu({
                 void bridge.setLanguage(l === "system" ? null : l).catch(() => {});
               }}
             />
+          ))}
+          <div className="menu-h">{t("자동 Fetch")}</div>
+          {[0, 5, 15, 30].map((m) => (
+            <Radio key={m} on={autoMin === m} label={m ? t("{n}분마다", { n: m }) : t("끄기")} onPick={() => pickAuto(m)} />
           ))}
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-i" onClick={check} disabled={checking}>
@@ -143,6 +154,8 @@ const NOTICES: [string, string][] = [
   ["gitoxide (gix)", "MIT / Apache-2.0"],
   ["serde, serde_json", "MIT / Apache-2.0"],
   ["notify", "CC0-1.0 / Artistic-2.0"],
+  ["highlight.js", "BSD-3-Clause"],
+  ["lowlight", "MIT"],
 ];
 
 export function AboutDialog({ onClose }: { onClose: () => void }) {

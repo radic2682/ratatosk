@@ -55,6 +55,9 @@ export function Toolbar({
   hasRemote,
   hasUpstream,
   onOp,
+  onPullMenu,
+  onFetchMenu,
+  pullModeLabel,
   onCheckout,
   onNewBranch,
   onStash,
@@ -73,6 +76,10 @@ export function Toolbar({
   hasRemote: boolean;
   hasUpstream: boolean;
   onOp: (op: Op) => void;
+  /** Opens the Pull options / Fetch options menu under the chevron. */
+  onPullMenu: (el: HTMLElement) => void;
+  onFetchMenu: (el: HTMLElement) => void;
+  pullModeLabel: string;
   onCheckout: (branch: string, remote: boolean) => void;
   onNewBranch: () => void;
   onStash: () => void;
@@ -169,17 +176,23 @@ export function Toolbar({
 
       <div className="grpb">
         <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다")} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />
+        <button type="button" className="tb split" aria-label={t("Fetch 옵션")} data-tip={t("Fetch 옵션")} aria-haspopup="menu" disabled={offline || busy || !hasRemote} onClick={(e) => onFetchMenu(e.currentTarget)}>
+          <ChevronDown size={12} />
+        </button>
         <span className="vsep" />
         <TB
           icon={<ArrowDownToLine size={15} />}
           label="Pull"
           showLabel={!compact}
           count={behind}
-          tip={detached ? noBranchTip : !hasUpstream ? t("추적 브랜치가 없습니다") : behind ? t("받을 커밋 {n}개를 받아 합치기", { n: behind }) : t("받아서 합치기")}
+          tip={detached ? noBranchTip : !hasUpstream ? t("추적 브랜치가 없습니다") : `${behind ? t("받을 커밋 {n}개를 받아 합치기", { n: behind }) : t("받아서 합치기")} · ${pullModeLabel}`}
           busy={busyOp === "pull"}
           disabled={offline || busy || detached || !hasUpstream}
           onClick={() => onOp("pull")}
         />
+        <button type="button" className="tb split" aria-label={t("Pull 방식")} data-tip={t("Pull 방식")} aria-haspopup="menu" disabled={offline || busy || detached || !hasUpstream} onClick={(e) => onPullMenu(e.currentTarget)}>
+          <ChevronDown size={12} />
+        </button>
         <span className="vsep" />
         <TB
           icon={<ArrowUpFromLine size={15} />}
@@ -219,10 +232,12 @@ export const SearchBox = forwardRef<
     get: (i: number) => GraphRow | undefined;
     ensure: (start: number, end: number) => void;
     version: number;
+    /** Graph generation: hits are row indexes, so a rebuilt graph re-runs the search. */
+    gen: number;
     onJump: (row: number) => void;
     initialQuery?: string;
   }
->(function SearchBox({ compact, search, get, ensure, version, onJump, initialQuery }, ref) {
+>(function SearchBox({ compact, search, get, ensure, version, gen, onJump, initialQuery }, ref) {
   const [q, setQ] = useState(initialQuery ?? "");
   const [open, setOpen] = useState(!!initialQuery);
   const [hits, setHits] = useState<number[] | null>(null);
@@ -259,7 +274,7 @@ export const SearchBox = forwardRef<
       for (const r of rows.slice(0, 30)) ensure(r, r + 1);
     }, 160);
     return () => clearTimeout(t);
-  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, gen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (i: number) => {
     const row = hits?.[i];

@@ -12,6 +12,7 @@ export function FileRow({
   flashKey,
   onClick,
   onDoubleClick,
+  onContextMenu,
   actions,
 }: {
   f: FileChange;
@@ -20,21 +21,29 @@ export function FileRow({
   flashKey?: number;
   onClick: () => void;
   onDoubleClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
   actions?: ReactNode;
 }) {
   const b = BADGE[f.kind];
   const { dir, name } = splitPath(f.path);
   return (
     <div
-      data-flash={flash ? flashKey : undefined}
-      className={cx("f", selected && "cur", flash && "flash")}
+      // L9: alternate two identical animations so a repeat flash restarts without remounting (focus stays).
+      className={cx("f", selected && "cur", flash && ((flashKey ?? 0) % 2 ? "flash" : "flash2"))}
       role="option"
       aria-selected={selected}
       tabIndex={0}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
+      onContextMenu={onContextMenu}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
+        if (onContextMenu && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          onContextMenu({ clientX: r.left + 24, clientY: r.bottom, preventDefault: () => {}, currentTarget: e.currentTarget } as unknown as React.MouseEvent);
+          return;
+        }
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onClick();

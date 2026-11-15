@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CircleAlert, Download, Info, X } from "lucide-react";
 import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { t } from "../i18n";
-import { onNotify, type Notice } from "../ui/notify";
+import { notify, onNotify, type Notice } from "../ui/notify";
 import { Button, Details } from "../ui/primitives";
 import { cx } from "../ui/util";
 
@@ -44,6 +44,11 @@ export function UpdateNotice({ info, onDismiss }: { info: UpdateInfo; onDismiss:
     setPhase("installing");
     try {
       await bridge.installUpdate();
+      // Resolving without a restart means there was nothing to install.
+      setPhase("idle");
+      setProgress(null);
+      notify(t("이미 최신 버전입니다"));
+      onDismiss();
     } catch (e) {
       setError(toRpcError(e).message);
       setPhase("error");

@@ -177,16 +177,43 @@ export function Details({ text, open: initial = false }: { text: string; open?: 
   );
 }
 
-export function ErrorDialog({ title, hint, detail, onClose }: { title: string; hint: string; detail: string; onClose: () => void }) {
+export function ErrorDialog({
+  title,
+  hint,
+  detail,
+  actions,
+  onClose,
+}: {
+  title: string;
+  hint: string;
+  detail: string;
+  /** Extra buttons that offer a way forward (e.g. Pull, 강제 Push). */
+  actions?: { label: string; danger?: boolean; run: () => void }[];
+  onClose: () => void;
+}) {
   return (
     <Modal
       title={title}
       onClose={onClose}
       width={520}
       footer={
-        <Button variant="primary" data-autofocus onClick={onClose}>
-          {t("확인")}
-        </Button>
+        <>
+          {actions?.map((a) => (
+            <Button
+              key={a.label}
+              variant={a.danger ? "danger" : undefined}
+              onClick={() => {
+                onClose();
+                a.run();
+              }}
+            >
+              {a.label}
+            </Button>
+          ))}
+          <Button variant="primary" data-autofocus onClick={onClose}>
+            {actions?.length ? t("닫기") : t("확인")}
+          </Button>
+        </>
       }
     >
       <p className="err-sentence">{hint}</p>

@@ -1,6 +1,30 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, Cloud, GitBranch, GitCommitHorizontal, Tag } from "lucide-react";
-import { avatarColor, chipsOf, columnsFor, GRAPH_MAX_W, GRAPH_MIN_W, graphWidth, LANE_COUNT, laneIndex, lanesWidth, laneVar, laneX, ROW, type Chip, type Cols } from "../core/graph";
+import { Check, Cloud, Diamond, GitCommitHorizontal } from "lucide-react";
+import {
+  avatarColor,
+  chipsOf,
+  clipRadius,
+  columnsFor,
+  edgeShape,
+  ELBOW,
+  GRAPH_MAX_W,
+  GRAPH_MIN_W,
+  graphWidth,
+  HEAD_RING,
+  HEAD_RING_MERGE,
+  LANE_COUNT,
+  laneIndex,
+  lanesWidth,
+  laneVar,
+  laneX,
+  MERGE_R,
+  NODE_GAP,
+  NODE_R,
+  ROW,
+  shade,
+  type Chip,
+  type Cols,
+} from "../core/graph";
 import { readJson, writeJson } from "../core/storage";
 import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
@@ -10,21 +34,31 @@ import { cx } from "../ui/util";
 
 export { ROW };
 const OVERSCAN = 10;
+const MAX_VIRT = 12_000_000;
 const BOTTOM_SPACE = 60; // room for the floating status bar
+const EDGE_W = 3;
+/** Half-width of the gap where a line passes under another lane. */
+const CROSS_GAP = 5;
+/** Chip connectors stop this far before the node centre. */
+const CONNECTOR_STOP = 14;
 
 interface Palette {
   lanes: string[];
   paper: string;
   muted: string;
+  onLane: string;
+  font: string;
 }
 
 function readPalette(): Palette {
   const cs = getComputedStyle(document.documentElement);
   const v = (n: string) => cs.getPropertyValue(n).trim();
   return {
-    lanes: Array.from({ length: LANE_COUNT }, (_, i) => v(`--l${i}`) || "#3b7dd8"),
-    paper: v("--paper") || "#fff",
-    muted: v("--text-muted") || "#888",
+    lanes: Array.from({ length: LANE_COUNT }, (_, i) => v(`--lane-${i}`) || v("--accent")),
+    paper: v("--paper"),
+    muted: v("--text-muted"),
+    onLane: v("--node-ink"),
+    font: v("--font-ui") || "sans-serif",
   };
 }
 
@@ -38,6 +72,8 @@ export interface GraphProps {
   gen: number;
   selected: number | null;
   onSelect: (displayIndex: number) => void;
+  /** Right-click / menu key on a row (display index). */
+  onRowMenu?: (e: { clientX: number; clientY: number; preventDefault?: () => void }, displayIndex: number) => void;
   scrollTo: { index: number; nonce: number } | null;
   headSha: string | null;
   headRow: number | null;
@@ -78,10 +114,12 @@ export function Graph(p: GraphProps) {
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
       writeJson("strata.graphW", last);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
   };
   const resetWidth = () => {
     setUserW(null);
@@ -104,7 +142,14 @@ export function Graph(p: GraphProps) {
     return () => cancelAnimationFrame(id);
   }, [p.theme]);
 
-  const first = Math.floor(top / ROW);
+  // M8: Chromium caps layout heights (~33M px). Above MAX_VIRT the scroll space is
+  // compressed: scrollTop maps to a real offset, and rows are placed relative to it.
+  const realH = count * ROW + BOTTOM_SPACE;
+  const virtH = Math.min(realH, MAX_VIRT);
+  const ratio = realH > virtH && virtH > height ? (realH - height) / (virtH - height) : 1;
+  const realTop = top * ratio;
+  const offset = top - realTop;
+  const first = Math.floor(realTop / ROW);
   const start = Math.max(0, first - OVERSCAN);
   const end = Math.min(count, first + Math.ceil(height / ROW) + OVERSCAN);
 
@@ -116,7 +161,7 @@ export function Graph(p: GraphProps) {
   const prevWip = useRef(p.hasWip);
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && prevWip.current !== p.hasWip && el.scrollTop > 0) el.scrollTop += p.hasWip ? ROW : -ROW;
+    if (el && prevWip.current !== p.hasWip && el.scrollTop > 0) el.scrollTop += (p.hasWip ? ROW : -ROW) / ratio;
     prevWip.current = p.hasWip;
   }, [p.hasWip]);
 
@@ -138,11 +183,19 @@ export function Graph(p: GraphProps) {
   }, [first, height, count, p.version, wipOff]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => void (shrinkTimer.current && clearTimeout(shrinkTimer.current)), []);
 
-  // Draw lanes for the rendered window.
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    const mq = matchMedia(`(resolution: ${dpr}dppx)`);
+    const on = () => setDpr(window.devicePixelRatio || 1);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [dpr]);
+
+  // Draw lanes for the rendered window (style B2: filled initial disks, rounded elbows,
+  // a transparent gap around every node made with an even-odd clip, not a halo).
   useLayoutEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
-    const dpr = window.devicePixelRatio || 1;
     const h = Math.max(1, (end - start) * ROW);
     cv.width = Math.round(graphW * dpr);
     cv.height = Math.round(h * dpr);
@@ -151,96 +204,200 @@ export function Graph(p: GraphProps) {
     const ctx = cv.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, graphW, h);
-    ctx.lineWidth = 2;
     ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     const col = (c: number) => palette.lanes[laneIndex(c)];
     const yOf = (d: number) => (d - start) * ROW + ROW / 2;
+    const rowAt = (d: number) => (d >= wipOff && d < count ? p.get(d - wipOff) : undefined);
+    const isHeadRow = (r: GraphRow) => r.sha === p.headSha;
 
-    // WIP: dashed line from the WIP dot to the HEAD commit.
-    let wipLane = 0;
-    if (p.hasWip && p.headRow !== null) {
-      const hr = p.get(p.headRow);
-      if (hr) wipLane = hr.lane;
-    }
-    if (p.hasWip && start === 0 && p.headRow !== null) {
-      const y0 = yOf(0);
-      const y1 = yOf(p.headRow + 1);
-      ctx.save();
-      ctx.setLineDash([2, 4]);
-      ctx.strokeStyle = palette.muted;
-      ctx.globalAlpha = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(laneX(wipLane), y0);
-      ctx.lineTo(laneX(wipLane), y1);
-      ctx.stroke();
-      ctx.restore();
-    } else if (p.hasWip && p.headRow !== null && start <= p.headRow + 1) {
-      ctx.save();
-      ctx.setLineDash([2, 4]);
-      ctx.strokeStyle = palette.muted;
-      ctx.beginPath();
-      ctx.moveTo(laneX(wipLane), 0);
-      ctx.lineTo(laneX(wipLane), yOf(p.headRow + 1));
-      ctx.stroke();
-      ctx.restore();
-    }
+    // The WIP node sits in the HEAD commit's lane, in its colour.
+    const headRowData = p.hasWip && p.headRow !== null ? p.get(p.headRow) : undefined;
+    const wipLane = headRowData?.lane ?? 0;
+    const wipColor = headRowData ? col(headRowData.color) : palette.muted;
 
-    // Edges: each row's `down` spans to the next row; include the row above the window.
-    for (let d = Math.max(wipOff, start - 1); d < end; d++) {
-      const r = p.get(d - wipOff);
-      if (!r) continue;
+    // Holes around nodes (one row of margin each side so edges entering the window are clipped too).
+    const lo = Math.max(0, start - 1);
+    const hi = Math.min(count, end + 1);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, -2 * ROW, graphW, h + 4 * ROW);
+    for (let d = lo; d < hi; d++) {
+      let x: number;
+      let rad: number;
+      if (d < wipOff) {
+        x = laneX(wipLane);
+        rad = NODE_R + NODE_GAP;
+      } else {
+        const r = rowAt(d);
+        if (!r) continue;
+        x = laneX(r.lane);
+        rad = clipRadius(r.parents.length > 1, isHeadRow(r));
+      }
       const y = yOf(d);
+      ctx.moveTo(x + rad, y);
+      ctx.arc(x, y, rad, 0, Math.PI * 2);
+    }
+    ctx.clip("evenodd");
+
+    ctx.lineWidth = EDGE_W;
+    // Butt caps: segments meet exactly at row boundaries (round caps would overlap there
+    // and thicken the anti-aliased edge into a visible bump); ends at nodes sit in the clip hole.
+    ctx.lineCap = "butt";
+
+    // WIP: dashed line from the WIP node down to the HEAD commit.
+    if (p.hasWip && p.headRow !== null && start <= p.headRow + wipOff) {
+      ctx.save();
+      ctx.setLineDash([3, 5]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = wipColor;
+      ctx.beginPath();
+      ctx.moveTo(laneX(wipLane), start === 0 ? yOf(0) : -ROW);
+      ctx.lineTo(laneX(wipLane), yOf(p.headRow + wipOff));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Edges: row d's `down` segments span to row d+1; include the row above the window.
+    for (let d = Math.max(wipOff, start - 1); d < end; d++) {
+      const r = rowAt(d);
+      if (!r) continue;
+      const next = rowAt(d + 1);
+      const y = yOf(d);
+      const yb = y + ROW;
       for (const s of r.down) {
         const x1 = laneX(s.from);
         const x2 = laneX(s.to);
-        ctx.strokeStyle = col(s.color);
+        const shape = edgeShape(s.from, s.to, r.lane, next ? next.lane : null);
+        const dir = x2 > x1 ? 1 : -1;
+        const rad = Math.min(ELBOW, Math.abs(x2 - x1) / (shape === "s" ? 2 : 1), ROW / (shape === "s" ? 4 : 2));
+        // Horizontal runs pass under other lanes' vertical lines: cut a small gap there.
+        const gaps: [number, number][] = [];
+        if (shape === "top" || shape === "bottom") {
+          const top = shape === "top";
+          const hy = top ? y : yb;
+          const a = Math.min(s.from, s.to);
+          const b = Math.max(s.from, s.to);
+          const lanesHere = new Set<number>();
+          for (const o of r.down) if (o !== s) lanesHere.add(top ? o.from : o.to);
+          for (const o of (top ? rowAt(d - 1)?.down : next?.down) ?? []) lanesHere.add(top ? o.to : o.from);
+          for (const k of lanesHere) if (k > a && k < b) gaps.push([laneX(k), hy]);
+        }
+        ctx.save();
+        if (gaps.length) {
+          ctx.beginPath();
+          ctx.rect(0, -2 * ROW, graphW, h + 4 * ROW);
+          for (const [gx, gy] of gaps) ctx.rect(gx - CROSS_GAP, gy - EDGE_W, CROSS_GAP * 2, EDGE_W * 2);
+          ctx.clip("evenodd");
+        }
+        // A fork edge keeps its own branch colour until it turns into the parent.
+        let c = s.color;
+        if (shape === "bottom") {
+          if (s.from === r.lane) c = r.color;
+          else c = rowAt(d - 1)?.down.find((o) => o.to === s.from)?.color ?? c;
+        }
+        ctx.strokeStyle = col(c);
         ctx.beginPath();
         ctx.moveTo(x1, y);
-        if (x1 === x2) ctx.lineTo(x2, y + ROW);
-        else ctx.bezierCurveTo(x1, y + ROW * 0.55, x2, y + ROW * 0.45, x2, y + ROW);
+        if (shape === "straight") ctx.lineTo(x2, yb);
+        else if (shape === "top") {
+          ctx.lineTo(x2 - dir * rad, y);
+          ctx.arcTo(x2, y, x2, y + rad, rad);
+          ctx.lineTo(x2, yb);
+        } else if (shape === "bottom") {
+          ctx.lineTo(x1, yb - rad);
+          ctx.arcTo(x1, yb, x1 + dir * rad, yb, rad);
+          ctx.lineTo(x2, yb);
+        } else {
+          const ym = y + ROW / 2;
+          ctx.lineTo(x1, ym - rad);
+          ctx.arcTo(x1, ym, x1 + dir * rad, ym, rad);
+          ctx.lineTo(x2 - dir * rad, ym);
+          ctx.arcTo(x2, ym, x2, ym + rad, rad);
+          ctx.lineTo(x2, yb);
+        }
         ctx.stroke();
+        ctx.restore();
       }
     }
+    ctx.restore();
 
-    // Dots on top.
+    // Connectors from the ref chips (left column) to their node; they pass under lanes.
+    for (let d = Math.max(wipOff, start); d < end; d++) {
+      const r = rowAt(d);
+      if (!r || r.refs.length === 0) continue;
+      const chips = chipsOf(r.refs);
+      if (!chips.length) continue;
+      const y = yOf(d);
+      const xEnd = laneX(r.lane) - CONNECTOR_STOP;
+      if (xEnd <= 0) continue;
+      const prev = rowAt(d - 1);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, y - 4, graphW, 8);
+      for (let k = 0; k < r.lane; k++) {
+        const crosses = r.down.some((s) => s.from === k) || (prev?.down.some((s) => s.to === k) ?? false) || (d - 1 < wipOff && p.hasWip && k === wipLane && d <= (p.headRow ?? -1) + wipOff);
+        if (crosses) ctx.rect(laneX(k) - CROSS_GAP, y - 4, CROSS_GAP * 2, 8);
+      }
+      ctx.clip("evenodd");
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = col(chips[0].color);
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = "butt";
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(xEnd, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Nodes on top.
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
     for (let d = start; d < end; d++) {
       const y = yOf(d);
       if (d < wipOff) {
         ctx.save();
-        ctx.setLineDash([2.5, 2.5]);
-        ctx.fillStyle = palette.paper;
-        ctx.strokeStyle = palette.muted;
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = wipColor;
         ctx.beginPath();
-        ctx.arc(laneX(wipLane), y, 5.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(laneX(wipLane), y, NODE_R - 1, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
         continue;
       }
-      const r = p.get(d - wipOff);
+      const r = rowAt(d);
       if (!r) continue;
       const x = laneX(r.lane);
       const c = col(r.color);
-      const isHead = r.sha === p.headSha || r.refs.some((x) => x.kind === "head");
-      if (isHead) {
-        ctx.save();
-        ctx.globalAlpha = 0.3;
-        ctx.strokeStyle = c;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(x, y, 9.5, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
       const merge = r.parents.length > 1;
+      if (isHeadRow(r)) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = c;
+        ctx.beginPath();
+        ctx.arc(x, y, merge ? HEAD_RING_MERGE : HEAD_RING, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (merge) {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.arc(x, y, MERGE_R, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      const g = ctx.createLinearGradient(x, y - NODE_R, x, y + NODE_R);
+      g.addColorStop(0, c);
+      g.addColorStop(1, shade(c, 18));
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(x, y, merge && !isHead ? 4 : 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = isHead ? c : palette.paper;
+      ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = c;
-      ctx.stroke();
+      ctx.fillStyle = palette.onLane;
+      ctx.font = `700 8.5px ${palette.font}`;
+      ctx.fillText(initials(r.author), x, y + 3.1);
     }
-  }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {
@@ -248,7 +405,8 @@ export function Graph(p: GraphProps) {
     if (!el || !p.scrollTo) return;
     const y = p.scrollTo.index * ROW;
     const visible = el.clientHeight - BOTTOM_SPACE;
-    if (y < el.scrollTop || y + ROW > el.scrollTop + visible) el.scrollTop = Math.max(0, y - visible / 2 + ROW / 2);
+    const cur = el.scrollTop * ratioRef.current;
+    if (y < cur || y + ROW > cur + visible) el.scrollTop = Math.max(0, y - visible / 2 + ROW / 2) / ratioRef.current;
   }, [p.scrollTo]);
 
   const keepVisible = useCallback((d: number) => {
@@ -256,12 +414,23 @@ export function Graph(p: GraphProps) {
     if (!el) return;
     const y = d * ROW;
     const visible = el.clientHeight - BOTTOM_SPACE;
-    if (y < el.scrollTop) el.scrollTop = y;
-    else if (y + ROW > el.scrollTop + visible) el.scrollTop = y + ROW - visible;
+    const r = ratioRef.current;
+    const cur = el.scrollTop * r;
+    if (y < cur) el.scrollTop = y / r;
+    else if (y + ROW > cur + visible) el.scrollTop = (y + ROW - visible) / r;
   }, []);
+  const ratioRef = useRef(1);
+  ratioRef.current = ratio;
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!count || e.nativeEvent.isComposing) return;
+    if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && p.selected !== null && p.onRowMenu) {
+      e.preventDefault();
+      const box = e.currentTarget.getBoundingClientRect();
+      const y = box.top + p.selected * ROW + offset - e.currentTarget.scrollTop + ROW;
+      p.onRowMenu({ clientX: box.left + cols.ref + graphW + 24, clientY: Math.min(box.bottom - 8, y) }, p.selected);
+      return;
+    }
     const page = Math.max(1, Math.floor((height - BOTTOM_SPACE) / ROW) - 1);
     const cur = p.selected ?? -1;
     let next: number;
@@ -297,7 +466,7 @@ export function Graph(p: GraphProps) {
   for (let d = start; d < end; d++) {
     if (d < wipOff) {
       rows.push(
-        <div key="wip" className={cx("grow wip", p.selected === d && "sel")} style={{ top: d * ROW }} onClick={() => p.onSelect(d)} role="row" aria-selected={p.selected === d}>
+        <div key="wip" className={cx("grow wip", p.selected === d && "sel")} style={{ top: d * ROW + offset }} onClick={() => p.onSelect(d)} role="row" aria-rowindex={d + 1} aria-selected={p.selected === d}>
           <div style={{ width: cols.ref + graphW }} />
           <div className="c-msg">
             <b>{t("작업 중")}</b> · {p.wipLabel}
@@ -315,6 +484,8 @@ export function Graph(p: GraphProps) {
       <Row
         key={d}
         d={d}
+        y={d * ROW + offset}
+        onMenu={p.onRowMenu}
         row={p.get(d - wipOff)}
         sel={p.selected === d}
         alt={(d - wipOff) % 2 === 1}
@@ -358,9 +529,9 @@ export function Graph(p: GraphProps) {
         onKeyDown={onKey}
         onScroll={(e) => setTop(e.currentTarget.scrollTop)}
       >
-        <div className="grows-inner" style={{ height: count * ROW + BOTTOM_SPACE }}>
+        <div className="grows-inner" style={{ height: virtH }}>
           {rows}
-          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW, left: cols.ref }} aria-hidden="true" />
+          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW + offset, left: cols.ref }} aria-hidden="true" />
         </div>
         {p.total === 0 && !p.loading && <div className="graph-empty" style={{ top: wipOff * ROW }}>{p.empty}</div>}
       </div>
@@ -370,14 +541,14 @@ export function Graph(p: GraphProps) {
 
 // ───────────── one row ─────────────
 
-const CHIP_IC = { head: Check, local: GitBranch, remote: Cloud, tag: Tag } as const;
+const CHIP_IC = { head: Check, local: null, remote: Cloud, tag: Diamond } as const;
 
 export function RefChip({ r, max }: { r: Chip; max?: number }) {
   const Icon = CHIP_IC[r.kind];
   const color = laneVar(r.color);
   return (
     <span className={cx("ref", r.kind === "head" && "head")} style={{ ["--c" as string]: color, maxWidth: max }}>
-      <Icon size={11} strokeWidth={2.4} />
+      {Icon && <Icon size={r.kind === "tag" ? 10 : 12} strokeWidth={r.kind === "head" ? 3 : 2.2} fill={r.kind === "tag" ? "currentColor" : "none"} />}
       <span className="ref-t">{r.name}</span>
       {r.synced && <Cloud size={11} strokeWidth={2.2} className="ref-sync" />}
     </span>
@@ -392,6 +563,8 @@ const Row = memo(function Row({
   cols,
   graphW,
   onSelect,
+  y,
+  onMenu,
 }: {
   d: number;
   row: GraphRow | undefined;
@@ -400,10 +573,12 @@ const Row = memo(function Row({
   cols: Cols;
   graphW: number;
   onSelect: (d: number) => void;
+  y: number;
+  onMenu?: GraphProps["onRowMenu"];
 }) {
   if (!row) {
     return (
-      <div className={cx("grow loading", alt && "alt")} style={{ top: d * ROW }}>
+      <div className={cx("grow loading", alt && "alt")} style={{ top: y }}>
         <div style={{ width: cols.ref + graphW }} />
         <div className="c-msg">
           <span className="sk" style={{ width: 120 + ((d * 53) % 160) }} />
@@ -422,14 +597,15 @@ const Row = memo(function Row({
   const more = chips.length - 1;
   const merge = row.parents.length > 1;
   return (
-    <div className={cx("grow", sel && "sel", !sel && alt && "alt")} style={{ top: d * ROW }} onClick={() => onSelect(d)} role="row" aria-selected={sel}>
+    <div className={cx("grow", sel && "sel", !sel && alt && "alt")} style={{ top: y }} onClick={() => onSelect(d)} onContextMenu={onMenu ? (e) => (onSelect(d), onMenu(e, d)) : undefined} role="row" aria-rowindex={d + 1} aria-selected={sel}>
       <div className="c-ref" style={{ width: cols.ref }}>
-        {chips.length > 0 && <RefChip r={chips[0]} max={cols.ref - 18 - (more > 0 ? 34 : 0)} />}
+        {chips.length > 0 && <RefChip r={chips[0]} max={cols.ref - 30 - (more > 0 ? 40 : 0)} />}
         {more > 0 && (
-          <span className="ref more" data-tip={chips.slice(1).map((c) => c.name).join(", ")}>
+          <span className="ref more" style={{ ["--c" as string]: laneVar(chips[0].color) }} data-tip={chips.slice(1).map((c) => c.name).join(", ")}>
             +{more}
           </span>
         )}
+        {chips.length > 0 && <span className="ref-link" style={{ ["--c" as string]: laneVar(chips[0].color) }} />}
       </div>
       <div style={{ width: graphW, flex: "none" }} />
       <div className={cx("c-msg", merge && "merge")} data-tip={row.summary.length > 60 ? row.summary : undefined}>

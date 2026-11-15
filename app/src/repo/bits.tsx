@@ -147,6 +147,18 @@ export function Toasts({ toasts, busy, onDismiss, onCancelBusy }: { toasts: Toas
             <span>{x.text}</span>
             {x.sub && <span className="t">{x.sub}</span>}
           </div>
+          {x.action && (
+            <button
+              type="button"
+              className="toast-act"
+              onClick={() => {
+                onDismiss(x.id);
+                x.action!.run();
+              }}
+            >
+              {x.action.label}
+            </button>
+          )}
           {x.kind !== "live" && (
             <button type="button" className="toast-x" aria-label={t("닫기")} onClick={() => onDismiss(x.id)}>
               <X size={14} />
