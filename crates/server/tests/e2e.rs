@@ -1454,3 +1454,4 @@ fn commit_detail_caps_file_list() {
 }
 
 include!("e2e_parts/more.rs");
+include!("e2e_parts/history.rs");

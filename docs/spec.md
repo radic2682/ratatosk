@@ -18,8 +18,10 @@ scripts/          build helpers (server musl build runs inside WSL)
 
 ## Server (`strata serve`)
 
-- Rust, static musl build (x86_64 first, aarch64 later). Talks only over stdin/stdout
-  with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF.
+- Rust, static musl builds for x86_64 and aarch64 (`x86_64-unknown-linux-musl`,
+  `aarch64-unknown-linux-musl`; aarch64 links with Rust's bundled musl CRT and rust-lld, no C cross
+  toolchain). The app bundles both as `resources/server/<arch>/strata` and picks one from
+  `uname -m`. Talks only over stdin/stdout with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF.
 - Process shows as `strata serve`. Installed at `~/.strata/bin/<version>/strata`.
 - Reads (graph/log, refs, commit detail, search) with `gix`, kept in memory.
   Graph lane layout is computed on the server; the app only draws.
@@ -30,6 +32,50 @@ scripts/          build helpers (server musl build runs inside WSL)
 - Watcher: inotify (`notify` crate) on the work tree + `.git`, debounced ~150 ms,
   ignoring `.git/objects` churn and gitignored dirs where cheap. Falls back to
   polling `.git/index`/`HEAD`/refs mtimes when inotify watches run out.
+
+### Interactive rebase (protocol)
+
+- `RebasePlan { onto }` → `RebasePlan { ontoSha, headSha, branch, commits: [PlanCommit { sha, short,
+  summary, author, time }] }`: the commits of `onto..HEAD`, oldest first, as `git rebase -i` lists
+  them (merges and commits already in `onto` by patch left out). BadRequest when HEAD is detached
+  or the range has merge commits (`--rebase-merges` is not offered; flattening merges silently is
+  worse than refusing).
+- `RebaseInteractive { onto, steps: [RebaseStep { sha, action: pick|reword|squash|fixup|drop,
+  message? }] }` → `Done`, streaming `Progress`. Steps name every planned commit once, in the new
+  order (else Conflict: reload the plan). The first non-drop step cannot be squash/fixup; reword
+  needs a message; squash takes an optional one (the last given in a squash run wins; none = git's
+  combined text with its comment lines stripped); other actions refuse a message.
+- How: git runs with `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` set to this binary
+  (`strata __rebase-todo|__rebase-editor <state dir> <file>`, both paths sh-quoted) and
+  `commit.cleanup=whitespace`, so supplied messages are kept verbatim (lines starting with `#`
+  included). The todo and messages live in `<git dir>/strata-rebase/`; the editor picks the message
+  by the step git is committing (last line of `rebase-merge/done`). Commits that become empty
+  are dropped (`--empty=drop`, git ≥ 2.26).
+- Conflicts: Conflict, the rebase stays in progress. `Operation` continue/skip keep supplying the
+  remaining messages (only when the state's recorded HEAD matches `rebase-merge/orig-head`); the
+  state directory is removed once no rebase is in progress.
+
+### Undo / redo (protocol)
+
+- `UndoInfo` → `Undo { undo: UndoEntry?, redo: UndoEntry? }`, where `UndoEntry { id, label, kind,
+  time, detail?, blocked? }`. `kind`: commit, amend, checkout, createBranch, deleteBranch,
+  renameBranch, reset, merge, cherryPick, revert, rebase, interactiveRebase, stashDrop, createTag,
+  deleteTag. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
+  The UI re-asks after each mutation and on `RefsChanged`.
+- `Undo { id }` / `Redo { id }` → `Done`. `id` must be the top entry (else Conflict).
+- Journal: per repository, in memory and in `<git dir>/strata-undo.json` (survives reconnects),
+  50 entries per stack; a new journaled operation clears redo. Each entry stores before/after
+  states and every step re-checks them first (HEAD branch and commit, ref values via
+  `update-ref <new> <old>`), so changes made in a terminal never get clobbered: the entry is
+  refused until the state matches again. Refused while a merge/rebase/… is in progress.
+- What undo does: commit/amend → move the branch back (`reset --soft`, changes stay staged; a root
+  commit goes back to an unborn branch); reset → back with the same mode (hard → `--keep`);
+  merge/cherry-pick/revert/rebase/interactive rebase → `reset --keep` to the old commit, only on a
+  clean work tree (untracked files allowed); checkout → switch back (and delete a tracking branch
+  it created); create/delete/rename branch (upstream config restored); tag create/delete
+  (annotated tag objects restored); stash drop → `stash store` again (as stash@{0}).
+  Merge-likes stopped on conflicts become entries when `Operation` (or a commit) finishes them.
+- Not journaled: discard, push, fetch, pull, staging, stash save/apply/pop/clear, remotes.
 
 ## Connection (app backend)
 
@@ -133,4 +179,8 @@ conflict editor, blame, submodules/LFS, agentless mode, macOS/Linux clients.
 
 WSL Ubuntu 24.04 on this PC runs sshd on port 2222 with user `dev` (key auth with the
 Windows `~/.ssh/id_ed25519`). Target: `dev@localhost:2222`. WSL has Rust + musl for
-building the server: `wsl -d Ubuntu-24.04 -u root -- bash -lc 'cd /mnt/c/Workspace/ssh-git-gui && CARGO_TARGET_DIR=/root/strata-target ~/.cargo/bin/cargo build -p strata-server --release --target x86_64-unknown-linux-musl'`.
+building the server: `scripts/build-server.sh [--arch x86_64|aarch64|all]` runs
+`cargo build -p strata-server --release --target <arch>-unknown-linux-musl` in WSL with
+`CARGO_TARGET_DIR=/root/strata-target` (aarch64 with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`).
+WSL also has `qemu-user-static` with binfmt, so the aarch64 binary runs directly; tests:
+`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static cargo test -p strata-server --target aarch64-unknown-linux-musl`.

@@ -382,10 +382,7 @@ pub fn start(cfg: Config, on_change: impl Fn(Change) + Send + 'static) -> Watch 
             let (s, p) = (stop.clone(), polling.clone());
             std::thread::Builder::new()
                 .name("poll".into())
-                .spawn(move || {
-                    on_change(Change::Degraded(reason));
-                    poll_loop(cfg, s, p, on_change)
-                })
+                .spawn(move || poll_loop(cfg, s, p, on_change, Some(reason)))
                 .expect("spawn poll thread");
             Watch { stop, polling }
         }
@@ -449,8 +446,7 @@ fn event_loop(
                     count = a.count;
                     if let Err(reason) = res {
                         drop(w);
-                        on_change(Change::Degraded(reason));
-                        return poll_loop(cfg, stop, polling, on_change);
+                        return poll_loop(cfg, stop, polling, on_change, Some(reason));
                     }
                     new_dirs.clear();
                 }
@@ -473,8 +469,7 @@ fn event_loop(
                     count = a.count;
                     if let Err(reason) = res {
                         drop(w);
-                        on_change(Change::Degraded(reason));
-                        return poll_loop(cfg, stop, polling, on_change);
+                        return poll_loop(cfg, stop, polling, on_change, Some(reason));
                     }
                 }
             }
@@ -482,8 +477,7 @@ fn event_loop(
                 log!("watch error: {e}");
                 if let AddError::Fatal(reason) = classify_notify_error(e) {
                     drop(w);
-                    on_change(Change::Degraded(reason));
-                    return poll_loop(cfg, stop, polling, on_change);
+                    return poll_loop(cfg, stop, polling, on_change, Some(reason));
                 }
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -670,11 +664,15 @@ fn probe_diff(a: &HashMap<String, u64>, b: &HashMap<String, u64>) -> Vec<String>
     paths
 }
 
+/// Polls until stopped. `notice` (why the watcher gave up) is announced as
+/// `Degraded` only once the baseline is taken, so a change made right after
+/// the notice is always seen as a change, never folded into the baseline.
 fn poll_loop(
     cfg: Config,
     stop: Arc<AtomicBool>,
     polling: Arc<AtomicBool>,
     on_change: impl Fn(Change),
+    notice: Option<String>,
 ) {
     polling.store(true, Ordering::SeqCst);
     let mut prev = poll_snapshot(&cfg);
@@ -693,6 +691,9 @@ fn poll_loop(
     } else {
         probe(&cfg.root)
     };
+    if let Some(reason) = notice {
+        on_change(Change::Degraded(reason));
+    }
     let mut next_probe = Instant::now() + probe_every;
     loop {
         let until = Instant::now() + POLL_EVERY;
@@ -1028,6 +1029,8 @@ mod tests {
             let _ = tx.send(c);
         });
         assert_eq!(w.mode(), "poll");
+        // the ready point: Degraded is sent only after polling took its
+        // baseline, so every change below is seen as a change
         let c = expect(&rx, "degraded", |c| matches!(c, Change::Degraded(_)));
         assert!(matches!(c, Change::Degraded(r) if r.contains("limit")));
 

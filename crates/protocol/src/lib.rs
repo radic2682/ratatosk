@@ -255,6 +255,26 @@ pub enum Request {
     Rebase {
         onto: String,
     },
+    /// What an interactive rebase of the current branch onto `onto` would
+    /// replay: the commits of `onto..HEAD`, oldest first, as `git rebase -i`
+    /// lists them (merge commits and commits already in `onto` by patch are
+    /// left out). Refused with BadRequest when HEAD is detached or the range
+    /// contains merges: `--rebase-merges` is not offered, and flattening
+    /// merges silently would rewrite history the user did not ask about.
+    RebasePlan {
+        onto: String,
+    },
+    /// Runs `git rebase -i <onto>` with `steps` as the todo list; no editor
+    /// ever opens. `steps` must name every commit of the current
+    /// `RebasePlan` exactly once, in the new order (else Conflict: the plan
+    /// moved on). The first step that is not `drop` cannot be `squash` or
+    /// `fixup`. Streams progress. Stops with Conflict on conflicts, leaving
+    /// the rebase in progress; `Operation` continue/skip/abort finish it and
+    /// keep applying the remaining reword/squash messages.
+    RebaseInteractive {
+        onto: String,
+        steps: Vec<RebaseStep>,
+    },
     CreateTag {
         name: String,
         target: String,
@@ -373,6 +393,107 @@ pub enum Request {
         #[serde(default)]
         sha: Option<String>,
     },
+    /// The entries `Undo` and `Redo` would act on next (answered with
+    /// `Response::Undo`). Ask again after every mutation and `RefsChanged`.
+    UndoInfo,
+    /// Reverses the newest undoable operation made through Strata. `id` must
+    /// be the current undo entry's id, else Conflict. Refused with Conflict
+    /// when the repository moved on in a way undoing would clobber (HEAD or
+    /// the ref changed since, a dirty work tree for history-moving undos, an
+    /// operation in progress).
+    Undo {
+        id: u64,
+    },
+    /// Re-applies the newest undone entry; same rules as `Undo`.
+    Redo {
+        id: u64,
+    },
+}
+
+/// One line of an interactive rebase todo list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RebaseStep {
+    /// Full commit id from `RebasePlan`.
+    pub sha: String,
+    pub action: RebaseAction,
+    /// `reword`: the new message (required). `squash`: the message of the
+    /// combined commit (optional; the last squash of a run that has one wins;
+    /// none = git's combined default). Refused on other actions.
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RebaseAction {
+    Pick,
+    /// Pick with a new message.
+    Reword,
+    /// Meld into the previous commit, combining the messages.
+    Squash,
+    /// Meld into the previous commit, keeping only the previous message.
+    Fixup,
+    Drop,
+}
+
+/// A commit of a `RebasePlan`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanCommit {
+    pub sha: String,
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    /// Unix seconds (author time).
+    pub time: i64,
+}
+
+/// One entry of the undo (or redo) history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoEntry {
+    /// Echo it in `Undo`/`Redo`.
+    pub id: u64,
+    /// Short English description ("Commit", "Create branch feature"), for
+    /// logs; the UI builds its own text from `kind` and `detail`.
+    pub label: String,
+    pub kind: UndoKind,
+    /// Unix seconds when the operation was made.
+    pub time: i64,
+    /// Branch or tag name, commit summary, or target the operation was about.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// Why undoing (or redoing) it right now would be refused, from a cheap
+    /// check of refs and HEAD; None = it looks possible. A dirty work tree is
+    /// only checked by the `Undo`/`Redo` request itself.
+    #[serde(default)]
+    pub blocked: Option<String>,
+}
+
+/// What an undo entry reverses.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum UndoKind {
+    /// Undo moves the branch back, keeping the commit's changes staged.
+    Commit,
+    /// Undo restores the commit as it was before the amend (changes staged).
+    Amend,
+    /// Undo switches back (a local branch created for a remote one is deleted).
+    Checkout,
+    CreateBranch,
+    DeleteBranch,
+    RenameBranch,
+    Reset,
+    Merge,
+    CherryPick,
+    Revert,
+    Rebase,
+    InteractiveRebase,
+    /// Undo stores the dropped stash again (as stash@{0}).
+    StashDrop,
+    CreateTag,
+    DeleteTag,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -515,6 +636,21 @@ pub enum Response {
     },
     Repos {
         paths: Vec<String>,
+    },
+    /// Answer to `RebasePlan`.
+    RebasePlan {
+        /// `onto`, resolved to a commit id.
+        onto_sha: String,
+        head_sha: String,
+        /// The branch being rebased (short name).
+        branch: String,
+        /// Oldest first, as a todo list.
+        commits: Vec<PlanCommit>,
+    },
+    /// Answer to `UndoInfo`: the entries `Undo`/`Redo` would act on next.
+    Undo {
+        undo: Option<UndoEntry>,
+        redo: Option<UndoEntry>,
     },
     /// Mutations answer with this; the frontend refreshes from events.
     Done {
@@ -875,6 +1011,49 @@ mod tests {
         let v: serde_json::Value = serde_json::to_value(&r).unwrap();
         assert_eq!(v["result"]["type"], "ok");
         assert_eq!(v["result"]["value"]["type"], "pong");
+    }
+
+    #[test]
+    fn rebase_and_undo_shapes() {
+        let v: serde_json::Value = serde_json::to_value(Request::RebaseInteractive {
+            onto: "main".into(),
+            steps: vec![RebaseStep {
+                sha: "abc".into(),
+                action: RebaseAction::Reword,
+                message: Some("m".into()),
+            }],
+        })
+        .unwrap();
+        assert_eq!(v["type"], "rebaseInteractive");
+        assert_eq!(v["steps"][0]["action"], "reword");
+        // message may be left out
+        let s: RebaseStep = serde_json::from_str(r#"{"sha":"a","action":"fixup"}"#).unwrap();
+        assert_eq!(s.message, None);
+        let v = serde_json::to_value(Request::Undo { id: 3 }).unwrap();
+        assert_eq!(v, serde_json::json!({"type": "undo", "id": 3}));
+        let v = serde_json::to_value(Response::Undo {
+            undo: Some(UndoEntry {
+                id: 1,
+                label: "Commit".into(),
+                kind: UndoKind::StashDrop,
+                time: 5,
+                detail: None,
+                blocked: None,
+            }),
+            redo: None,
+        })
+        .unwrap();
+        assert_eq!(v["type"], "undo");
+        assert_eq!(v["undo"]["kind"], "stashDrop");
+        assert!(v["redo"].is_null());
+        let v = serde_json::to_value(Response::RebasePlan {
+            onto_sha: "o".into(),
+            head_sha: "h".into(),
+            branch: "b".into(),
+            commits: vec![],
+        })
+        .unwrap();
+        assert_eq!(v["ontoSha"], "o");
     }
 
     #[test]

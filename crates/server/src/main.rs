@@ -8,9 +8,11 @@ mod git;
 mod graph;
 mod inspect;
 mod ops;
+mod rebase_i;
 mod repo;
 mod server;
 mod status;
+mod undo;
 mod watch;
 
 use std::io::{BufReader, BufWriter, Write};
@@ -50,6 +52,22 @@ fn main() {
             println!("strata {VERSION} (protocol {PROTOCOL_VERSION})")
         }
         Some("--help" | "-h" | "help") => println!("{USAGE}"),
+        // git runs these as its editors during an interactive rebase
+        Some(which @ ("__rebase-todo" | "__rebase-editor")) if args.len() == 3 => {
+            let (dir, file) = (
+                std::path::Path::new(&args[1]),
+                std::path::Path::new(&args[2]),
+            );
+            let r = if which == "__rebase-todo" {
+                rebase_i::todo_editor(dir, file)
+            } else {
+                rebase_i::message_editor(dir, file)
+            };
+            if let Err(e) = r {
+                eprintln!("strata: {e}");
+                std::process::exit(1);
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             std::process::exit(2);

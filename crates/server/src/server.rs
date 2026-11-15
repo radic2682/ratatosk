@@ -15,7 +15,7 @@ use crate::git::{self, Output, Procs};
 use crate::ops::{self, conflict_or_failure, summary};
 use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot, Store};
 use crate::watch::{self, Change, Watch};
-use crate::{fsops, inspect, log, status};
+use crate::{fsops, inspect, log, rebase_i, status, undo};
 
 /// A commit runs hooks and maybe a signing program; one that waits for input
 /// nobody can give must not hold the repository forever.
@@ -39,6 +39,8 @@ pub struct OpenRepo {
     /// Held for every mutating request, so two writes never race for
     /// `index.lock` (or interleave a diff with the apply that uses it).
     writing: Mutex<()>,
+    /// Undo/redo history of operations made through Strata.
+    undo: Mutex<undo::Journal>,
     watch: Mutex<Option<Watch>>,
     closed: AtomicBool,
 }
@@ -165,6 +167,8 @@ fn is_read(req: &Request) -> bool {
             | R::Blame { .. }
             | R::Blob { .. }
             | R::CommitTemplate
+            | R::RebasePlan { .. }
+            | R::UndoInfo
     )
 }
 
@@ -359,6 +363,21 @@ impl Server {
             R::CommitTemplate => Response::Template {
                 text: inspect::commit_template(&self.repo()?.loc.root)?,
             },
+            R::RebasePlan { onto } => {
+                let r = self.repo()?;
+                let p = rebase_i::plan_for(r.need_worktree()?, &onto)?;
+                Response::RebasePlan {
+                    onto_sha: p.onto_sha,
+                    head_sha: p.head_sha,
+                    branch: p.branch,
+                    commits: p.commits,
+                }
+            }
+            R::UndoInfo => {
+                let r = self.repo()?;
+                let (undo, redo) = undo::info(&r.undo, r.need_worktree()?, &r.loc.git_dir);
+                Response::Undo { undo, redo }
+            }
             other => unreachable!("not a read request: {other:?}"),
         })
     }
@@ -400,6 +419,7 @@ impl Server {
         let w = watch_thread
             .join()
             .map_err(|_| git::internal("watcher setup panicked"))?;
+        let journal = undo::Journal::load(&loc.git_dir);
         let open = Arc::new(OpenRepo {
             loc,
             out: self.out.clone(),
@@ -407,6 +427,7 @@ impl Server {
             graph: RwLock::new(Arc::new(g)),
             filter: Mutex::new(filter),
             writing: Mutex::new(()),
+            undo: journal,
             watch: Mutex::new(Some(w)),
             closed: AtomicBool::new(false),
         });
@@ -440,7 +461,9 @@ impl Server {
         } else {
             Some(r.writing.lock().unwrap())
         };
+        let prep = undo::prepare(&root, &req);
         let result = self.run_mutation(id, &r, &root, req);
+        undo::finish(&r.undo, &root, &r.loc.git_dir, prep, &result);
         // Refs may have moved even when the command failed (a pull that
         // fetched and then hit a conflict); the graph should show that.
         if let Err(e) = r.refresh(false) {
@@ -680,7 +703,12 @@ impl Server {
             R::Revert { sha } => ops::pick(root, git_dir, &sha, true, &stream),
             R::Reset { target, mode } => ops::reset(root, &target, mode),
             R::Rebase { onto } => ops::rebase(root, git_dir, &onto, &stream),
-            R::Operation { action } => ops::operation(root, git_dir, action),
+            R::Operation { action } => rebase_i::operation(root, git_dir, action),
+            R::RebaseInteractive { onto, steps } => {
+                rebase_i::run(root, git_dir, &onto, &steps, &stream)
+            }
+            R::Undo { id } => undo::undo(&r.undo, root, git_dir, id),
+            R::Redo { id } => undo::redo(&r.undo, root, git_dir, id),
             R::ResolveConflict { path, side } => ops::resolve_conflict(root, &path, side),
             R::CreateTag {
                 name,
