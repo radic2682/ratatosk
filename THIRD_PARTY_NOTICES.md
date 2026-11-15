@@ -10,9 +10,9 @@ Do not edit it by hand; run the script again after changing dependencies.
 ## Contents
 
 - Strata server (`strata`, runs on SSH hosts): 130 packages
-- Strata desktop app: Rust: 236 packages
-- Strata desktop app: JavaScript: 7 packages
-- License texts: 38
+- Strata desktop app: Rust: 279 packages
+- Strata desktop app: JavaScript: 14 packages
+- License texts: 48
 
 ## Strata server (`strata`, runs on SSH hosts)
 
@@ -228,6 +228,14 @@ Rust crates linked into the Windows app.
 - fdeflate 0.3.7 (https://github.com/image-rs/fdeflate)
 - flate2 1.1.11 (https://github.com/rust-lang/flate2-rs)
 - form_urlencoded 1.2.2 (https://github.com/servo/rust-url)
+- futures-channel 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-core 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-io 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-macro 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-sink 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-task 0.3.34 (https://github.com/rust-lang/futures-rs)
+- futures-util 0.3.34 (https://github.com/rust-lang/futures-rs)
+- getrandom 0.2.17 (https://github.com/rust-random/getrandom)
 - getrandom 0.3.4 (https://github.com/rust-random/getrandom)
 - getrandom 0.4.3 (https://github.com/rust-random/getrandom)
 - glob 0.3.4 (https://github.com/rust-lang/glob)
@@ -237,7 +245,9 @@ Rust crates linked into the Windows app.
 - hex 0.4.3 (https://github.com/KokaKiwi/rust-hex)
 - html5ever 0.39.0 (https://github.com/servo/html5ever)
 - http 1.5.0 (https://github.com/hyperium/http)
+- httparse 1.10.1 (https://github.com/seanmonstar/httparse)
 - idna 1.1.0 (https://github.com/servo/rust-url/)
+- ipnet 2.12.2 (https://github.com/krisprice/ipnet)
 - itoa 1.0.19 (https://github.com/dtolnay/itoa)
 - jsonptr 0.7.1 (https://github.com/chanced/jsonptr)
 - keyboard-types 0.8.3 (https://github.com/rust-windowing/keyboard-types)
@@ -261,6 +271,9 @@ Rust crates linked into the Windows app.
 - regex 1.13.1 (https://github.com/rust-lang/regex)
 - regex-automata 0.4.18 (https://github.com/rust-lang/regex)
 - regex-syntax 0.8.11 (https://github.com/rust-lang/regex)
+- reqwest 0.13.5 (https://github.com/seanmonstar/reqwest)
+- rustls-pki-types 1.16.0 (https://github.com/rustls/pki-types)
+- rustls-platform-verifier 0.7.1 (https://github.com/rustls/rustls-platform-verifier)
 - scopeguard 1.2.0 (https://github.com/bluss/scopeguard)
 - semver 1.0.28 (https://github.com/dtolnay/semver)
 - serde 1.0.229 (https://github.com/serde-rs/serde)
@@ -285,17 +298,20 @@ Rust crates linked into the Windows app.
 - string_cache 0.9.0 (https://github.com/servo/string-cache)
 - syn 2.0.119 (https://github.com/dtolnay/syn)
 - syn 3.0.10 (https://github.com/dtolnay/syn)
+- tempfile 3.27.0 (https://github.com/Stebalien/tempfile)
 - tendril 0.5.1 (https://github.com/servo/html5ever)
 - thiserror 2.0.21 (https://github.com/dtolnay/thiserror)
 - thiserror-impl 2.0.21 (https://github.com/dtolnay/thiserror)
 - time 0.3.55 (https://github.com/time-rs/time)
 - time-core 0.1.9 (https://github.com/time-rs/time)
 - time-macros 0.2.32 (https://github.com/time-rs/time)
+- tokio-rustls 0.26.6 (https://github.com/rustls/tokio-rustls)
 - toml 1.2.1+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_datetime 1.1.3+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_parser 1.1.5+spec-1.1.0 (https://github.com/toml-rs/toml)
 - toml_writer 1.2.0+spec-1.1.0 (https://github.com/toml-rs/toml)
 - tray-icon 0.25.1 (https://github.com/tauri-apps/tray-icon)
+- typed-path 0.13.0 (https://github.com/chipsenkbeil/typed-path)
 - typeid 1.0.3 (https://github.com/dtolnay/typeid)
 - typenum 1.20.1 (https://github.com/paholg/typenum)
 - unicode-segmentation 1.13.3 (https://github.com/unicode-rs/unicode-segmentation)
@@ -311,6 +327,7 @@ Rust crates linked into the Windows app.
 - windows-interface 0.59.3 (https://github.com/microsoft/windows-rs)
 - windows-link 0.2.1 (https://github.com/microsoft/windows-rs)
 - windows-numerics 0.3.1 (https://github.com/microsoft/windows-rs)
+- windows-registry 0.6.1 (https://github.com/microsoft/windows-rs)
 - windows-result 0.4.1 (https://github.com/microsoft/windows-rs)
 - windows-strings 0.5.1 (https://github.com/microsoft/windows-rs)
 - windows-sys 0.59.0 (https://github.com/microsoft/windows-rs)
@@ -332,8 +349,13 @@ Rust crates linked into the Windows app.
 - dom_query 0.28.0 (https://github.com/niklak/dom_query)
 - fern 0.7.1 (https://github.com/daboross/fern)
 - generic-array 0.14.7 (https://github.com/fizyk20/generic-array.git)
+- http-body 1.1.0 (https://github.com/hyperium/http-body)
+- http-body-util 0.1.5 (https://github.com/hyperium/http-body)
+- hyper 1.12.0 (https://github.com/hyperium/hyper)
+- hyper-util 0.1.21 (https://github.com/hyperium/hyper-util)
 - ico 0.6.0 (https://github.com/mdsteele/rust-ico)
 - infer 0.22.0 (https://github.com/bojand/infer)
+- minisign-verify 0.3.0 (https://github.com/jedisct1/rust-minisign-verify)
 - mio 1.2.5 (https://github.com/tokio-rs/mio)
 - new_debug_unreachable 1.0.6 (https://github.com/mbrubeck/rust-debug-unreachable)
 - open 5.4.5 (https://github.com/Byron/open-rs)
@@ -349,22 +371,32 @@ Rust crates linked into the Windows app.
 - schemars 1.2.3 (https://github.com/GREsau/schemars)
 - schemars_derive 0.8.22 (https://github.com/GREsau/schemars)
 - simd-adler32 0.3.10 (https://github.com/mcountryman/simd-adler32)
+- slab 0.4.12 (https://github.com/tokio-rs/slab)
 - strsim 0.11.1 (https://github.com/rapidfuzz/strsim-rs)
 - synstructure 0.14.0 (https://github.com/mystor/synstructure)
 - tokio 1.54.1 (https://github.com/tokio-rs/tokio)
 - tokio-macros 2.7.2 (https://github.com/tokio-rs/tokio)
+- tokio-util 0.7.20 (https://github.com/tokio-rs/tokio)
+- tower 0.5.3 (https://github.com/tower-rs/tower)
+- tower-http 0.6.11 (https://github.com/tower-rs/tower-http)
+- tower-layer 0.3.3 (https://github.com/tower-rs/tower)
+- tower-service 0.3.3 (https://github.com/tower-rs/tower)
 - tracing 0.1.44 (https://github.com/tokio-rs/tracing)
 - tracing-attributes 0.1.31 (https://github.com/tokio-rs/tracing)
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
+- try-lock 0.2.5 (https://github.com/seanmonstar/try-lock)
 - urlpattern 0.6.0 (https://github.com/denoland/rust-urlpattern)
+- want 0.3.2 (https://github.com/seanmonstar/want)
 - webview2-com 0.39.1 (https://github.com/wravery/webview2-rs)
 - webview2-com-macros 0.8.1 (https://github.com/wravery/webview2-rs)
 - webview2-com-sys 0.39.1 (https://github.com/wravery/webview2-rs)
 - winnow 1.0.5 (https://github.com/winnow-rs/winnow)
+- zip 9.5.1 (https://github.com/zip-rs/zip2)
 - zmij 1.0.23 (https://github.com/dtolnay/zmij)
 
 ### Apache-2.0 OR MIT
 
+- atomic-waker 1.1.2 (https://github.com/smol-rs/atomic-waker)
 - bit-set 0.8.0 (https://github.com/contain-rs/bit-set)
 - bit-vec 0.8.0 (https://github.com/contain-rs/bit-vec)
 - ctor 1.0.14 (https://github.com/mmastrac/linktime)
@@ -382,6 +414,7 @@ Rust crates linked into the Windows app.
 - tauri-plugin-log 2.10.2 (https://github.com/tauri-apps/plugins-workspace)
 - tauri-plugin-opener 2.7.3 (https://github.com/tauri-apps/plugins-workspace)
 - tauri-plugin-single-instance 2.5.5 (https://github.com/tauri-apps/plugins-workspace)
+- tauri-plugin-updater 2.14.1 (https://github.com/tauri-apps/plugins-workspace)
 - tauri-plugin-window-state 2.5.0 (https://github.com/tauri-apps/plugins-workspace)
 - tauri-runtime 2.12.2 (https://github.com/tauri-apps/tauri)
 - tauri-runtime-wry 2.12.3 (https://github.com/tauri-apps/tauri)
@@ -391,6 +424,8 @@ Rust crates linked into the Windows app.
 - uuid 1.29.2 (https://github.com/uuid-rs/uuid)
 - window-vibrancy 0.8.1 (https://github.com/tauri-apps/tauri-plugin-vibrancy)
 - wry 0.57.2 (https://github.com/tauri-apps/wry)
+- zeroize 1.9.1 (https://github.com/RustCrypto/utils)
+- zeroize_derive 1.5.0 (https://github.com/RustCrypto/utils)
 
 ### Unicode-3.0
 
@@ -433,16 +468,37 @@ Rust crates linked into the Windows app.
 - option-ext 0.2.0 (https://github.com/soc/option-ext.git)
 - selectors 0.38.0 (https://github.com/servo/stylo)
 
+### BSD-3-Clause
+
+- alloc-no-stdlib 3.0.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
+- alloc-stdlib 0.3.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
+- subtle 2.6.1 (https://github.com/dalek-cryptography/subtle)
+
 ### MIT/Apache-2.0
 
 - bs58 0.5.1 (https://github.com/Nullus157/bs58-rs)
 - ident_case 1.0.1 (https://github.com/TedDriggs/ident_case)
 - json-patch 4.2.0 (https://github.com/idubrov/json-patch)
 
-### BSD-3-Clause
+### Apache-2.0
 
-- alloc-no-stdlib 3.0.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
-- alloc-stdlib 0.3.0 (https://github.com/dropbox/rust-alloc-no-stdlib)
+- sync_wrapper 1.0.2 (https://github.com/Actyx/sync_wrapper)
+- tao 0.37.2 (https://github.com/tauri-apps/tao)
+
+### Apache-2.0 OR ISC OR MIT
+
+- hyper-rustls 0.27.10 (https://github.com/rustls/hyper-rustls)
+- rustls 0.23.46 (https://github.com/rustls/rustls)
+
+### CC0-1.0 OR MIT-0 OR Apache-2.0
+
+- constant_time_eq 0.6.1 (https://codeberg.org/cesarb/constant_time_eq)
+- dunce 1.0.5 (https://gitlab.com/kornelski/dunce)
+
+### ISC
+
+- rustls-webpki 0.103.17 (https://github.com/rustls/webpki)
+- untrusted 0.9.0 (https://github.com/briansmith/untrusted)
 
 ### MIT OR Zlib OR Apache-2.0
 
@@ -467,13 +523,13 @@ Rust crates linked into the Windows app.
 
 - adler2 2.0.1 (https://github.com/oyvindln/adler2)
 
-### Apache-2.0
-
-- tao 0.37.2 (https://github.com/tauri-apps/tao)
-
 ### Apache-2.0 / MIT
 
 - fnv 1.0.7 (https://github.com/servo/rust-fnv)
+
+### Apache-2.0 AND ISC
+
+- ring 0.17.14 (https://github.com/briansmith/ring)
 
 ### Apache-2.0 AND MIT
 
@@ -486,10 +542,6 @@ Rust crates linked into the Windows app.
 ### BSD-3-Clause/MIT
 
 - brotli-decompressor 6.3.1 (https://github.com/dropbox/rust-brotli-decompressor)
-
-### CC0-1.0 OR MIT-0 OR Apache-2.0
-
-- dunce 1.0.5 (https://gitlab.com/kornelski/dunce)
 
 ### MIT OR Apache-2.0 OR Zlib
 
@@ -505,9 +557,19 @@ Production npm packages bundled into the app frontend (fonts included).
 
 ### MIT
 
+- @types/hast 3.0.5 (https://github.com/DefinitelyTyped/DefinitelyTyped)
+- @types/unist 3.0.3 (https://github.com/DefinitelyTyped/DefinitelyTyped)
+- dequal 2.0.3 (lukeed/dequal)
+- devlop 1.1.0 (wooorm/devlop)
+- lowlight 3.3.0 (wooorm/lowlight)
 - react 19.3.1 (https://github.com/react/react)
 - react-dom 19.3.1 (https://github.com/react/react)
 - scheduler 0.28.0 (https://github.com/react/react)
+
+### BSD-3-Clause
+
+- highlight.js 11.11.2 (https://github.com/highlightjs/highlight.js)
+- highlight.js 11.12.0 (https://github.com/highlightjs/highlight.js)
 
 ### Apache-2.0 OR MIT
 
@@ -538,6 +600,7 @@ Used by:
 - @tauri-apps/plugin-opener 2.7.3 (standard text)
 - allocator-api2 0.2.21
 - anyhow 1.0.104
+- constant_time_eq 0.6.1
 - defmt 0.3.101 (standard text)
 - dtoa 1.0.11
 - dyn-clone 1.0.20
@@ -612,12 +675,14 @@ Used by:
 - simdutf8 0.1.5
 - syn 2.0.119
 - syn 3.0.10
+- sync_wrapper 1.0.2
 - tauri 2.12.5
 - tauri-codegen 2.7.4
 - tauri-macros 2.7.4
 - tauri-plugin-log 2.10.2
 - tauri-plugin-opener 2.7.3
 - tauri-plugin-single-instance 2.5.5
+- tauri-plugin-updater 2.14.1
 - tauri-plugin-window-state 2.5.0
 - tauri-runtime 2.12.2
 - tauri-runtime-wry 2.12.3
@@ -627,6 +692,7 @@ Used by:
 - time 0.3.55
 - time-core 0.1.9
 - time-macros 0.2.32
+- typed-path 0.13.0
 - typeid 1.0.3
 - unicode-ident 1.0.27
 
@@ -815,6 +881,7 @@ Used by:
 
 - arc-swap 1.9.5
 - arrayvec 0.7.8
+- atomic-waker 1.1.2
 - base64 0.23.1
 - bit-set 0.8.0
 - bit-vec 0.8.0
@@ -853,6 +920,8 @@ Used by:
 - heapless 0.8.0
 - heck 0.5.0
 - html5ever 0.39.0
+- httparse 1.10.1
+- hyper-rustls 0.27.10
 - idna 1.1.0
 - idna_adapter 1.2.2
 - indexmap 1.9.3
@@ -875,6 +944,8 @@ Used by:
 - regex-automata 0.4.18
 - regex-syntax 0.8.11
 - rustix 1.1.6
+- rustls 0.23.46
+- rustls-platform-verifier 0.7.1
 - scopeguard 1.2.0
 - serde_with 3.24.0
 - serde_with_macros 3.24.0
@@ -901,6 +972,8 @@ Used by:
 - web_atoms 0.2.6
 - window-vibrancy 0.8.1
 - wry 0.57.2
+- zeroize 1.9.1
+- zeroize_derive 1.5.0
 
 ```text
 Apache License
@@ -1112,11 +1185,21 @@ Used by:
 
 - cookie 0.18.2: Copyright 2017 Sergio Benitez; Copyright 2014 Alex Chricton
 - deranged 0.5.9: Copyright 2024 Jacob Pratt et al.
+- futures-channel 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-core 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-io 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-macro 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-sink 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-task 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-util 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
 - http 1.5.0: Copyright 2017 http-rs authors
 - jsonptr 0.7.1: Copyright 2024 Chance Dinkins
 - memmap2 0.9.12: Copyright [2015] [Dan Burkert]
 - notify-types 2.3.0: Copyright 2023 Notify Contributors
 - powerfmt 0.2.1: Copyright 2023 Jacob Pratt et al.
+- reqwest 0.13.5: Copyright 2016 Sean McArthur
+- rustls-pki-types 1.16.0: Copyright 2023 Dirkjan Ochtman
+- tokio-rustls 0.26.6: Copyright 2017 quininer kel
 - typenum 1.20.1: Copyright 2014 Paho Lurie-Gregg
 - web-time 1.1.0: Copyright 2023 dAxpeDDa
 - windows 0.62.2: Copyright (c) Microsoft Corporation.
@@ -1128,6 +1211,7 @@ Used by:
 - windows-interface 0.59.3: Copyright (c) Microsoft Corporation.
 - windows-link 0.2.1: Copyright (c) Microsoft Corporation.
 - windows-numerics 0.3.1: Copyright (c) Microsoft Corporation.
+- windows-registry 0.6.1: Copyright (c) Microsoft Corporation.
 - windows-result 0.4.1: Copyright (c) Microsoft Corporation.
 - windows-strings 0.5.1: Copyright (c) Microsoft Corporation.
 - windows-sys 0.59.0: Copyright (c) Microsoft Corporation.
@@ -1771,6 +1855,7 @@ Apache License
 
 Used by:
 
+- getrandom 0.2.17
 - getrandom 0.3.4
 - getrandom 0.4.3
 - unicode-bom 2.0.3
@@ -2378,6 +2463,215 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
 Used by:
 
+- ipnet 2.12.2: Copyright 2017 Juniper Networks, Inc.
+- softbuffer 0.4.8: Copyright 2022 Kirill Chibisov
+
+```text
+Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "{}"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+```
+
+### 10. Apache-2.0
+
+Used by:
+
 - linux-raw-sys 0.12.1
 - rustix 1.1.6
 
@@ -2601,7 +2895,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-### 10. Apache-2.0
+### 11. Apache-2.0
 
 Used by:
 
@@ -2845,7 +3139,7 @@ limitations under the License.
 ~~~~
 ```
 
-### 11. Apache-2.0
+### 12. Apache-2.0
 
 Used by:
 
@@ -3444,11 +3738,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### 12. Apache-2.0
+### 13. Apache-2.0
 
 Used by:
 
-- softbuffer 0.4.8: Copyright 2022 Kirill Chibisov
+- ring 0.17.14: Copyright (c) 2009 The Go Authors. All rights reserved.; Copyright 2015 The Chromium Authors. All rights reserved.
 
 ```text
 Apache License
@@ -3631,13 +3925,15 @@ Apache License
    APPENDIX: How to apply the Apache License to your work.
 
       To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "{}"
+      boilerplate notice, with the fields enclosed by brackets "[]"
       replaced with your own identifying information. (Don't include
       the brackets!)  The text should be enclosed in the appropriate
       comment syntax for the file format. We also recommend that a
       file or class name and description of purpose be included on the
       same "printed page" as the copyright notice for easier
       identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.
@@ -3650,9 +3946,73 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Licenses for support code
+-------------------------
+
+Parts of the TLS test suite are under the Go license. This code is not included
+in BoringSSL (i.e. libcrypto and libssl) when compiled, however, so
+distributing code linked against BoringSSL does not trigger this license:
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+BoringSSL uses the Chromium test infrastructure to run a continuous build,
+trybots etc. The scripts which manage this, and the script for generating build
+metadata, are under the Chromium license. Distributing code linked against
+BoringSSL does not trigger this license.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 13. BSD-3-Clause
+### 14. BSD-3-Clause
 
 Used by:
 
@@ -3675,11 +4035,12 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 14. BSD-3-Clause
+### 15. BSD-3-Clause
 
 Used by:
 
 - encoding_rs 0.8.44: Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+- subtle 2.6.1: Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.; Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
 
 ```text
 Redistribution and use in source and binary forms, with or without
@@ -3708,10 +4069,49 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### 15. CC0-1.0
+### 16. BSD-3-Clause
 
 Used by:
 
+- highlight.js 11.11.2: Copyright (c) 2006, Ivan Sagalaev.
+- highlight.js 11.12.0: Copyright (c) 2006, Ivan Sagalaev.
+
+```text
+BSD 3-Clause License
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 17. CC0-1.0
+
+Used by:
+
+- constant_time_eq 0.6.1
 - dunce 1.0.5
 
 ```text
@@ -3838,7 +4238,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### 16. CC0-1.0
+### 18. CC0-1.0
 
 Used by:
 
@@ -3888,12 +4288,13 @@ For these and/or other purposes and motivations, and without any expectation of 
      d. Affirmer understands and acknowledges that Creative Commons is not a party to this document and has no duty or obligation with respect to this CC0 or use of the Work.
 ```
 
-### 17. ISC
+### 19. ISC
 
 Used by:
 
 - inotify 0.11.5: Copyright (c) Hanno Braun and contributors
 - inotify-sys 0.1.8: Copyright (c) Hanno Braun and contributors
+- ring 0.17.14: Copyright 2015-2025 Brian Smith.
 
 ```text
 Permission to use, copy, modify, and/or distribute this software for any purpose
@@ -3909,7 +4310,31 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### 18. ISC
+### 20. ISC
+
+Used by:
+
+- hyper-rustls 0.27.10: Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
+- rustls 0.23.46: Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
+
+```text
+ISC License (ISC)
+
+Permission to use, copy, modify, and/or distribute this software for
+any purpose with or without fee is hereby granted, provided that the
+above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
+ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+```
+
+### 21. ISC
 
 Used by:
 
@@ -3928,7 +4353,55 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### 19. License choice notice
+### 22. ISC
+
+Used by:
+
+- rustls-webpki 0.103.17: Copyright 2015 Brian Smith.
+
+```text
+Except as otherwise noted, this project is licensed under the following
+(ISC-style) terms:
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The files under third-party/chromium are licensed as described in
+third-party/chromium/LICENSE.
+```
+
+### 23. ISC
+
+Used by:
+
+- untrusted 0.9.0
+
+```text
+// Copyright 2015-2016 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
+// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
+### 24. License choice notice
 
 Used by:
 
@@ -3950,7 +4423,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-### 20. License choice notice
+### 25. License choice notice
 
 Used by:
 
@@ -3967,7 +4440,25 @@ This project is licensed under either of
 at your option.
 ```
 
-### 21. License choice notice
+### 26. License choice notice
+
+Used by:
+
+- ring 0.17.14
+
+```text
+*ring* uses an "ISC" license, like BoringSSL used to use, for new code
+files. See LICENSE-other-bits for the text of that license.
+
+See LICENSE-BoringSSL for code that was sourced from BoringSSL under the
+Apache 2.0 license. Some code that was sourced from BoringSSL under the ISC
+license. In each case, the license info is at the top of the file.
+
+See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
+for the license to code that was sourced from the once_cell project.
+```
+
+### 27. License choice notice
 
 Used by:
 
@@ -3980,7 +4471,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### 22. MIT
+### 28. MIT
 
 Used by:
 
@@ -3989,6 +4480,7 @@ Used by:
 - anyhow 1.0.104
 - arc-swap 1.9.5: Copyright (c) 2017 arc-swap developers
 - arrayvec 0.7.8: Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
+- atomic-waker 1.1.2
 - bit-set 0.8.0: Copyright (c) 2023 The Rust Project Developers
 - bit-vec 0.8.0: Copyright (c) 2023 The Rust Project Developers
 - bitflags 1.3.2: Copyright (c) 2014 The Rust Project Developers
@@ -4025,6 +4517,14 @@ Used by:
 - flate2 1.1.11: Copyright (c) 2014-2026 Alex Crichton
 - fnv 1.0.7: Copyright (c) 2017 Contributors
 - form_urlencoded 1.2.2: Copyright (c) 2013-2016 The rust-url developers
+- futures-channel 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-core 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-io 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-macro 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-sink 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-task 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- futures-util 0.3.34: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+- getrandom 0.2.17: Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - getrandom 0.3.4: Copyright (c) 2018-2025 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - getrandom 0.4.3: Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - gix 0.90.0
@@ -4082,10 +4582,17 @@ Used by:
 - hex 0.4.3: Copyright (c) 2013-2014 The Rust Project Developers.; Copyright (c) 2015-2020 The rust-hex Developers
 - html5ever 0.39.0: Copyright (c) 2014 The html5ever Project Developers
 - http 1.5.0: Copyright (c) 2017 http-rs authors
+- http-body 1.1.0: Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
+- http-body-util 0.1.5: Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
+- httparse 1.10.1: Copyright (c) 2015-2025 Sean McArthur
+- hyper 1.12.0: Copyright (c) 2014-2026 Sean McArthur
+- hyper-rustls 0.27.10: Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
+- hyper-util 0.1.21: Copyright (c) 2023-2025 Sean McArthur
 - idna 1.1.0: Copyright (c) 2013-2025 The rust-url developers
 - idna_adapter 1.2.2: Copyright (c) The rust-url developers
 - indexmap 1.9.3: Copyright (c) 2016--2017
 - indexmap 2.14.2: Copyright (c) 2016--2017
+- ipnet 2.12.2: Copyright 2017 Juniper Networks, Inc.
 - itoa 1.0.19
 - keyboard-types 0.8.3: Copyright (c) 2017 Pyfisch
 - libc 0.2.191: Copyright (c) The Rust Project Developers
@@ -4116,8 +4623,11 @@ Used by:
 - regex 1.13.1: Copyright (c) 2014 The Rust Project Developers
 - regex-automata 0.4.18: Copyright (c) 2014 The Rust Project Developers
 - regex-syntax 0.8.11: Copyright (c) 2014 The Rust Project Developers
+- reqwest 0.13.5: Copyright (c) 2016-2026 Sean McArthur
 - rustc-hash 2.1.3
 - rustix 1.1.6
+- rustls 0.23.46: Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
+- rustls-pki-types 1.16.0: Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 - rustversion 1.0.23
 - scopeguard 1.2.0: Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 - semver 1.0.28
@@ -4135,6 +4645,7 @@ Used by:
 - sha1dc 0.1.5: Copyright (c) 2017 Marc Stevens (Cryptology Group, Centrum Wiskunde & Informatica); Copyright (c) 2017 Dan Shumow (Microsoft Research); Copyright (c) 2026 Sam Reis
 - sha2 0.10.9: Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov
 - siphasher 1.0.4
+- slab 0.4.12: Copyright (c) 2019 Carl Lerche
 - smallvec 1.16.5: Copyright (c) 2018 The Servo Project Developers
 - socket2 0.6.5: Copyright (c) 2014 Alex Crichton
 - softbuffer 0.4.8: Copyright 2022 Kirill Chibisov
@@ -4151,21 +4662,31 @@ Used by:
 - time-core 0.1.9: Copyright (c) Jacob Pratt et al.
 - time-macros 0.2.32: Copyright (c) Jacob Pratt et al.
 - tinyvec 1.13.3
+- tokio-rustls 0.26.6: Copyright (c) 2017 quininer kel
 - toml 1.2.1+spec-1.1.0: Copyright (c) Individual contributors
 - toml_datetime 1.1.3+spec-1.1.0: Copyright (c) Individual contributors
 - toml_parser 1.1.5+spec-1.1.0: Copyright (c) Individual contributors
 - toml_writer 1.2.0+spec-1.1.0: Copyright (c) Individual contributors
+- tower 0.5.3: Copyright (c) 2019 Tower Contributors
+- tower-http 0.6.11: Copyright (c) 2019-2021 Tower Contributors
+- tower-layer 0.3.3: Copyright (c) 2019 Tower Contributors
+- tower-service 0.3.3: Copyright (c) 2019 Tower Contributors
 - tracing 0.1.44: Copyright (c) 2019 Tokio Contributors
 - tracing-attributes 0.1.31: Copyright (c) 2019 Tokio Contributors
 - tracing-core 0.1.36: Copyright (c) 2019 Tokio Contributors
+- try-lock 0.2.5: Copyright (c) 2018-2023 Sean McArthur; Copyright (c) 2016 Alex Crichton
+- typed-path 0.13.0
 - typeid 1.0.3
 - unicode-ident 1.0.27
 - unicode-normalization 0.1.26: Copyright (c) 2015 The Rust Project Developers
 - unicode-segmentation 1.13.3: Copyright (c) 2015 The Rust Project Developers
 - url 2.5.8: Copyright (c) 2013-2025 The rust-url developers
 - uuid 1.29.2: Copyright (c) 2014 The Rust Project Developers; Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
+- want 0.3.2: Copyright (c) 2018-2019 Sean McArthur
 - web_atoms 0.2.6: Copyright (c) 2014 The html5ever Project Developers
 - winnow 1.0.5
+- zeroize 1.9.1: Copyright (c) 2018-2026 The RustCrypto Project Developers
+- zeroize_derive 1.5.0: Copyright (c) 2019-2026 The RustCrypto Project Developers
 - zmij 1.0.23
 
 ```text
@@ -4194,7 +4715,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 23. MIT
+### 29. MIT
 
 Used by:
 
@@ -4221,6 +4742,7 @@ Used by:
 - raw-window-handle 0.6.2: Copyright (c) 2019 Osspial
 - react 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
 - react-dom 19.3.1: Copyright (c) Meta Platforms, Inc. and affiliates.
+- rustls-platform-verifier 0.7.1: Copyright (c) 2022 1Password
 - scheduler 0.28.0: Copyright (c) Meta Platforms, Inc. and affiliates.
 - schemars 0.8.22: Copyright (c) 2019 Graham Esau
 - schemars 0.9.0: Copyright (c) 2019 Graham Esau
@@ -4236,12 +4758,14 @@ Used by:
 - tauri-plugin-log 2.10.2: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-opener 2.7.3: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-single-instance 2.5.5: Copyright (c) 2017 - Present The Tauri Programme in the Commons Conservancy
+- tauri-plugin-updater 2.14.1: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-plugin-window-state 2.5.0: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-runtime 2.12.2: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-runtime-wry 2.12.3: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tauri-utils 2.10.2: Copyright (c) 2017 - Present Tauri Apps Contributors
 - tokio 1.54.1: Copyright (c) Tokio Contributors
 - tokio-macros 2.7.2: Copyright (c) 2019 Yoshua Wuyts; Copyright (c) Tokio Contributors
+- tokio-util 0.7.20: Copyright (c) Tokio Contributors
 - tray-icon 0.25.1: Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
 - urlpattern 0.6.0: Copyright (c) 2021 the Deno authors
 - web-time 1.1.0: Copyright (c) 2023 dAxpeDDa
@@ -4273,7 +4797,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 24. MIT
+### 30. MIT
 
 Used by:
 
@@ -4285,6 +4809,7 @@ Used by:
 - crossbeam-deque 0.8.8: Copyright (c) 2019 The Crossbeam Project Developers
 - crossbeam-epoch 0.9.21: Copyright (c) 2019 The Crossbeam Project Developers
 - crossbeam-utils 0.8.23: Copyright (c) 2019 The Crossbeam Project Developers
+- dequal 2.0.3: Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
 - derive_more 2.1.1: Copyright (c) 2016 Jelte Fennema
 - derive_more-impl 2.1.1: Copyright (c) 2016 Jelte Fennema
 - generic-array 0.14.7: Copyright (c) 2015 Bartłomiej Kamiński
@@ -4304,6 +4829,7 @@ Used by:
 - typenum 1.20.1: Copyright (c) 2014 Paho Lurie-Gregg
 - walkdir 2.5.0: Copyright (c) 2015 Andrew Gallant
 - winapi-util 0.1.11: Copyright (c) 2017 Andrew Gallant
+- zip 9.5.1: Copyright (c) 2014 Mathijs van de Nes
 
 ```text
 The MIT License (MIT)
@@ -4327,7 +4853,53 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### 25. MIT
+### 31. MIT
+
+Used by:
+
+- @types/hast 3.0.5: Copyright (c) Microsoft Corporation.
+- @types/unist 3.0.3: Copyright (c) Microsoft Corporation.
+- windows 0.62.2: Copyright (c) Microsoft Corporation.
+- windows_x86_64_msvc 0.52.6: Copyright (c) Microsoft Corporation.
+- windows-collections 0.3.2: Copyright (c) Microsoft Corporation.
+- windows-core 0.62.2: Copyright (c) Microsoft Corporation.
+- windows-future 0.3.2: Copyright (c) Microsoft Corporation.
+- windows-implement 0.60.2: Copyright (c) Microsoft Corporation.
+- windows-interface 0.59.3: Copyright (c) Microsoft Corporation.
+- windows-link 0.2.1: Copyright (c) Microsoft Corporation.
+- windows-numerics 0.3.1: Copyright (c) Microsoft Corporation.
+- windows-registry 0.6.1: Copyright (c) Microsoft Corporation.
+- windows-result 0.4.1: Copyright (c) Microsoft Corporation.
+- windows-strings 0.5.1: Copyright (c) Microsoft Corporation.
+- windows-sys 0.59.0: Copyright (c) Microsoft Corporation.
+- windows-sys 0.61.2: Copyright (c) Microsoft Corporation.
+- windows-targets 0.52.6: Copyright (c) Microsoft Corporation.
+- windows-threading 0.2.1: Copyright (c) Microsoft Corporation.
+- windows-version 0.1.7: Copyright (c) Microsoft Corporation.
+
+```text
+MIT License
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+```
+
+### 32. MIT
 
 Used by:
 
@@ -4397,50 +4969,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### 26. MIT
-
-Used by:
-
-- windows 0.62.2: Copyright (c) Microsoft Corporation.
-- windows_x86_64_msvc 0.52.6: Copyright (c) Microsoft Corporation.
-- windows-collections 0.3.2: Copyright (c) Microsoft Corporation.
-- windows-core 0.62.2: Copyright (c) Microsoft Corporation.
-- windows-future 0.3.2: Copyright (c) Microsoft Corporation.
-- windows-implement 0.60.2: Copyright (c) Microsoft Corporation.
-- windows-interface 0.59.3: Copyright (c) Microsoft Corporation.
-- windows-link 0.2.1: Copyright (c) Microsoft Corporation.
-- windows-numerics 0.3.1: Copyright (c) Microsoft Corporation.
-- windows-result 0.4.1: Copyright (c) Microsoft Corporation.
-- windows-strings 0.5.1: Copyright (c) Microsoft Corporation.
-- windows-sys 0.59.0: Copyright (c) Microsoft Corporation.
-- windows-sys 0.61.2: Copyright (c) Microsoft Corporation.
-- windows-targets 0.52.6: Copyright (c) Microsoft Corporation.
-- windows-threading 0.2.1: Copyright (c) Microsoft Corporation.
-- windows-version 0.1.7: Copyright (c) Microsoft Corporation.
-
-```text
-MIT License
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE
-```
-
-### 27. MIT
+### 33. MIT
 
 Used by:
 
@@ -4477,7 +5006,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 28. MIT
+### 34. MIT
+
+Used by:
+
+- devlop 1.1.0: Copyright (c) 2023 Titus Wormer <tituswormer@gmail.com>
+- lowlight 3.3.0: Copyright (c) Titus Wormer <tituswormer@gmail.com>
+
+```text
+(The MIT License)
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### 35. MIT
 
 Used by:
 
@@ -4510,7 +5069,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### 29. MIT
+### 36. MIT
 
 Used by:
 
@@ -4557,7 +5116,78 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### 30. MIT
+### 37. MIT
+
+Used by:
+
+- atomic-waker 1.1.2: Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
+
+```text
+===============================================================================
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+===============================================================================
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### 38. MIT
+
+Used by:
+
+- constant_time_eq 0.6.1
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### 39. MIT
 
 Used by:
 
@@ -4591,7 +5221,7 @@ derived from the "nipper" project (https://github.com/importcjj/nipper),
 developed by Chen Jiaju, licensed under the MIT License and the Apache License 2.0 (dual licensed).
 ```
 
-### 31. MIT
+### 40. MIT
 
 Used by:
 
@@ -4641,7 +5271,7 @@ have been licensed under extremely permissive terms.
 ------------------------------------------------------------------------------
 ```
 
-### 32. MIT
+### 41. MIT
 
 Used by:
 
@@ -4671,7 +5301,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### 33. MIT
+### 42. MIT
 
 Used by:
 
@@ -4719,7 +5349,70 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### 34. MPL-2.0
+### 43. MIT
+
+Used by:
+
+- minisign-verify 0.3.0: Copyright (c) 2019-2025 Frank Denis; Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation
+
+```text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--
+
+Code in the src/crypto folder is derived from the rust-crypto project:
+https://github.com/DaGenix/rust-crypto
+
+Original ISC license follows:
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### 44. MPL-2.0
 
 Used by:
 
@@ -5105,7 +5798,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 35. MPL-2.0
+### 45. MPL-2.0
 
 Used by:
 
@@ -5487,7 +6180,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 36. OFL-1.1
+### 46. OFL-1.1
 
 Used by:
 
@@ -5588,7 +6281,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### 37. Unlicense
+### 47. Unlicense
 
 Used by:
 
@@ -5631,7 +6324,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-### 38. Zlib
+### 48. Zlib
 
 Used by:
 

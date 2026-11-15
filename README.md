@@ -18,9 +18,11 @@
 
 <p align="center"><a href="README.ko.md">한국어</a></p>
 
-<!-- Screenshots: the lead confirms design/screens/main-light.png and main-dark.png before release. -->
 <p align="center">
   <img src="design/screens/main-light.png" width="900" alt="Strata showing a repository on a remote server: branches on the left, the commit graph in the middle, working changes and the commit box on the right">
+</p>
+<p align="center">
+  <img src="design/screens/main-photos-dark.png" width="900" alt="The same window in the dark theme, with profile photos turned on">
 </p>
 
 > **Status:** alpha. Browsing, staging, committing and syncing work, but screens and behavior may still change between versions.
@@ -70,36 +72,43 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 
 ## Features
 
-- **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, host key) come up as dialogs.
-- **Open repositories:** browse folders on the server; repositories are marked, and recent repositories are remembered per server. One tab per repository, with several servers open at once.
-- **Graph:** virtualized commit graph with lanes, branch and tag chips, author, date and SHA, and a row for working changes on top.
-- **Sidebar:** local and remote branches with ahead/behind counts, tags and stashes.
-- **Changes:** unstaged and staged lists, stage or unstage per file or per hunk, discard changes (always confirmed), and a diff for every file.
-- **Commit:** write a message, amend the last commit.
-- **Branches and sync:** checkout, create, rename, delete and merge branches; Fetch, Pull and Push with progress; Stash, apply and Pop.
-- **Commit detail:** select a commit to see its message, files and diffs.
-- **Search:** find commits by message, author or SHA and jump to them.
+- **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, passphrase, host key) come up as dialogs. Connecting can be cancelled.
+- **Open repositories:** browse folders on the server, find repositories under a folder, clone or create one on the server. Recent repositories are remembered per server. One tab per repository, with several servers open at once.
+- **Graph:** a virtualized commit graph with rounded lanes, branch and tag chips and a row for working changes on top. Hide branches or show only some. Optional Gravatar photos in the commit dots (off by default).
+- **Changes:** stage, unstage or discard whole files, single hunks or selected lines. Syntax highlighting, word-level changes, ignore whitespace, side-by-side or inline diffs, image diffs, and a large diff view.
+- **Commit:** amend, sign-off, skip hooks, co-authors, the server's commit template, and undo the last commit.
+- **Branches and history:** checkout, create, rename, delete, merge and rebase; cherry-pick, revert and reset (soft, mixed, hard); compare two commits or a commit with the working tree; file history and blame.
+- **Conflicts:** a banner for a merge, rebase, cherry-pick or revert in progress, with continue, skip and abort, and "take ours" or "take theirs" per file.
+- **Sync:** Fetch (all remotes, prune), Pull (default, fast-forward only, merge or rebase), Push with progress and cancel, force push with lease after a rejected push, optional auto-fetch. Manage remotes and tags (annotated tags, push, delete on the remote).
+- **Stash:** with a message or only selected files; view, apply, pop, drop, clear.
+- **Everywhere:** right-click menus, a command palette (`Ctrl+P`), keyboard shortcuts, "Open in VS Code" over Remote-SSH, copy the ssh command for a repository.
 - **Live updates:** changes made on the server outside Strata show up on their own, with a short notice of what changed.
-- **Korean and English:** the interface follows the system language, or the one you choose.
+- **Korean and English, light and dark:** the interface follows the system language and theme, or the ones you choose.
 
 ## Keyboard shortcuts
 
-<!-- Lead: finalize this table against the app before release. -->
-
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable |
+| `Ctrl+K` / `Ctrl+F` | Search commits |
+| `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
-| `Ctrl+K` | Search commits |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | Move through commits in the graph |
+| `Shift+F10` / Menu key | Open the context menu for the selected commit, branch, file or stash |
+| `Esc` | Close dialogs and menus; clear the commit selection |
 | `Ctrl+Enter` | Commit (in the message box) |
-| `Esc` | Clear the commit selection |
+| `Enter` / `Space` | Select a file; run a menu item |
+| Click, `Shift`+click | Select one line, or a range of lines, in a diff (then stage, unstage or discard them) |
 | `↑` / `↓`, `Enter`, `Backspace` | Folder browser: move, open, go up |
+
+Right-click works on graph rows, branches, remote branches, tags, stashes, remotes and files.
 
 ## Requirements
 
 - **Your PC:** Windows 10 or 11 (x64) with the built-in OpenSSH client (`C:\Windows\System32\OpenSSH\ssh.exe`; it is installed by default on current Windows versions, or under Settings > System > Optional features).
-- **The server:** Linux on x86_64 with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. `sha256sum` (coreutils) is used to check the uploaded binary.
+- **The server:** Linux on x86_64 with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. The uploaded binary is checked with `sha256sum`, `shasum`, `openssl` or `busybox`, whichever the server has.
 
 macOS and Linux desktops and ARM servers are not supported yet.
 
