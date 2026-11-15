@@ -13,3 +13,4 @@ latest.json
 app/src-tauri/tauri.updater.conf.json
 app/src-tauri/tauri.debug.conf.json
 .claude/
+design/logo/raw/
