@@ -1,0 +1,45 @@
+name: Feature request
+description: Propose a focused improvement to Strata. / 개선 제안을 남겨 주세요.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Korean or English is fine. 한국어도 괜찮습니다.
+
+        Please search existing issues first. Some things are out of scope for version 1 on purpose: a file explorer or code editor, PR and issue integration, a terminal, interactive rebase, a conflict editor, blame, submodules and LFS, an agentless mode, and macOS or Linux desktops.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do on your servers, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe what you would click or type and what should happen. A sketch helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Your current workaround, or other approaches.
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Server constraints
+      options:
+        - label: This can work without opening ports or making outbound connections from the server.
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to help build it?
+      options:
+        - No, I am only suggesting it
+        - I can test it
+        - I can send a pull request

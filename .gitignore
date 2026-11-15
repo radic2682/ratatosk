@@ -5,3 +5,11 @@ app/src-tauri/gen/
 app/src-tauri/resources/server/
 .superpowers/
 *.log
+
+# Release and agent state (never commit)
+.release-denylist.txt
+dist-release/
+latest.json
+app/src-tauri/tauri.updater.conf.json
+app/src-tauri/tauri.debug.conf.json
+.claude/

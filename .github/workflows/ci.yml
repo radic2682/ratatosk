@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # The Tauri crate embeds app/dist and bundles resources/server/ (gitignored), so both must exist.
+      - name: Build frontend
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - name: Placeholder for the bundled server binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force app/src-tauri/resources/server/x86_64 | Out-Null
+          Set-Content -Path app/src-tauri/resources/server/README.txt -Value 'CI placeholder; release builds put the Linux server binary in x86_64/.'
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  server-linux:
+    name: Server (Linux musl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl
+      - run: cargo test -p strata-protocol -p strata-server
+      - name: Check the binary is static
+        run: |
+          file target/x86_64-unknown-linux-musl/release/strata
+          file target/x86_64-unknown-linux-musl/release/strata | grep -Eq 'statically linked|static-pie linked'
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  scripts:
+    name: Release scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "scripts/*.test.mjs"
+      - run: node scripts/release-scan.mjs
+      - run: node scripts/bump-version.mjs --check

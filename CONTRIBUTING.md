@@ -1,0 +1,111 @@
+# Contributing to Strata
+
+Thank you for helping. Strata is in alpha, so small, focused changes with the checks below are the easiest to review.
+
+## Development setup
+
+1. Install Node.js 22 or newer, the Rust stable toolchain (`rustup`) and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/). On Windows that means Microsoft C++ Build Tools and WebView2.
+2. For the server binary you need Linux: WSL (Ubuntu works well) or any Linux machine with Rust, the musl target and `musl-tools`:
+
+   ```sh
+   rustup target add x86_64-unknown-linux-musl
+   sudo apt install musl-tools
+   ```
+
+3. Install the frontend dependencies and start the app:
+
+   ```sh
+   cd app
+   npm ci
+   npm run tauri dev
+   ```
+
+   `npm run dev` starts a browser-only preview of the interface backed by a mock server, which is handy for UI work.
+
+4. Build the server binary that the app bundles and uploads. `scripts/build-server.sh` does this in WSL. By hand, on Linux:
+
+   ```sh
+   cargo build -p strata-server --release --target x86_64-unknown-linux-musl
+   install -D -m 755 target/x86_64-unknown-linux-musl/release/strata app/src-tauri/resources/server/x86_64/strata
+   ```
+
+   In WSL, set `CARGO_TARGET_DIR` to a folder inside the Linux file system (for example `~/strata-target`); building under `/mnt/c` is much slower.
+
+## Project layout
+
+```
+crates/protocol   the wire contract (Rust): the source of truth for every message
+crates/server     the `strata` binary; `strata serve` runs on the remote host
+app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap and upload, askpass, bridge
+app/src           React + TypeScript interface; app/src/protocol.ts mirrors crates/protocol
+design/           mockups, logo and screenshots
+docs/             spec, copy guide, FAQ, release notes
+scripts/          build and release scripts (dependency-free Node, tested with node --test)
+.github/          CI, the manual release workflow, issue and pull request templates
+```
+
+Start with [docs/spec.md](docs/spec.md). A change to a message starts in `crates/protocol/src/lib.rs` and is mirrored in `app/src/protocol.ts` in the same pull request.
+
+## Checks before a pull request
+
+Run all of these; CI runs the same ones.
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cd app && npm ci && npm test && npm run build
+node --test scripts/
+```
+
+The Tauri crate embeds `app/dist`, so build the frontend (`npm run build`) before running clippy or tests on a fresh checkout.
+
+When you change the server, also build it for Linux (above) and try it against a real SSH server. For interface changes, look at every changed screen in the light and dark themes and attach screenshots of both to the pull request.
+
+## A local SSH test server
+
+Any Linux VM, or WSL on the same PC, can act as the server. This recipe uses Ubuntu, port 2222 and a user named `dev` with key authentication.
+
+```sh
+sudo apt install openssh-server git
+sudo useradd -m -s /bin/bash dev
+sudo install -d -m 700 -o dev -g dev /home/dev/.ssh
+# Append your public key (the contents of ~/.ssh/id_ed25519.pub on your PC):
+sudo tee -a /home/dev/.ssh/authorized_keys < id_ed25519.pub
+sudo chown dev:dev /home/dev/.ssh/authorized_keys
+sudo chmod 600 /home/dev/.ssh/authorized_keys
+
+printf 'Port 2222\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/strata-dev.conf
+sudo systemctl daemon-reload
+sudo systemctl restart ssh.socket ssh   # or: sudo service ssh restart (without systemd)
+```
+
+On Windows, check it from PowerShell with `ssh -p 2222 dev@localhost`, and add a host entry so it shows up in Strata's list:
+
+```
+Host strata-dev
+    HostName localhost
+    Port 2222
+    User dev
+```
+
+Give it something to look at, for example `sudo -u dev git clone https://github.com/git/git.git /home/dev/git` for a large history, or a few small repositories made with `git init`. To test a fresh upload, remove `~/.strata` for the `dev` user.
+
+## Commit messages
+
+- Plain English, imperative subject that says what changed: `Stage a single hunk from the diff view`, `Fix ahead/behind counts for branches without upstream`.
+- Keep the subject short (under about 72 characters); add a body when the reason is not obvious.
+- No AI attribution: no `Co-Authored-By` trailers for tools and no "Generated with" lines.
+- Never commit personal names, private email addresses, machine paths, host names, employer information, keys or signing material. Samples and tests use made-up data. `node scripts/release-scan.mjs` catches the common cases.
+
+## Interface text
+
+Strata's interface is written in Korean first, with an English dictionary keyed by the Korean sentence. Follow [docs/copy-guide.md](docs/copy-guide.md) for style and the fixed git glossary, and add the English entry for every new string.
+
+## Security
+
+Treat everything from the server (commit messages, file names, diffs) as untrusted text: render it as text, never as HTML. Do not weaken the Content Security Policy or widen Tauri capabilities without a written reason in the pull request. Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+By contributing you agree that your contribution is licensed under the [MIT License](LICENSE).

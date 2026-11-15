@@ -1,0 +1,117 @@
+name: Release
+
+# Releases are normally built on a Windows PC with scripts/release-local.mjs.
+# This workflow is a fallback and only runs when started by hand. It builds the Linux server binary,
+# builds the signed Windows installers around it, and uploads everything as a DRAFT release.
+# Publish the draft by hand after checking it. Tags are created when the draft is published.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  server:
+    name: Server binary (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl --locked
+      - run: cargo test -p strata-protocol -p strata-server --locked
+      - name: Check the binary is static
+        run: file target/x86_64-unknown-linux-musl/release/strata | grep -Eq 'statically linked|static-pie linked'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strata-server-x86_64
+          path: target/x86_64-unknown-linux-musl/release/strata
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows installers and draft release
+    needs: server
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      STRATA_REQUIRE_UPDATER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-x86_64
+          path: app/src-tauri/resources/server/x86_64
+      - run: node --test "scripts/*.test.mjs"
+      - run: node scripts/release-scan.mjs
+      - name: Install frontend dependencies and test
+        working-directory: app
+        run: |
+          npm ci
+          npm test
+      - name: Release preflight and updater config
+        env:
+          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          node scripts/write-updater-config.mjs
+          node scripts/release-preflight.mjs
+      - name: Build installers
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --config src-tauri/tauri.updater.conf.json
+      - name: Collect release files and write latest.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./app/package.json').version"
+          $tag = "v$version"
+          $out = "dist-release/$tag"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $bundle = 'target/release/bundle'
+          $setup = Get-ChildItem "$bundle/nsis/*_${version}_*-setup.exe" | Select-Object -First 1
+          if ($null -eq $setup) { throw 'NSIS -setup.exe was not generated.' }
+          if (-not (Test-Path "$($setup.FullName).sig")) { throw 'Updater signature (.sig) was not generated.' }
+          Copy-Item $setup.FullName, "$($setup.FullName).sig" $out
+          Get-ChildItem "$bundle/msi/*_${version}_*.msi*" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
+          $server = "strata-$version-x86_64-unknown-linux-musl"
+          Copy-Item app/src-tauri/resources/server/x86_64/strata "$out/$server"
+          $hash = (Get-FileHash "$out/$server" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$out/$server.sha256", "$hash  $server`n")
+          $env:STRATA_UPDATER_BUNDLE = Join-Path $out $setup.Name
+          $env:STRATA_RELEASE_TAG = $tag
+          $env:STRATA_UPDATE_MANIFEST = "$out/latest.json"
+          node scripts/write-update-manifest.mjs
+          Get-ChildItem $out
+          "TAG=$tag" >> $env:GITHUB_ENV
+          "OUT=$out" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strata-release-${{ env.TAG }}
+          path: ${{ env.OUT }}/*
+          if-no-files-found: error
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = Get-ChildItem $env:OUT -File | Where-Object Name -ne 'latest.json' | ForEach-Object FullName
+          $files += (Resolve-Path "$env:OUT/latest.json").Path
+          $notes = "docs/releases/$env:TAG.md"
+          $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
+          gh release create $env:TAG --draft --target $env:GITHUB_SHA --title "Strata $env:TAG" @notesArgs @files

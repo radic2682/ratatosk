@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  DEFAULT_ENV_FILE, bashCommand, buildSteps, distDir, fixedEnv, ghCreateArgs, ghUploadArgs, manifestEnv, parseArgs, parseEnvFile,
+  resolveSecrets, selectWindowsArtifacts, serverAssetName, sha256Line, uploadList,
+} from './release-local.mjs'
+
+test('parses KEY=VALUE lines, comments, quotes, BOM and CRLF', () => {
+  const parsed = parseEnvFile('\uFEFF# comment\r\nA=1\r\n\r\nexport B = "two words" \nC=\nD=\'x\'\nnot a line\nE=a=b\n')
+  assert.deepEqual(parsed, { A: '1', B: 'two words', C: '', D: 'x', E: 'a=b' })
+})
+
+test('process env wins over the env file and empty values fall through', () => {
+  const { values, missing } = resolveSecrets(
+    { TAURI_SIGNING_PRIVATE_KEY: 'file-key', STRATA_UPDATER_PUBLIC_KEY: 'file-pub', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'file-pw' },
+    { TAURI_SIGNING_PRIVATE_KEY: 'proc-key', STRATA_UPDATER_PUBLIC_KEY: '' },
+  )
+  assert.deepEqual(missing, [])
+  assert.equal(values.TAURI_SIGNING_PRIVATE_KEY, 'proc-key')
+  assert.equal(values.STRATA_UPDATER_PUBLIC_KEY, 'file-pub')
+  assert.equal(values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, 'file-pw')
+})
+
+test('the private key can come from a key file and the password may be empty', () => {
+  const { values, missing } = resolveSecrets(
+    { TAURI_SIGNING_PRIVATE_KEY_PATH: 'K:\\keys\\strata.key', STRATA_UPDATER_PUBLIC_KEY: 'pub' }, {}, (path) => `content of ${path}\n`,
+  )
+  assert.deepEqual(missing, [])
+  assert.equal(values.TAURI_SIGNING_PRIVATE_KEY, 'content of K:\\keys\\strata.key')
+  assert.equal(values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, '')
+})
+
+test('missing secrets are reported by name only, never by value or error text', () => {
+  const { missing } = resolveSecrets({ TAURI_SIGNING_PRIVATE_KEY: 'super-secret-value' }, {})
+  assert.deepEqual(missing, ['STRATA_UPDATER_PUBLIC_KEY'])
+  assert.equal(resolveSecrets({}, {}).missing.length, 2)
+  const unreadable = resolveSecrets({ TAURI_SIGNING_PRIVATE_KEY_PATH: 'nope', STRATA_UPDATER_PUBLIC_KEY: 'p' }, {}, () => { throw new Error('ENOENT secret/path') })
+  assert.equal(unreadable.missing.length, 1)
+  assert.doesNotMatch(unreadable.missing[0], /ENOENT/u)
+})
+
+test('the default env file sits outside the repo', () => {
+  assert.equal(DEFAULT_ENV_FILE.toLowerCase().includes('ssh-git-gui'), false)
+  assert.match(DEFAULT_ENV_FILE, /release\.env$/u)
+})
+
+test('dry run is the default; publishing needs --build', () => {
+  const base = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBin: null }
+  assert.deepEqual(parseArgs([]), base)
+  assert.deepEqual(parseArgs(['--dry-run']), base)
+  assert.deepEqual(parseArgs(['--build', '--publish', '--clobber', '--draft', '--skip-checks', '--server-bin', 'out/strata']),
+    { build: true, publish: true, clobber: true, draft: true, skipChecks: true, serverBin: 'out/strata' })
+  assert.equal(parseArgs(['--server-bin=/tmp/strata']).serverBin, '/tmp/strata')
+  assert.throws(() => parseArgs(['--publish']), /--build/u)
+  assert.throws(() => parseArgs(['--build', '--clobber']), /--publish/u)
+  assert.throws(() => parseArgs(['--dry-run', '--build']), /exclude/u)
+  assert.throws(() => parseArgs(['--server-bin']), /file/u)
+  assert.throws(() => parseArgs(['--server-bin', '--build']), /file/u)
+  assert.throws(() => parseArgs(['--nope']), /Unknown/u)
+})
+
+test('fixed env matches the release workflow', () => {
+  assert.deepEqual(fixedEnv(), { STRATA_REQUIRE_UPDATER: '1' })
+})
+
+test('selects Windows artifacts for the exact version and requires the updater signature', () => {
+  const sel = selectWindowsArtifacts(
+    ['Strata_0.1.0_x64-setup.exe', 'Strata_0.1.0_x64-setup.exe.sig', 'Strata_0.1.10_x64-setup.exe'],
+    ['Strata_0.1.0_x64_en-US.msi', 'Strata_0.1.0_x64_en-US.msi.sig'],
+    '0.1.0',
+  )
+  assert.deepEqual(sel, {
+    nsis: 'Strata_0.1.0_x64-setup.exe', nsisSig: 'Strata_0.1.0_x64-setup.exe.sig',
+    msi: 'Strata_0.1.0_x64_en-US.msi', msiSig: 'Strata_0.1.0_x64_en-US.msi.sig',
+  })
+  assert.throws(() => selectWindowsArtifacts(['Strata_0.1.0_x64-setup.exe'], [], '0.1.0'), /signature/u)
+  assert.throws(() => selectWindowsArtifacts(['Strata_0.0.9_x64-setup.exe'], [], '0.1.0'), /not generated/u)
+  assert.equal(selectWindowsArtifacts(['Strata_0.1.0_x64-setup.exe', 'Strata_0.1.0_x64-setup.exe.sig'], [], '0.1.0').msi, null)
+})
+
+test('upload list carries the server binary with its checksum and ends with latest.json', () => {
+  const windows = { nsis: 'a-setup.exe', nsisSig: 'a-setup.exe.sig', msi: 'a.msi', msiSig: null }
+  assert.deepEqual(uploadList({ windows, version: '0.1.0' }), [
+    'a-setup.exe', 'a-setup.exe.sig', 'a.msi',
+    'strata-0.1.0-x86_64-unknown-linux-musl', 'strata-0.1.0-x86_64-unknown-linux-musl.sha256', 'latest.json',
+  ])
+  assert.equal(serverAssetName('0.1.0'), 'strata-0.1.0-x86_64-unknown-linux-musl')
+  assert.equal(sha256Line(Buffer.from('abc'), 'x'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  x\n')
+})
+
+test('builds manifest env and gh arguments', () => {
+  const dir = distDir('R:\\repo', '0.1.0')
+  assert.equal(dir, join('R:\\repo', 'dist-release', 'v0.1.0'))
+  const windows = { nsis: 'a-setup.exe' }
+  assert.deepEqual(manifestEnv({ dir, windows, tag: 'v0.1.0', pubDate: '2026-11-15T00:00:00Z' }), {
+    STRATA_UPDATER_BUNDLE: join(dir, 'a-setup.exe'),
+    STRATA_RELEASE_TAG: 'v0.1.0',
+    GITHUB_REPOSITORY: 'radic2682/strata',
+    STRATA_UPDATE_PUB_DATE: '2026-11-15T00:00:00Z',
+    STRATA_UPDATE_MANIFEST: join(dir, 'latest.json'),
+  })
+  const create = ghCreateArgs({ tag: 'v0.1.0', dir: 'D', files: ['a', 'latest.json'], notesFile: 'n.md' })
+  assert.deepEqual(create.slice(0, 11), ['release', 'create', 'v0.1.0', '--repo', 'radic2682/strata', '--verify-tag', '--title', 'Strata v0.1.0', '--notes-file', 'n.md', '--latest'])
+  assert.equal(create.at(-1), join('D', 'latest.json'))
+  assert.ok(ghCreateArgs({ tag: 'v0.1.0', dir: 'D', files: [], draft: true }).includes('--draft'))
+  assert.ok(ghCreateArgs({ tag: 'v0.1.0', dir: 'D', files: [] }).includes('--generate-notes'))
+  assert.deepEqual(ghUploadArgs({ tag: 'v0.1.0', dir: 'D', files: ['a'] }), ['release', 'upload', 'v0.1.0', '--repo', 'radic2682/strata', '--clobber', join('D', 'a')])
+})
+
+test('plan lists checks, the server source and the publish step', () => {
+  const plain = buildSteps({ publish: false, clobber: false, skipChecks: false, serverBin: null, hasBuildScript: true })
+  assert.ok(plain.some((s) => s.includes('release-scan')))
+  assert.ok(plain.some((s) => s.includes('build-server.sh')))
+  assert.ok(plain.at(-1).includes('no --publish'))
+  const pub = buildSteps({ publish: true, clobber: false, skipChecks: true, serverBin: 'x', hasBuildScript: false })
+  assert.equal(pub.some((s) => s.includes('release-scan')), false)
+  assert.ok(pub.some((s) => s.includes('copy server binary from x')))
+  assert.ok(pub.at(-1).includes('--verify-tag'))
+})
+
+test('build-server.sh runs under Git Bash on Windows, not WSL bash', () => {
+  const env = { ProgramFiles: 'P:\\Programs' }
+  const gitBash = 'P:\\Programs\\Git\\bin\\bash.exe'
+  assert.equal(bashCommand(env, (p) => p === gitBash, 'win32'), gitBash)
+  assert.equal(bashCommand(env, () => false, 'win32'), 'bash')
+  assert.equal(bashCommand({ STRATA_BASH: 'B:\\bash.exe' }, () => true, 'win32'), 'B:\\bash.exe')
+  assert.equal(bashCommand(env, () => true, 'linux'), 'bash')
+})

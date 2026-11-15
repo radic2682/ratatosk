@@ -1,0 +1,35 @@
+# Security Policy
+
+## Supported versions
+
+Strata is in alpha. Security fixes go into the latest release and the default branch (`main`). Older versions are not maintained separately; update to the latest release.
+
+## Reporting a vulnerability
+
+Report it privately through GitHub: [Report a vulnerability](https://github.com/radic2682/strata/security/advisories/new) (Security tab, then **Report a vulnerability**). Please do not open a public issue.
+
+Include the Strata version, the server OS and architecture, your SSH setup if it matters (for example `ProxyJump` or OTP), steps to reproduce, and the impact. Do not attach private keys, passwords, host names or repository contents you are not allowed to share; describe them instead. If private reporting is unavailable, open a minimal public issue asking for a secure contact channel, without exploit details.
+
+## Security model
+
+These are promises. A change that breaks one of them is a security bug.
+
+**SSH and credentials**
+
+- Strata connects with your own OpenSSH client (`ssh.exe`), your `~/.ssh/config` and your known-hosts checks. It does not ship its own SSH implementation and does not relax host-key verification.
+- The app never stores passwords, passphrases or OTP codes. When ssh asks for one, the prompt is shown in a dialog through `SSH_ASKPASS`, and the answer goes straight back to ssh. It is never written to disk and never logged.
+- The askpass relay between ssh and the app listens on the loopback interface only and requires a random per-run token.
+
+**The server binary**
+
+- The app uploads only the `strata` binary bundled with the installed version, to `~/.strata/bin/<version>/strata` in your home folder. Its SHA-256 is checked on the server before it is made executable and moved into place; a mismatch stops the connection.
+- `strata serve` opens no ports and makes no network connections itself. It talks only over the stdin and stdout of the SSH session. Fetch, Pull and Push run only when you ask for them, and they run the server's own `git` with its configuration and credentials, exactly as in a terminal.
+- It runs as your user, with your permissions, and exits when the SSH connection closes. It installs nothing system-wide and leaves no background process.
+- It reads and changes only repositories you open, using git's own commands for every write so hooks and configuration behave as usual.
+
+**The app**
+
+- Everything that comes from the server (commit messages, file names, branch names, diffs, git output) is treated as untrusted and rendered as text, never as HTML.
+- The web view runs under a strict Content Security Policy: no remote scripts, no inline scripts, no frames. Tauri capabilities are limited to what the app uses.
+- Release updates are signed with minisign, and the app verifies the signature before installing an update. Signing keys are kept outside the repository and are used only by the release process.
+- Strata has no account, no telemetry and no analytics. Apart from your SSH connections, the only network request it makes is the update check against GitHub Releases.

@@ -1,0 +1,118 @@
+name: Bug report
+description: Report a reproducible problem in Strata. / 재현되는 문제를 알려 주세요.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve Strata. Korean or English is fine. 한국어도 괜찮습니다.
+
+        **Do not include passwords, private keys, OTP codes, real host names or repository contents you may not share.** Replace them with placeholders such as `build-host` or `user@server`. A security problem is not a bug report: follow [SECURITY.md](https://github.com/radic2682/strata/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        In Strata, use **Copy diagnostics**, review the text, remove anything private, and paste it here. It holds the app and server versions, the server OS and architecture, the git version and recent connection log lines. If your version does not have it, fill in the fields below by hand.
+      render: text
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: What did you do, what happened, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Connect to ...
+        2. Open the repository ...
+        3. Click ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Connecting (ssh, prompts, host key)
+        - Uploading or starting the server binary
+        - Folder browser and opening repositories
+        - Commit graph and history
+        - Changes, staging and diffs
+        - Commit and amend
+        - Branches, merge
+        - Fetch, Pull, Push
+        - Stash
+        - Search
+        - Live updates
+        - Install, update
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Strata version
+      description: Shown in the app. Add the commit if you built from source.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+  - type: input
+    id: server
+    attributes:
+      label: Server OS and architecture
+      description: Output of `uname -srm` and the distribution, for example from `/etc/os-release`.
+      placeholder: Linux 6.8.0 x86_64, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: git_version
+    attributes:
+      label: Git version on the server
+      description: Output of `git --version` on the server.
+      placeholder: git version 2.43.0
+    validations:
+      required: true
+  - type: textarea
+    id: ssh_setup
+    attributes:
+      label: SSH setup
+      description: |
+        How do you connect? For example ProxyJump or a bastion host, password or OTP prompts, key in ssh-agent, a non-default port, a restricted shell, no write access to the home folder. Paste your `Host` entry with real names replaced.
+      render: text
+  - type: input
+    id: repo_size
+    attributes:
+      label: Repository size (if it matters)
+      description: Rough number of commits and files, for example from `git rev-list --count HEAD` and `git ls-files | wc -l`.
+      placeholder: 250k commits, 80k files
+  - type: dropdown
+    id: regression
+    attributes:
+      label: Did this work in an earlier version?
+      options:
+        - I don't know
+        - No, it never worked
+        - Yes (write the last working version above)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove host names, paths and repository contents you may not share before attaching.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed passwords, keys, OTP codes, private host names and private repository content from everything above.
+          required: true

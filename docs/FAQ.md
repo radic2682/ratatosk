@@ -1,0 +1,87 @@
+# Strata FAQ
+
+[한국어](FAQ.ko.md)
+
+Short answers to the questions people ask first. If yours is not here, open an [issue](https://github.com/radic2682/strata/issues/new/choose).
+
+## Installing
+
+### Windows says "Windows protected your PC"
+
+The installer is not code-signed yet, so Microsoft Defender SmartScreen does not recognize it. Click **More info**, then **Run anyway**. You can check that the file is the published one by comparing it with the release page (`Get-FileHash Strata_<version>_x64-setup.exe` in PowerShell).
+
+This only concerns the first install. Updates are verified with Strata's own minisign signature before they install, whether or not the installer is code-signed. The plan for code signing is in [CODE_SIGNING.md](CODE_SIGNING.md).
+
+### Which systems are supported?
+
+- **Your PC:** Windows 10 and 11 on x64, with the built-in OpenSSH client.
+- **The server:** Linux on x86_64 with git 2.20 or newer. Any common distribution works, including old ones, because the server binary is statically linked (musl) and needs no system libraries.
+
+Not yet supported: macOS and Linux desktops, ARM (aarch64) servers, and BSD or other non-Linux servers. Strata tells you when it connects to a server it has no binary for.
+
+## The server side
+
+### What does Strata install on the server?
+
+One file in your own home folder: `~/.strata/bin/<version>/strata`. It is uploaded over your SSH connection the first time you connect with a given Strata version, and its SHA-256 is checked before it is made executable.
+
+Nothing else: no root access, no system packages, no services, no cron jobs, no changes to your shell profile or your repositories' configuration. The process (`strata serve`) runs only while Strata is connected and exits when the connection closes.
+
+### How do I remove it?
+
+```sh
+rm -rf ~/.strata
+```
+
+Old versions can also be removed one by one from `~/.strata/bin/`. If Strata connects again later, it uploads its binary again.
+
+### Does it work when the server has no internet access?
+
+Yes. The server binary makes no network connections of its own and opens no ports. Everything travels over the SSH connection from your PC. Only Fetch, Pull and Push contact a remote, and only when you click them: they run the server's own `git`, with the same remotes and credentials a terminal would use.
+
+Your PC also needs no internet access to work with servers. The only request Strata makes from your PC, apart from SSH, is the update check against GitHub.
+
+### My company does not allow uploading programs to servers
+
+An administrator can install the binary ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` with a `.sha256` file. Check it and put it in place for each user:
+
+```sh
+sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
+install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
+```
+
+When the file exists, Strata uses it and uploads nothing. The binary can also be built from source (`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`) if your policy requires that.
+
+Version 1 has no agentless mode: Strata needs its server binary to read history and watch files. If no binary can be placed in the home folder at all, Strata cannot work on that server.
+
+### Does it run as root? Can it see other users' files?
+
+No. It runs as the user you log in as, with exactly that user's permissions.
+
+## Connecting
+
+### Does Strata use my SSH config?
+
+Yes. It runs the Windows OpenSSH client (`ssh.exe`), so `~/.ssh/config`, `known_hosts`, keys, `ssh-agent`, `ProxyJump`, `ProxyCommand` and other options behave exactly as in a terminal. The host list shows the `Host` entries of your config (entries without wildcards), and you can type any `user@host:port`.
+
+### My server asks for an OTP or a password. Does that work?
+
+Yes. When ssh asks a question (password, one-time code, key passphrase, an unknown host key), Strata shows it in a dialog and passes your answer straight to ssh. Answers are never saved or logged, so you are asked again on the next connection, just as in a terminal. To avoid repeated prompts, use key authentication with `ssh-agent`, or SSH connection sharing if your policy allows it.
+
+### Does ProxyJump or a bastion host work?
+
+Yes, through your SSH config. Each hop asks its own questions in the same dialog, and the server binary is placed only on the final host.
+
+### Connecting fails. What should I check first?
+
+Run `ssh <host>` in PowerShell with the same host. If that fails, Strata fails the same way. If it works there but not in Strata, open an issue with the output of **Copy diagnostics**, with host names replaced.
+
+## Using it
+
+### Does Strata change my repositories?
+
+Only when you ask: staging, committing, switching branches, Fetch, Pull, Push and so on. Every change runs the server's own `git`, so hooks and configuration apply. Reading history and watching files does not write anything into the repository.
+
+### Is it safe with a huge repository?
+
+Yes, that is what it is built for. History is read on the server and only visible rows are sent. The file watcher skips `.git/objects` and falls back to polling when the system limit on inotify watches is reached.

@@ -1,0 +1,342 @@
+// Build a Windows release of Strata on this PC and, if asked, publish it with the GitHub CLI.
+//
+//   node scripts/release-local.mjs                    dry run: print the plan and what is missing (default)
+//   node scripts/release-local.mjs --build            checks, server binary, tauri build, collect dist-release/v<version>/
+//   node scripts/release-local.mjs --build --publish  the same, then `gh release create --verify-tag`
+//   --server-bin <file>   use this Linux x86_64 musl server binary instead of running scripts/build-server.sh
+//   --skip-checks         skip tests, lint and the release scan (only for re-running a build you just checked)
+//   --draft               create the GitHub release as a draft
+//   --clobber             with --publish: upload over an existing release's files
+//
+// Secrets come from the environment or from an env file outside the repo, given by STRATA_RELEASE_ENV
+// (default C:\Workspace\.strata-release\release.env). Values already set in the environment win.
+// Secret values are never printed. This script never creates, moves or pushes tags.
+import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { REPOSITORY, SERVER_BIN, SERVER_TARGET, UPDATER_CONFIG, isMain, repoPath, repoRoot, runMain } from './release-common.mjs'
+
+export const DEFAULT_ENV_FILE = 'C:\\Workspace\\.strata-release\\release.env'
+export const SECRET_KEYS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'STRATA_UPDATER_PUBLIC_KEY']
+
+/** KEY=VALUE lines, # comments, blank lines, optional `export`. Matching outer quotes are removed. */
+export function parseEnvFile(text) {
+  const out = {}
+  for (const rawLine of text.replace(/^\uFEFF/u, '').split(/\r?\n/u)) {
+    const line = rawLine.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/u.exec(line)
+    if (match === null) continue
+    let value = match[2].trim()
+    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) value = value.slice(1, -1)
+    out[match[1]] = value
+  }
+  return out
+}
+
+/**
+ * Process env wins over the env file. The private key is the value itself or the content of
+ * TAURI_SIGNING_PRIVATE_KEY_PATH. Returns { values, missing }; `missing` holds key names only.
+ */
+export function resolveSecrets(fileEnv, processEnv, readKeyFile = (path) => readFileSync(path, 'utf8')) {
+  const pick = (key) => {
+    const fromProcess = processEnv[key]
+    if (fromProcess !== undefined && fromProcess !== '') return fromProcess
+    return fileEnv[key] ?? ''
+  }
+  const values = {}
+  const missing = []
+  let privateKey = pick('TAURI_SIGNING_PRIVATE_KEY').trim()
+  if (privateKey === '') {
+    const keyPath = pick('TAURI_SIGNING_PRIVATE_KEY_PATH').trim()
+    if (keyPath !== '') {
+      try {
+        privateKey = readKeyFile(keyPath).trim()
+      } catch {
+        missing.push('TAURI_SIGNING_PRIVATE_KEY_PATH (file not readable)')
+      }
+    }
+  }
+  if (privateKey !== '') values.TAURI_SIGNING_PRIVATE_KEY = privateKey
+  else if (missing.length === 0) missing.push('TAURI_SIGNING_PRIVATE_KEY (or TAURI_SIGNING_PRIVATE_KEY_PATH)')
+  // The key password may be empty.
+  values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = pick('TAURI_SIGNING_PRIVATE_KEY_PASSWORD')
+  const publicKey = pick('STRATA_UPDATER_PUBLIC_KEY').trim()
+  if (publicKey !== '') values.STRATA_UPDATER_PUBLIC_KEY = publicKey
+  else missing.push('STRATA_UPDATER_PUBLIC_KEY')
+  return { values, missing }
+}
+
+export function parseArgs(argv) {
+  const options = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBin: null }
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--dry-run') options.build = false
+    else if (arg === '--build') options.build = true
+    else if (arg === '--publish') options.publish = true
+    else if (arg === '--clobber') options.clobber = true
+    else if (arg === '--draft') options.draft = true
+    else if (arg === '--skip-checks') options.skipChecks = true
+    else if (arg === '--server-bin' || arg.startsWith('--server-bin=')) {
+      const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[(i += 1)]
+      if (value === undefined || value === '' || value.startsWith('--')) throw new Error('--server-bin needs a file.')
+      options.serverBin = value
+    } else throw new Error(`Unknown argument: ${arg}`)
+  }
+  if (argv.includes('--dry-run') && argv.includes('--build')) throw new Error('--dry-run and --build exclude each other.')
+  if (options.publish && !options.build) throw new Error('--publish needs --build (a dry run never publishes).')
+  if (options.clobber && !options.publish) throw new Error('--clobber only makes sense together with --publish.')
+  return options
+}
+
+/** Environment the release build always runs with (same as .github/workflows/release.yml). */
+export function fixedEnv() {
+  return { STRATA_REQUIRE_UPDATER: '1' }
+}
+
+export const tagFor = (version) => `v${version}`
+export const distDir = (root, version) => join(root, 'dist-release', tagFor(version))
+export const serverAssetName = (version) => `strata-${version}-${SERVER_TARGET}`
+export const sha256Line = (bytes, name) => `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`
+
+/** Picks the NSIS (with its updater .sig) and MSI artifacts for `version` from file names. */
+export function selectWindowsArtifacts(nsisNames, msiNames, version) {
+  const exes = nsisNames.filter((name) => name.endsWith('-setup.exe') && name.includes(`_${version}_`))
+  if (exes.length === 0) throw new Error(`NSIS -setup.exe for ${version} was not generated.`)
+  if (exes.length > 1) throw new Error(`Several NSIS -setup.exe files match ${version}: ${exes.join(', ')}`)
+  const exe = exes[0]
+  if (!nsisNames.includes(`${exe}.sig`)) throw new Error(`Updater signature was not generated for ${exe}.`)
+  const msis = msiNames.filter((name) => name.endsWith('.msi') && name.includes(`_${version}_`))
+  const result = { nsis: exe, nsisSig: `${exe}.sig`, msi: null, msiSig: null }
+  if (msis.length > 0) {
+    result.msi = msis[0]
+    if (msiNames.includes(`${msis[0]}.sig`)) result.msiSig = `${msis[0]}.sig`
+  }
+  return result
+}
+
+/** Release asset names relative to the dist folder; latest.json goes last. */
+export function uploadList({ windows, version }) {
+  const files = [windows.nsis, windows.nsisSig]
+  if (windows.msi) files.push(windows.msi)
+  if (windows.msiSig) files.push(windows.msiSig)
+  files.push(serverAssetName(version), `${serverAssetName(version)}.sha256`, 'latest.json')
+  return files
+}
+
+export function manifestEnv({ dir, windows, tag, pubDate }) {
+  return {
+    STRATA_UPDATER_BUNDLE: join(dir, windows.nsis),
+    STRATA_RELEASE_TAG: tag,
+    GITHUB_REPOSITORY: REPOSITORY,
+    STRATA_UPDATE_PUB_DATE: pubDate,
+    STRATA_UPDATE_MANIFEST: join(dir, 'latest.json'),
+  }
+}
+
+export function ghCreateArgs({ tag, dir, files, notesFile = null, draft = false }) {
+  return [
+    'release', 'create', tag, '--repo', REPOSITORY, '--verify-tag', '--title', `Strata ${tag}`,
+    ...(notesFile === null ? ['--generate-notes'] : ['--notes-file', notesFile]),
+    ...(draft ? ['--draft'] : ['--latest']),
+    ...files.map((name) => join(dir, name)),
+  ]
+}
+
+export function ghUploadArgs({ tag, dir, files }) {
+  return ['release', 'upload', tag, '--repo', REPOSITORY, '--clobber', ...files.map((name) => join(dir, name))]
+}
+
+export function buildSteps({ publish, clobber, skipChecks, serverBin, hasBuildScript }) {
+  const steps = []
+  if (!skipChecks) {
+    steps.push(
+      'node --test "scripts/*.test.mjs"',
+      'node scripts/release-scan.mjs',
+      'app: npm ci, npm test, npm run build',
+      'cargo fmt --check, cargo clippy --workspace --all-targets -- -D warnings, cargo test --workspace',
+    )
+  }
+  if (serverBin !== null) steps.push(`copy server binary from ${serverBin} to ${SERVER_BIN}`)
+  else if (hasBuildScript) steps.push(`bash scripts/build-server.sh (must leave the binary at ${SERVER_BIN})`)
+  else steps.push(`use the server binary already at ${SERVER_BIN} (no scripts/build-server.sh, no --server-bin)`)
+  steps.push(
+    'node scripts/release-preflight.mjs (STRATA_REQUIRE_UPDATER=1)',
+    `node scripts/write-updater-config.mjs -> ${UPDATER_CONFIG}`,
+    'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json',
+    'check NSIS -setup.exe and its .sig',
+    'collect installers, server binary + .sha256 into dist-release/v<version>/',
+    'write latest.json',
+  )
+  if (publish) steps.push(clobber ? 'gh release upload --clobber (create if missing)' : 'gh release create --verify-tag (fails if it already exists)')
+  else steps.push('stop before uploading (no --publish)')
+  return steps
+}
+
+/**
+ * The bash that runs scripts/build-server.sh. On Windows this must be Git Bash (the script then
+ * builds inside WSL), not WSL's own bash.exe, which PATH may find first. STRATA_BASH overrides.
+ */
+export function bashCommand(env, exists, platform = process.platform) {
+  if (env.STRATA_BASH?.trim()) return env.STRATA_BASH.trim()
+  if (platform !== 'win32') return 'bash'
+  const candidates = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && `${env.LOCALAPPDATA}\\Programs`]
+    .filter(Boolean).map((base) => `${base}\\Git\\bin\\bash.exe`)
+  return candidates.find((path) => exists(path)) ?? 'bash'
+}
+
+// ---- runner ----
+
+function run(command, args, { env = process.env, cwd } = {}) {
+  console.log(`\n> ${command} ${args.join(' ')}`)
+  const shell = process.platform === 'win32' && (command === 'npm' || command === 'npx')
+  const result = spawnSync(command, args, { stdio: 'inherit', env, cwd, shell })
+  if (result.status !== 0) throw new Error(`Command failed (${result.status ?? result.signal}): ${command} ${args.join(' ')}`)
+}
+
+function capture(command, args, cwd) {
+  return execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+const listDir = (dir) => (existsSync(dir) ? readdirSync(dir) : [])
+
+function loadSecrets() {
+  const envFile = process.env.STRATA_RELEASE_ENV?.trim() || DEFAULT_ENV_FILE
+  const fileFound = existsSync(envFile)
+  const fileEnv = fileFound ? parseEnvFile(readFileSync(envFile, 'utf8')) : {}
+  return { envFile, fileFound, ...resolveSecrets(fileEnv, process.env) }
+}
+
+function secretsProblem(secrets) {
+  if (secrets.missing.length === 0) return null
+  if (!secrets.fileFound) {
+    return `Secrets missing (${secrets.missing.join(', ')}) and no env file at ${secrets.envFile}.\n`
+      + `    Set them in the environment or create that file with KEY=VALUE lines for: ${SECRET_KEYS.join(', ')}\n`
+      + '    (TAURI_SIGNING_PRIVATE_KEY_PATH may replace the private key; the password may be empty.)'
+  }
+  return `Missing secrets in ${secrets.envFile}: ${secrets.missing.join(', ')}`
+}
+
+function gitState(root, version) {
+  const tag = tagFor(version)
+  const problems = []
+  if (capture('git', ['status', '--porcelain'], root) !== '') problems.push('Working tree is not clean. Commit or stash your changes first.')
+  let head = ''
+  try { head = capture('git', ['rev-parse', 'HEAD'], root) } catch { /* no commits */ }
+  let tagCommit = ''
+  try { tagCommit = capture('git', ['rev-list', '-n', '1', tag], root) } catch { /* tag missing */ }
+  if (tagCommit === '') {
+    problems.push(`Tag ${tag} does not exist. Create and push it yourself (this script never does):\n    git tag ${tag}\n    git push origin ${tag}`)
+  } else if (tagCommit !== head) {
+    problems.push(`Tag ${tag} does not point at HEAD (tag ${tagCommit.slice(0, 7)}, HEAD ${head.slice(0, 7)}).`)
+  }
+  return problems
+}
+
+const tagPushed = (root, tag) => capture('git', ['ls-remote', '--tags', 'origin', `refs/tags/${tag}`], root) !== ''
+const releaseExists = (root, tag) => spawnSync('gh', ['release', 'view', tag, '--repo', REPOSITORY], { cwd: root, stdio: 'ignore' }).status === 0
+
+async function main() {
+  const root = repoRoot()
+  const options = parseArgs(process.argv.slice(2))
+  const version = JSON.parse(readFileSync(repoPath(root, 'app/package.json'), 'utf8')).version
+  const tag = tagFor(version)
+  const dir = distDir(root, version)
+  const secrets = loadSecrets()
+  const hasBuildScript = existsSync(repoPath(root, 'scripts/build-server.sh'))
+  const serverBin = options.serverBin === null ? null : resolve(options.serverBin)
+  const problems = []
+  const secretIssue = secretsProblem(secrets)
+  if (secretIssue !== null) problems.push(secretIssue)
+  if (serverBin !== null && !existsSync(serverBin)) problems.push(`--server-bin file not found: ${serverBin}`)
+  if (serverBin === null && !hasBuildScript && !existsSync(repoPath(root, SERVER_BIN))) {
+    problems.push(`No server binary: add scripts/build-server.sh, pass --server-bin, or place it at ${SERVER_BIN}.`)
+  }
+  const gitProblems = gitState(root, version)
+  if (options.publish) problems.push(...gitProblems)
+
+  if (!options.build) {
+    const has = (key) => !secrets.missing.some((m) => m.startsWith(key))
+    console.log(`Strata local release plan for ${tag} (dry run; add --build to run it)`)
+    console.log(`  env file: ${secrets.envFile} (${secrets.fileFound ? 'found' : 'not found'})`)
+    for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'STRATA_UPDATER_PUBLIC_KEY']) console.log(`  ${key}: ${has(key) ? 'set' : 'MISSING'}`)
+    console.log(`  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${secrets.values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === '' ? 'empty' : 'set'}`)
+    console.log(`  server binary: ${serverBin ?? (hasBuildScript ? 'scripts/build-server.sh' : `${SERVER_BIN} (${existsSync(repoPath(root, SERVER_BIN)) ? 'present' : 'missing'})`)}`)
+    console.log(`  output: ${dir}`)
+    console.log('  steps:')
+    buildSteps({ ...options, serverBin, hasBuildScript }).forEach((step, i) => console.log(`    ${i + 1}. ${step}`))
+    if (gitProblems.length > 0 && !options.publish) console.log(`\nBefore --publish:\n${gitProblems.map((p) => `- ${p}`).join('\n')}`)
+    if (problems.length > 0) {
+      console.error(`\nProblems that would stop a real run:\n${problems.map((p) => `- ${p}`).join('\n')}`)
+      process.exitCode = 1
+    }
+    return
+  }
+
+  if (problems.length > 0) throw new Error(problems.join('\n'))
+  if (options.publish) {
+    if (!tagPushed(root, tag)) throw new Error(`Tag ${tag} is not on origin. Push it yourself first:\n    git push origin ${tag}`)
+    if (releaseExists(root, tag) && !options.clobber) throw new Error(`Release ${tag} already exists. Use --clobber to overwrite its files.`)
+  }
+
+  const app = join(root, 'app')
+  const env = { ...process.env, ...secrets.values, ...fixedEnv() }
+  console.log(`Releasing ${tag}`)
+  if (!options.skipChecks) {
+    run('node', ['--test', 'scripts/*.test.mjs'], { cwd: root })
+    run('node', [join(root, 'scripts', 'release-scan.mjs')], { cwd: root })
+    run('npm', ['ci'], { cwd: app })
+    run('npm', ['test'], { cwd: app })
+    run('npm', ['run', 'build'], { cwd: app })
+    run('cargo', ['fmt', '--all', '--check'], { cwd: root })
+    run('cargo', ['clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'], { cwd: root })
+    run('cargo', ['test', '--workspace'], { cwd: root })
+  }
+
+  const bundledServer = repoPath(root, SERVER_BIN)
+  if (serverBin !== null) {
+    mkdirSync(dirname(bundledServer), { recursive: true })
+    copyFileSync(serverBin, bundledServer)
+  } else if (hasBuildScript) {
+    run(bashCommand(process.env, existsSync), ['scripts/build-server.sh'], { cwd: root })
+  }
+
+  run('node', [join(root, 'scripts', 'release-preflight.mjs')], { env, cwd: root })
+  run('node', [join(root, 'scripts', 'write-updater-config.mjs')], { env, cwd: root })
+  run('npm', ['run', 'tauri', '--', 'build', '--config', 'src-tauri/tauri.updater.conf.json'], { env, cwd: app })
+
+  const target = process.env.CARGO_TARGET_DIR?.trim() || join(root, 'target')
+  const bundle = join(target, 'release', 'bundle')
+  const windows = selectWindowsArtifacts(listDir(join(bundle, 'nsis')), listDir(join(bundle, 'msi')), version)
+
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  copyFileSync(join(bundle, 'nsis', windows.nsis), join(dir, windows.nsis))
+  copyFileSync(join(bundle, 'nsis', windows.nsisSig), join(dir, windows.nsisSig))
+  if (windows.msi) copyFileSync(join(bundle, 'msi', windows.msi), join(dir, windows.msi))
+  if (windows.msiSig) copyFileSync(join(bundle, 'msi', windows.msiSig), join(dir, windows.msiSig))
+  const serverName = serverAssetName(version)
+  const serverBytes = readFileSync(bundledServer)
+  writeFileSync(join(dir, serverName), serverBytes)
+  writeFileSync(join(dir, `${serverName}.sha256`), sha256Line(serverBytes, serverName))
+
+  const pubDate = new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z')
+  run('node', [join(root, 'scripts', 'write-update-manifest.mjs')], {
+    env: { ...process.env, ...manifestEnv({ dir, windows, tag, pubDate }) },
+    cwd: root,
+  })
+
+  const files = uploadList({ windows, version })
+  console.log(`\nPrepared ${dir}:\n${files.map((f) => `  ${f}`).join('\n')}`)
+  if (!options.publish) {
+    console.log('\nNot published (no --publish).')
+    return
+  }
+  const notes = repoPath(root, `docs/releases/${tag}.md`)
+  if (releaseExists(root, tag)) run('gh', ghUploadArgs({ tag, dir, files }), { cwd: root })
+  else run('gh', ghCreateArgs({ tag, dir, files, notesFile: existsSync(notes) ? notes : null, draft: options.draft }), { cwd: root })
+  console.log(`\nPublished https://github.com/${REPOSITORY}/releases/tag/${tag}`)
+}
+
+if (isMain(import.meta.url)) await runMain(main)

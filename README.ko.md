@@ -1,0 +1,160 @@
+<p align="center">
+  <img src="design/logo/strata-icon-a-layers.png" width="96" alt="Strata 로고">
+</p>
+
+<h1 align="center">Strata</h1>
+
+<p align="center">
+  SSH 서버에 있는 저장소를 다루는 데스크톱 Git 클라이언트입니다.<br>
+  서버에는 작은 실행 파일 하나만 둡니다. 포트도, 포워딩도, Node도, 바깥으로 나가는 통신도 없습니다.
+</p>
+
+<p align="center">
+  <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2563eb">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24c8db">
+  <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-0078d4">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-16a34a">
+</p>
+
+<p align="center"><a href="README.md">English</a></p>
+
+<!-- Screenshots: the lead confirms design/screens/main-light.png and main-dark.png before release. -->
+<p align="center">
+  <img src="design/screens/main-light.png" width="900" alt="원격 서버의 저장소를 연 Strata 화면. 왼쪽에 브랜치, 가운데에 커밋 그래프, 오른쪽에 작업 중인 변경과 커밋 칸이 있습니다">
+</p>
+
+> **상태:** 알파입니다. 둘러보기, 스테이징, 커밋, 동기화는 동작하지만 화면과 동작은 버전마다 바뀔 수 있습니다.
+
+## 왜 Strata인가
+
+코드는 빌드 서버나 실험실 장비, 클라우드 VM에 있습니다. 그곳에서 터미널 git은 잘 돌지만, 이력을 읽고 부분 단위로 스테이징하는 일은 번거롭습니다. 데스크톱 Git 클라이언트는 저장소가 내 PC에 있어야 하고, 원격 편집기는 큰 서버 프로그램을 설치하고 포트를 포워딩합니다.
+
+- **큰 저장소에서도 빠릅니다.** 이력과 그래프는 데이터가 있는 서버에서 읽고, 화면에 보이는 줄만 SSH로 보냅니다. 그래프의 선 배치도 서버에서 계산합니다.
+- **바로 반영됩니다.** 서버가 작업 폴더를 지켜봅니다. 터미널이나 빌드 스크립트에서 파일을 바꾸면 변경 목록과 그래프가 알아서 바뀝니다.
+- **제대로 된 그래프.** 브랜치, Merge, 태그를 선과 이름표로 그립니다. 커밋을 줄지어 놓은 목록이 아닙니다.
+- **닫힌 망에 맞습니다.** Strata는 정적 실행 파일 하나를 서버의 내 홈 폴더에 올립니다. 이미 쓰고 있는 SSH 연결로 앱과 이야기합니다. 포트를 열지 않고, 포트 포워딩이 필요 없고, 서버에 Node나 Python이 없어도 되고, 스스로는 어떤 네트워크 연결도 만들지 않습니다.
+
+## 동작 방식
+
+```
+ 내 PC (Windows)                                     SSH 서버 (Linux x86_64)
++-------------------+      +-----------+           +--------------------------------+
+| Strata 앱         | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
+| (Tauri + React)   | <--- | (OpenSSH) |           |   -> strata serve              |
++-------------------+      +-----------+           |        저장소 읽기 (gix)       |
+    ssh의 표준 입출력으로 길이가 붙은                |        쓰기는 git 실행         |
+    JSON 프레임을 주고받습니다                       |        파일 감시 (inotify)     |
+                                                    +--------------------------------+
+```
+
+1. Strata는 Windows OpenSSH 클라이언트(`ssh.exe`)를 평소 설정 그대로 실행합니다. 그래서 `~/.ssh/config`, `ProxyJump`, 키, 에이전트가 터미널과 똑같이 동작합니다. 비밀번호, OTP, 암호 문구, 호스트 키 확인은 앱의 창으로 묻습니다.
+2. 그 연결 하나로 짧은 셸 스크립트를 실행합니다. `~/.strata/bin/<버전>/strata`가 이미 있으면 그것을 실행합니다. 없으면 앱이 이 버전에 들어 있는 실행 파일을 같은 연결로 보내고, 스크립트가 SHA-256을 확인한 뒤 실행 권한을 주고 제자리로 옮깁니다.
+3. 그다음 `strata serve`가 연결의 표준 입출력으로 Strata 프로토콜을 주고받습니다. 연결이 끊기면 함께 끝납니다.
+
+**서버에 남는 것:** 내 홈 폴더의 파일 하나, `~/.strata/bin/<버전>/strata`입니다. root로 실행되는 것도, 시스템 전체에 설치되는 것도, 연결을 끊은 뒤 계속 도는 것도 없습니다. Strata 버전이 바뀌면 버전 폴더가 하나 더 생깁니다.
+
+**지우는 방법:** 폴더를 지우면 됩니다.
+
+```sh
+rm -rf ~/.strata
+```
+
+**미리 설치하기 (관리자용):** 사용자가 프로그램을 올릴 수 없는 곳이라면 관리자가 미리 넣어 둘 수 있습니다. 릴리스마다 설치 파일 옆에 `strata-<버전>-x86_64-unknown-linux-musl`과 `.sha256` 파일을 올립니다. 해시를 확인한 뒤 각 사용자의 홈 폴더에 넣습니다.
+
+```sh
+sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
+install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
+```
+
+파일이 이미 있으면 Strata는 그것을 쓰고 아무것도 올리지 않습니다. 자세한 내용은 [FAQ](docs/FAQ.ko.md)에 있습니다.
+
+## 기능
+
+- **연결:** `~/.ssh/config`의 서버 목록에서 고르거나 `user@host:port`를 직접 적습니다. ssh가 묻는 비밀번호, OTP, 호스트 키는 창으로 뜹니다.
+- **저장소 열기:** 서버의 폴더를 둘러봅니다. 저장소에는 표시가 붙고, 최근 저장소는 서버마다 기억합니다. 저장소마다 탭 하나를 쓰고, 여러 서버를 한꺼번에 열 수 있습니다.
+- **그래프:** 선, 브랜치와 태그 이름표, 작성자, 날짜, SHA를 보여 주는 커밋 그래프입니다. 맨 위 줄은 작업 중인 변경입니다.
+- **사이드바:** 로컬 브랜치와 원격 브랜치, 올릴 커밋과 받을 커밋 수, 태그, Stash를 보여 줍니다.
+- **변경:** 스테이징 안 됨과 스테이징됨 목록, 파일이나 부분 단위의 스테이징과 빼기, 변경 버리기(늘 확인을 받습니다), 파일마다 바뀐 내용을 봅니다.
+- **커밋:** 메시지를 쓰고 커밋합니다. 마지막 커밋을 Amend할 수 있습니다.
+- **브랜치와 동기화:** 브랜치 전환, 만들기, 이름 바꾸기, 지우기, Merge를 합니다. Fetch, Pull, Push는 진행 상황을 보여 줍니다. Stash, 적용, Pop도 됩니다.
+- **커밋 자세히:** 커밋을 고르면 메시지, 파일, 바뀐 내용을 봅니다.
+- **검색:** 메시지, 작성자, SHA로 커밋을 찾아 그 자리로 갑니다.
+- **바로 반영:** Strata 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
+- **한국어와 영어:** 화면 언어는 시스템 언어를 따르고, 직접 고를 수도 있습니다.
+
+## 단축키
+
+<!-- Lead: finalize this table against the app before release. -->
+
+| 단축키 | 동작 |
+| --- | --- |
+| `Ctrl+T` | 새 탭 |
+| `Ctrl+W` | 탭 닫기 |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 다음 탭 / 이전 탭 |
+| `Ctrl+K` | 커밋 검색 |
+| `Ctrl+Enter` | 커밋 (메시지 칸에서) |
+| `Esc` | 커밋 선택 풀기 |
+| `↑` / `↓`, `Enter`, `Backspace` | 폴더 둘러보기: 이동, 열기, 위로 |
+
+## 필요한 것
+
+- **내 PC:** Windows 10 또는 11 (x64)과 기본 OpenSSH 클라이언트(`C:\Windows\System32\OpenSSH\ssh.exe`)가 필요합니다. 요즘 Windows에는 기본으로 깔려 있고, 없으면 설정 > 시스템 > 선택적 기능에서 설치합니다.
+- **서버:** x86_64 Linux에 `git` 2.20 이상과 POSIX 셸이 있으면 됩니다. root 권한, 추가 패키지, 열린 포트, 인터넷 연결은 필요 없습니다. 올린 실행 파일을 확인할 때 `sha256sum`(coreutils)을 씁니다.
+
+macOS와 Linux 데스크톱, ARM 서버는 아직 지원하지 않습니다.
+
+## 설치
+
+설치 파일은 [Releases](https://github.com/radic2682/strata/releases) 페이지에 있습니다.
+
+- `Strata_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 현재 사용자에게만 설치합니다.
+- `strata-<버전>-x86_64-unknown-linux-musl`과 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 이미 들어 있습니다.
+- 설치 파일에 아직 코드 서명이 없어서, 처음 실행할 때 Windows SmartScreen이 "Windows의 PC 보호"를 띄울 수 있습니다. **추가 정보**를 누르고 **실행**을 누르세요. 업데이트는 설치 전에 Strata 자체 서명으로 확인합니다. [FAQ](docs/FAQ.ko.md)와 [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)를 참고하세요.
+
+## 소스에서 빌드하기
+
+Node.js 22 이상, Rust stable 툴체인, [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/)(Windows에서는 Microsoft C++ Build Tools와 WebView2)이 필요합니다. Linux 서버 실행 파일을 빌드하려면 WSL이나 `x86_64-unknown-linux-musl` 대상이 있는 Linux 장비가 필요합니다. 자세한 준비와 로컬 SSH 시험 서버 만드는 법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+
+```bash
+git clone https://github.com/radic2682/strata.git
+cd strata/app
+npm ci
+npm run tauri dev
+```
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `cd app && npm run tauri dev` | 데스크톱 앱을 개발 모드로 실행 |
+| `cd app && npm run dev` | 가짜 서버로 화면만 브라우저에서 보기 |
+| `cd app && npm test` | 프런트엔드 단위 시험 |
+| `cd app && npm run build` | 타입 검사와 프런트엔드 빌드 |
+| `cargo test --workspace` | Rust 시험 (프로토콜, 서버, 앱 백엔드) |
+| `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` | 서식과 린트 |
+| `scripts/build-server.sh` | 정적 Linux 서버 실행 파일(musl, WSL)을 `app/src-tauri/resources/server/x86_64/strata`에 빌드 |
+| `node --test scripts/` | 릴리스 스크립트 시험 |
+| `node scripts/release-scan.mjs` | 추적 파일에 개인 경로, 이메일, 금지어가 없는지 검사 |
+| `node scripts/bump-version.mjs --check` | 버전이 적힌 곳을 모두 보여 주고, 서로 다르면 실패 |
+| `node scripts/notices.mjs` | 의존성 목록으로 `THIRD_PARTY_NOTICES.md`를 다시 만듦 |
+| `node scripts/release-local.mjs` | 이 PC에서 릴리스 계획, 빌드, 게시 (아래 참고) |
+
+### 릴리스
+
+릴리스는 Windows PC에서 빌드하고 GitHub CLI로 올립니다. GitHub Actions의 릴리스 워크플로는 손으로 시작할 때만 돕니다.
+
+1. `node scripts/bump-version.mjs <버전>`을 실행하면 패키지 파일, `Cargo.lock`, README 배지의 버전이 모두 바뀌고 `docs/releases/v<버전>.md`가 생깁니다. 릴리스 노트를 영어로 채우고 커밋한 뒤, 태그는 직접 만들어 올립니다: `git tag v<버전>`, `git push origin v<버전>`. 릴리스 스크립트는 태그를 만들거나 올리지 않습니다.
+2. 서명용 비밀 값은 환경 변수나 저장소 밖의 env 파일(기본 `C:\Workspace\.strata-release\release.env`, 다른 곳이면 `STRATA_RELEASE_ENV`)에 한 줄에 하나씩 `KEY=VALUE`로 둡니다: `TAURI_SIGNING_PRIVATE_KEY`(또는 `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비어 있어도 됩니다), `STRATA_UPDATER_PUBLIC_KEY`. 환경 변수에 이미 있는 값이 먼저입니다. 비밀 값은 출력하지 않습니다.
+3. `node scripts/release-local.mjs`는 실제로 빌드하지 않고 계획과 빠진 것만 보여 줍니다.
+4. `node scripts/release-local.mjs --build`는 시험, 린트, 배포 검사를 돌리고, 서버 실행 파일을 빌드하고(`scripts/build-server.sh` 또는 `--server-bin <파일>`), 릴리스 설정을 확인하고, 업데이트 설정으로 설치 파일을 빌드해 `dist-release/v<버전>/`에 `latest.json`과 함께 모읍니다.
+5. `node scripts/release-local.mjs --build --publish`는 여기에 더해 `gh release create --verify-tag`로 GitHub 릴리스를 만들고, `docs/releases/v<버전>.md`를 노트로 씁니다. 먼저 살펴보려면 `--draft`를, 이미 있는 릴리스의 파일을 바꾸려면 `--clobber`를 붙입니다.
+
+## 보안과 개인 정보
+
+Strata에는 계정도, 사용 통계 수집도, 자체 서버도 없습니다. 내 SSH 클라이언트와 SSH 설정을 그대로 쓰고, 비밀번호나 OTP를 저장하지 않으며, 올린 서버 실행 파일은 해시를 확인한 뒤에 설치합니다. 서버 쪽 프로그램은 포트를 열지 않고 스스로 네트워크에 연결하지 않습니다. 업데이트에는 서명이 붙습니다. 지키는 약속 전체와 취약점 알리는 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
+
+## 기여하기
+
+이슈와 풀 리퀘스트를 환영합니다. 준비, 돌려야 할 검사, 커밋 메시지 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다. 화면 문구는 [docs/copy-guide.md](docs/copy-guide.md)를 따릅니다.
+
+## 라이선스
+
+[MIT](LICENSE)입니다. 함께 쓰는 외부 구성 요소는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
