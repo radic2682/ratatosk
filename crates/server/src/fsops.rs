@@ -98,6 +98,11 @@ pub fn list_dir(path: &str) -> Result<(String, Vec<DirEntry>), RpcError> {
     Ok((display(strip_verbatim(&p)), entries))
 }
 
+/// `canonicalize` without the Windows verbatim prefix.
+pub fn canonical(p: &Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::canonicalize(p).map(|c| strip_verbatim(&c).to_path_buf())
+}
+
 /// `canonicalize` on Windows yields `\\?\C:\...`; show the familiar form.
 fn strip_verbatim(p: &Path) -> &Path {
     #[cfg(windows)]

@@ -196,6 +196,9 @@ pub struct RefSnapshot {
     pub stashes: Vec<Stash>,
     /// Upstream settings live in the config file.
     pub config_stamp: u64,
+    /// `.git/shallow` moves with `fetch --deepen` / `--unshallow`; commits
+    /// that were missing may exist now.
+    pub shallow_stamp: u64,
 }
 
 fn file_stamp(p: &Path) -> u64 {
@@ -280,6 +283,7 @@ impl RefSnapshot {
             refs,
             stashes: read_stashes(repo.common_dir()),
             config_stamp: file_stamp(&repo.common_dir().join("config")),
+            shallow_stamp: file_stamp(&repo.common_dir().join("shallow")),
         })
     }
 }
@@ -292,6 +296,30 @@ fn short_name(full: &str) -> &str {
 }
 
 // ───────────────────────── graph ─────────────────────────
+
+/// Which branch tips the graph is built from (for the session only).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GraphFilter {
+    /// Refs left out of the graph (unless HEAD points there).
+    pub hidden: Vec<String>,
+    /// When not empty, only these refs (and HEAD) are graph tips.
+    pub solo: Vec<String>,
+}
+
+impl GraphFilter {
+    /// A ref matches by full name (`refs/heads/x`) or short name (`x`, `origin/x`).
+    fn matches(list: &[String], full: &str) -> bool {
+        let short = short_name(full);
+        list.iter().any(|n| n == full || n == short)
+    }
+
+    pub fn allows(&self, full: &str) -> bool {
+        if !self.solo.is_empty() {
+            return Self::matches(&self.solo, full);
+        }
+        !Self::matches(&self.hidden, full)
+    }
+}
 
 /// Rough JSON budget of one Log page; well under the frame limit.
 const PAGE_BUDGET: usize = 16 * 1024 * 1024;
@@ -310,6 +338,7 @@ pub struct Graph {
     labels: HashMap<u32, Vec<RefLabel>>,
     pub refs: Refs,
     pub snapshot: RefSnapshot,
+    pub filter: GraphFilter,
 }
 
 impl Graph {
@@ -420,7 +449,12 @@ impl Graph {
 }
 
 /// Lays out the graph for `snap`, decoding whatever commits `store` lacks.
-pub fn build_graph(store: &mut Store, repo: &gix::Repository, snap: &RefSnapshot) -> Graph {
+pub fn build_graph(
+    store: &mut Store,
+    repo: &gix::Repository,
+    snap: &RefSnapshot,
+    filter: &GraphFilter,
+) -> Graph {
     let t0 = Instant::now();
     let before = store.len();
     let mut tips: Vec<u32> = Vec::new();
@@ -428,14 +462,16 @@ pub fn build_graph(store: &mut Store, repo: &gix::Repository, snap: &RefSnapshot
     let mut resolve = |store: &mut Store, id: ObjectId| -> Option<u32> {
         *tip_of.entry(id).or_insert_with(|| store.ensure(repo, id))
     };
-    for r in &snap.refs {
+    for r in snap.refs.iter().filter(|r| filter.allows(&r.full)) {
         if let Some(s) = resolve(store, r.id) {
             tips.push(s);
         }
     }
+    let mut head_slot = None;
     if let Some(h) = snap.head_id {
         if let Some(s) = resolve(store, h) {
             tips.push(s);
+            head_slot = Some(s);
         }
     }
     let t_load = t0.elapsed();
@@ -475,7 +511,7 @@ pub fn build_graph(store: &mut Store, repo: &gix::Repository, snap: &RefSnapshot
             _ => 0,
         })
         .collect();
-    let order = graph::topo_order(&nodes, &parents, &time);
+    let order = graph::topo_order(&nodes, &parents, &time, head_slot);
 
     let mut row_of_slot = vec![u32::MAX; store.len()];
     for (r, &s) in order.iter().enumerate() {
@@ -551,6 +587,7 @@ pub fn build_graph(store: &mut Store, repo: &gix::Repository, snap: &RefSnapshot
             stashes: vec![],
         },
         snapshot: snap.clone(),
+        filter: filter.clone(),
     };
     g.labels = make_labels(&g, snap);
     g.refs = make_refs(&g, repo, snap);
@@ -826,8 +863,8 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
         "--no-ext-diff",
     ]);
     match parents.first() {
-        Some(p) => cmd.arg(p).arg(sha),
-        None => cmd.arg("--root").arg(sha),
+        Some(p) => cmd.arg(p).arg(id.to_string()),
+        None => cmd.arg("--root").arg(id.to_string()),
     };
     let out = git::run_ok(&mut cmd, "diff-tree")?;
     let mut files = parse_raw_numstat(&out.stdout);

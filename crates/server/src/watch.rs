@@ -89,7 +89,7 @@ pub fn classify_git(rel: &str) -> GitKind {
     }
     match rel {
         "index" => GitKind::Index,
-        "HEAD" | "packed-refs" | "config" | "refs" | "logs/refs/stash" => GitKind::Refs,
+        "HEAD" | "packed-refs" | "config" | "refs" | "logs/refs/stash" | "shallow" => GitKind::Refs,
         "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "REBASE_HEAD" | "BISECT_LOG"
         | "rebase-merge" | "rebase-apply" => GitKind::Index,
         _ if rel.starts_with("refs/") => GitKind::Refs,
@@ -121,7 +121,14 @@ pub fn locate(cfg: &Config, p: &Path) -> Where {
         }
     }
     if let Ok(rel) = p.strip_prefix(&cfg.common_dir) {
-        return Where::Git(classify_git(&rel_str(rel)));
+        let rel = rel_str(rel);
+        let k = classify_git(&rel);
+        // In a linked worktree the common dir's own HEAD, index and merge
+        // state belong to the main worktree; only shared refs matter here.
+        if cfg.git_dir != cfg.common_dir && (rel == "HEAD" || k == GitKind::Index) {
+            return Where::Git(GitKind::Ignore);
+        }
+        return Where::Git(k);
     }
     if cfg.bare {
         return Where::Outside;
@@ -391,6 +398,10 @@ struct Pending {
     index: bool,
     worktree: bool,
     paths: BTreeSet<String>,
+    /// More paths changed than were kept in `paths`.
+    overflow: bool,
+    /// The backend lost events; directories made meanwhile need watches.
+    rescan: bool,
     first: Option<Instant>,
     last: Option<Instant>,
 }
@@ -422,7 +433,27 @@ fn event_loop(
         };
         match rx.recv_timeout(wait) {
             Ok(Ok(ev)) => {
-                let new_dirs = absorb(&cfg, &ev, &mut p);
+                let mut new_dirs = absorb(&cfg, &ev, &mut p);
+                if std::mem::take(&mut p.rescan) {
+                    // walk everything again; already watched directories are no-ops
+                    let mut a = Notify {
+                        w: &mut w,
+                        count,
+                        max: cfg.max_watches,
+                    };
+                    let mut res = add_git_dirs(&mut a, &cfg);
+                    if res.is_ok() && !cfg.bare {
+                        res =
+                            add_tree(&mut a, &cfg.root, &worktree_skip(&cfg, &ignored)).map(|_| ());
+                    }
+                    count = a.count;
+                    if let Err(reason) = res {
+                        drop(w);
+                        on_change(Change::Degraded(reason));
+                        return poll_loop(cfg, stop, polling, on_change);
+                    }
+                    new_dirs.clear();
+                }
                 for d in new_dirs {
                     let in_git = d.starts_with(&cfg.git_dir) || d.starts_with(&cfg.common_dir);
                     let skip_ok = in_git || !is_ignored(&cfg.root, &d);
@@ -474,6 +505,8 @@ fn absorb(cfg: &Config, ev: &notify::Event, p: &mut Pending) -> Vec<PathBuf> {
         p.refs = true;
         p.index = true;
         p.worktree = !cfg.bare;
+        p.overflow = true;
+        p.rescan = true;
     } else {
         match ev.kind {
             // reads (git status, editors opening files) are not changes
@@ -501,6 +534,8 @@ fn absorb(cfg: &Config, ev: &notify::Event, p: &mut Pending) -> Vec<PathBuf> {
                     p.worktree = true;
                     if p.paths.len() < 2000 {
                         p.paths.insert(rel);
+                    } else {
+                        p.overflow = true;
                     }
                 }
             }
@@ -518,8 +553,9 @@ fn flush(cfg: &Config, p: Pending, stop: &AtomicBool, on_change: &impl Fn(Change
     let mut paths: Vec<String> = Vec::new();
     if worktree && !p.paths.is_empty() {
         paths = filter_ignored(&cfg.root, p.paths.into_iter().collect());
-        // every changed path was ignored: nothing the UI shows has changed
-        if paths.is_empty() {
+        // every changed path was ignored: nothing the UI shows has changed,
+        // unless paths beyond the sample were dropped (they may not be)
+        if paths.is_empty() && !p.overflow {
             worktree = false;
         }
         paths.truncate(SAMPLE);
@@ -553,6 +589,7 @@ fn poll_snapshot(cfg: &Config) -> HashMap<PathBuf, Stamp> {
         cfg.common_dir.join("packed-refs"),
         cfg.common_dir.join("config"),
         cfg.common_dir.join("logs/refs/stash"),
+        cfg.common_dir.join("shallow"),
     ];
     for marker in [
         "MERGE_HEAD",
@@ -597,7 +634,7 @@ fn probe_worktree(root: &Path) -> Option<HashMap<String, u64>> {
         "status",
         "--porcelain=v2",
         "-z",
-        "--untracked-files=normal",
+        "--untracked-files=all",
     ]))
     .ok()?;
     if !out.ok() {
@@ -726,6 +763,7 @@ mod tests {
 
     #[test]
     fn classifies_git_paths() {
+        assert_eq!(classify_git("shallow"), GitKind::Refs);
         assert_eq!(classify_git("index"), GitKind::Index);
         assert_eq!(classify_git("index.lock"), GitKind::Ignore);
         assert_eq!(classify_git("HEAD"), GitKind::Refs);
@@ -771,6 +809,56 @@ mod tests {
         assert_eq!(
             locate(&linked, &linked.git_dir.join("index")),
             Where::Git(GitKind::Index)
+        );
+        // the main worktree's index and HEAD are not ours
+        assert_eq!(
+            locate(&linked, &root.join(".git").join("index")),
+            Where::Git(GitKind::Ignore)
+        );
+        assert_eq!(
+            locate(&linked, &root.join(".git").join("HEAD")),
+            Where::Git(GitKind::Ignore)
+        );
+        assert_eq!(
+            locate(&linked, &root.join(".git").join("shallow")),
+            Where::Git(GitKind::Refs)
+        );
+    }
+
+    #[test]
+    fn flood_of_ignored_paths_does_not_hide_an_overflowed_batch() {
+        let dir = init_repo();
+        let cfg = real_cfg(&dir);
+        let got = std::sync::Mutex::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        let mut p = Pending {
+            worktree: true,
+            paths: ["x.o".to_string()].into_iter().collect(),
+            ..Default::default()
+        };
+        flush(&cfg, std::mem::take(&mut p), &stop, &|c| {
+            got.lock().unwrap().push(c)
+        });
+        assert!(
+            got.lock().unwrap().is_empty(),
+            "only ignored paths: no event"
+        );
+        let p = Pending {
+            worktree: true,
+            overflow: true,
+            paths: ["x.o".to_string()].into_iter().collect(),
+            ..Default::default()
+        };
+        flush(&cfg, p, &stop, &|c| got.lock().unwrap().push(c));
+        let got = got.into_inner().unwrap();
+        assert_eq!(
+            got,
+            vec![Change::Batch {
+                refs: false,
+                index: false,
+                worktree: true,
+                paths: vec![]
+            }]
         );
     }
 

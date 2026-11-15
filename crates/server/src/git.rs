@@ -4,12 +4,13 @@
 //! child must never read it), piped output, and an environment that keeps git
 //! from waiting on a terminal, an editor or a pager that nobody can answer.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use strata_protocol::{ErrorCode, RpcError};
@@ -107,27 +108,230 @@ pub fn read_cmd(root: &Path) -> Command {
     c
 }
 
-fn spawn(c: &mut Command) -> Result<Child, RpcError> {
-    c.spawn().map_err(|e| {
-        let message = if e.kind() == std::io::ErrorKind::NotFound {
-            "git is not installed on the server (or not on PATH)".to_string()
-        } else {
-            format!("could not start git: {e}")
-        };
-        RpcError {
-            code: ErrorCode::Internal,
-            message,
-        }
-    })
+fn cancelled_error() -> RpcError {
+    RpcError {
+        code: ErrorCode::Cancelled,
+        message: "cancelled".into(),
+    }
 }
 
 fn describe(c: &Command) -> String {
     c.get_args()
         .map(|a| a.to_string_lossy().into_owned())
-        .filter(|a| a != "-c" && !a.starts_with("core.quotepath") && !a.starts_with("color.ui"))
+        .filter(|a| a != "-c" && !a.contains('='))
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+// ───────────────────────── child registry ─────────────────────────
+
+/// Children by request id, so `Cancel` can stop every git a request started
+/// (not only streaming ones: a commit hook can hang too) and shutdown can
+/// reap them all.
+#[derive(Default, Clone)]
+pub struct Procs {
+    inner: Arc<Mutex<ProcState>>,
+}
+
+#[derive(Default)]
+struct ProcState {
+    running: HashMap<u64, Vec<u32>>,
+    /// Requests cancelled so far; a cancel can arrive before the request has
+    /// started its git, which must then not start at all.
+    cancelled: HashSet<u64>,
+    shutting_down: bool,
+}
+
+thread_local! {
+    /// The request the current thread works for, set by [`Procs::in_request`].
+    static CURRENT: RefCell<Option<(u64, Procs)>> = const { RefCell::new(None) };
+}
+
+impl Procs {
+    /// Runs `f` on behalf of request `id`: every git spawned inside is
+    /// registered under that id.
+    pub fn in_request<T>(&self, id: u64, f: impl FnOnce() -> T) -> T {
+        CURRENT.with(|c| *c.borrow_mut() = Some((id, self.clone())));
+        let r = f();
+        CURRENT.with(|c| *c.borrow_mut() = None);
+        self.inner.lock().unwrap().cancelled.remove(&id);
+        r
+    }
+
+    pub fn cancel(&self, id: u64) {
+        let pids = {
+            let mut st = self.inner.lock().unwrap();
+            // ids are never reused; bound the set against cancels for requests
+            // that had already finished
+            if st.cancelled.len() > 10_000 {
+                st.cancelled.clear();
+            }
+            st.cancelled.insert(id);
+            st.running.get(&id).cloned().unwrap_or_default()
+        };
+        for pid in pids {
+            terminate(pid);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                kill_hard(pid);
+            });
+        }
+    }
+
+    fn is_cancelled(&self, id: u64) -> bool {
+        let st = self.inner.lock().unwrap();
+        st.shutting_down || st.cancelled.contains(&id)
+    }
+
+    /// Stops every child: SIGTERM, a short grace period, then SIGKILL, all
+    /// before returning (the process is about to exit, so no timer thread).
+    pub fn kill_all(&self) {
+        let pids: Vec<u32> = {
+            let mut st = self.inner.lock().unwrap();
+            st.shutting_down = true;
+            st.running.values().flatten().copied().collect()
+        };
+        if pids.is_empty() {
+            return;
+        }
+        for &pid in &pids {
+            terminate(pid);
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline && !self.inner.lock().unwrap().running.is_empty() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for pid in pids {
+            kill_hard(pid);
+        }
+    }
+
+    fn register(&self, id: u64, pid: u32) {
+        self.inner
+            .lock()
+            .unwrap()
+            .running
+            .entry(id)
+            .or_default()
+            .push(pid);
+    }
+
+    fn unregister(&self, id: u64, pid: u32) {
+        let mut st = self.inner.lock().unwrap();
+        if let Some(v) = st.running.get_mut(&id) {
+            v.retain(|&p| p != pid);
+            if v.is_empty() {
+                st.running.remove(&id);
+            }
+        }
+    }
+}
+
+/// A spawned child, registered with the current request until dropped.
+struct Spawned {
+    child: Child,
+    owner: Option<(u64, Procs)>,
+}
+
+impl Spawned {
+    /// Turns a finished run into `Cancelled` when the request was cancelled.
+    fn check_cancelled(&self) -> Result<(), RpcError> {
+        match &self.owner {
+            Some((id, procs)) if procs.is_cancelled(*id) => Err(cancelled_error()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for Spawned {
+    fn drop(&mut self) {
+        if let Some((id, procs)) = &self.owner {
+            procs.unregister(*id, self.child.id());
+        }
+    }
+}
+
+fn spawn(c: &mut Command) -> Result<Spawned, RpcError> {
+    let owner = CURRENT.with(|cur| cur.borrow().clone());
+    if let Some((id, procs)) = &owner {
+        if procs.is_cancelled(*id) {
+            return Err(cancelled_error());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own process group, so a kill also reaches ssh, hooks and
+        // remote helpers that git started.
+        c.process_group(0);
+        #[cfg(target_os = "linux")]
+        unsafe {
+            // If this server dies without cleaning up, the kernel stops git
+            // too. Requests wait for their children on the spawning thread,
+            // so the thread-based trigger cannot fire early.
+            c.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+    }
+    let child = c.spawn().map_err(|e| {
+        let message = if e.kind() == std::io::ErrorKind::NotFound {
+            "git is not installed on the server (or not on PATH)".to_string()
+        } else {
+            format!("could not start git\n{e}")
+        };
+        RpcError {
+            code: ErrorCode::Internal,
+            message,
+        }
+    })?;
+    if let Some((id, procs)) = &owner {
+        procs.register(*id, child.id());
+        // a cancel may have landed between the check above and registration
+        if procs.is_cancelled(*id) {
+            terminate(child.id());
+        }
+    }
+    Ok(Spawned { child, owner })
+}
+
+#[cfg(unix)]
+fn terminate(pid: u32) {
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGTERM);
+    }
+}
+
+#[cfg(unix)]
+fn kill_hard(pid: u32) {
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn terminate(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(windows)]
+fn kill_hard(pid: u32) {
+    terminate(pid)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn terminate(_pid: u32) {}
+
+#[cfg(not(any(unix, windows)))]
+fn kill_hard(_pid: u32) {}
+
+// ───────────────────────── running ─────────────────────────
 
 /// Runs to completion and captures output, whatever the exit code.
 pub fn run(c: &mut Command) -> Result<Output, RpcError> {
@@ -136,13 +340,31 @@ pub fn run(c: &mut Command) -> Result<Output, RpcError> {
 
 /// Like [`run`], feeding `input` on stdin.
 pub fn run_with_input(c: &mut Command, input: Option<&[u8]>) -> Result<Output, RpcError> {
+    run_full(c, input, None)
+}
+
+/// Like [`run_with_input`], killing git after `limit` (hooks or a signing
+/// program waiting for input that never comes).
+pub fn run_with_timeout(
+    c: &mut Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> Result<Output, RpcError> {
+    run_full(c, input, Some(limit))
+}
+
+fn run_full(
+    c: &mut Command,
+    input: Option<&[u8]>,
+    limit: Option<Duration>,
+) -> Result<Output, RpcError> {
     let started = Instant::now();
     if input.is_some() {
         c.stdin(Stdio::piped());
     }
-    let mut child = spawn(c)?;
+    let mut sp = spawn(c)?;
     if let Some(data) = input {
-        let mut stdin = child.stdin.take().expect("stdin piped");
+        let mut stdin = sp.child.stdin.take().expect("stdin piped");
         let data = data.to_vec();
         // A separate thread so a child that writes a lot before reading
         // stdin cannot deadlock against us.
@@ -150,20 +372,107 @@ pub fn run_with_input(c: &mut Command, input: Option<&[u8]>) -> Result<Output, R
             let _ = stdin.write_all(&data);
         });
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| internal(format!("waiting for git: {e}")))?;
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    if let Some(limit) = limit {
+        let pid = sp.child.id();
+        let flag = timed_out.clone();
+        std::thread::spawn(move || {
+            if done_rx.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout) {
+                flag.store(true, Ordering::SeqCst);
+                terminate(pid);
+                std::thread::sleep(Duration::from_secs(2));
+                kill_hard(pid);
+            }
+        });
+    }
+    let mut stdout = sp.child.stdout.take().expect("stdout piped");
+    let out_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = stdout.read_to_end(&mut v);
+        v
+    });
+    let mut stderr = Vec::new();
+    if let Some(mut e) = sp.child.stderr.take() {
+        let _ = e.read_to_end(&mut stderr);
+    }
+    let status = sp
+        .child
+        .wait()
+        .map_err(|e| internal(format!("waiting for git\n{e}")))?;
+    let _ = done_tx.send(());
+    let stdout = out_thread.join().unwrap_or_default();
     log!(
         "git {} -> {} in {:?}",
         describe(c),
-        out.status,
+        status,
         started.elapsed()
     );
+    sp.check_cancelled()?;
+    if timed_out.load(Ordering::SeqCst) {
+        return Err(RpcError {
+            code: ErrorCode::GitFailed,
+            message: format!(
+                "git timed out after {} s\n{}",
+                limit.unwrap_or_default().as_secs(),
+                String::from_utf8_lossy(&stderr).trim()
+            ),
+        });
+    }
     Ok(Output {
-        status: out.status,
-        stdout: out.stdout,
-        stderr: out.stderr,
+        status,
+        stdout,
+        stderr,
     })
+}
+
+/// Runs and reads at most `max` bytes of stdout, stopping git after that.
+/// Returns the bytes and whether there was more.
+pub fn run_capped(c: &mut Command, max: usize) -> Result<(Output, bool), RpcError> {
+    let mut sp = spawn(c)?;
+    let mut stdout = sp.child.stdout.take().expect("stdout piped");
+    let mut stderr_pipe = sp.child.stderr.take().expect("stderr piped");
+    let err_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut v);
+        v
+    });
+    let mut buf = Vec::new();
+    let mut more = false;
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        match stdout.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let room = max.saturating_sub(buf.len());
+                buf.extend_from_slice(&chunk[..n.min(room)]);
+                if n > room {
+                    more = true;
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    if more {
+        drop(stdout);
+        let _ = sp.child.kill();
+    }
+    let status = sp
+        .child
+        .wait()
+        .map_err(|e| internal(format!("waiting for git\n{e}")))?;
+    let stderr = err_thread.join().unwrap_or_default();
+    sp.check_cancelled()?;
+    Ok((
+        Output {
+            status,
+            stdout: buf,
+            stderr,
+        },
+        more,
+    ))
 }
 
 /// Runs and fails with [`ErrorCode::GitFailed`] (git's stderr) on a non-zero exit.
@@ -178,68 +487,33 @@ pub fn internal(message: impl Into<String>) -> RpcError {
     }
 }
 
-/// Running streaming children by request id, so `Cancel` can stop them and
-/// shutdown can reap them.
-#[derive(Default, Clone)]
-pub struct Procs {
-    inner: Arc<Mutex<HashMap<u64, Running>>>,
+/// The installed git's (major, minor), read once.
+pub fn version() -> (u32, u32) {
+    static V: OnceLock<(u32, u32)> = OnceLock::new();
+    *V.get_or_init(|| {
+        let out = Command::new("git")
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        parse_version(&out)
+    })
 }
 
-#[derive(Clone)]
-struct Running {
-    pid: u32,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Procs {
-    pub fn cancel(&self, id: u64) -> bool {
-        let running = self.inner.lock().unwrap().get(&id).cloned();
-        match running {
-            Some(r) => {
-                r.cancelled.store(true, Ordering::SeqCst);
-                kill_tree(r.pid);
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn kill_all(&self) {
-        let all: Vec<Running> = self.inner.lock().unwrap().values().cloned().collect();
-        for r in all {
-            r.cancelled.store(true, Ordering::SeqCst);
-            kill_tree(r.pid);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn kill_tree(pid: u32) {
-    // The child leads its own process group (see `run_streaming`), so this
-    // also stops ssh / remote helpers it started.
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGTERM);
-    }
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
+/// "git version 2.43.0" → (2, 43); unknown → (0, 0).
+pub fn parse_version(s: &str) -> (u32, u32) {
+    let v = s.split_whitespace().nth(2).unwrap_or("");
+    let mut it = v.split('.').map(|p| {
+        p.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
     });
+    let major = it.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    let minor = it.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    (major, minor)
 }
-
-#[cfg(windows)]
-fn kill_tree(pid: u32) {
-    let _ = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(any(unix, windows)))]
-fn kill_tree(_pid: u32) {}
 
 /// Splits git progress output into lines. Progress meters redraw with `\r`;
 /// those redraws are rate-limited, but the last one before a real newline is
@@ -317,43 +591,20 @@ impl ProgressSplitter {
 }
 
 /// Runs a long git command, handing each stderr progress line to `progress`.
-/// The process can be stopped with [`Procs::cancel`] using `id`.
+/// Like every git run inside [`Procs::in_request`], `Cancel` stops it.
 pub fn run_streaming(
     c: &mut Command,
-    id: u64,
-    procs: &Procs,
     mut progress: impl FnMut(String),
 ) -> Result<Output, RpcError> {
     let started = Instant::now();
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        c.process_group(0);
-    }
-    let mut child = spawn(c)?;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    procs.inner.lock().unwrap().insert(
-        id,
-        Running {
-            pid: child.id(),
-            cancelled: cancelled.clone(),
-        },
-    );
-    struct Unregister<'a>(&'a Procs, u64);
-    impl Drop for Unregister<'_> {
-        fn drop(&mut self) {
-            self.0.inner.lock().unwrap().remove(&self.1);
-        }
-    }
-    let _guard = Unregister(procs, id);
-
-    let mut stdout = child.stdout.take().expect("stdout piped");
+    let mut sp = spawn(c)?;
+    let mut stdout = sp.child.stdout.take().expect("stdout piped");
     let out_thread = std::thread::spawn(move || {
         let mut v = Vec::new();
         let _ = stdout.read_to_end(&mut v);
         v
     });
-    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
+    let mut stderr_pipe = sp.child.stderr.take().expect("stderr piped");
     let mut splitter = ProgressSplitter::new(Duration::from_millis(100));
     // Full lines kept for the error message; meter redraws are dropped.
     let mut stderr_lines: Vec<String> = Vec::new();
@@ -377,9 +628,10 @@ pub fn run_streaming(
         remember(&mut stderr_lines, &l);
         progress(l);
     }
-    let status = child
+    let status = sp
+        .child
         .wait()
-        .map_err(|e| internal(format!("waiting for git: {e}")))?;
+        .map_err(|e| internal(format!("waiting for git\n{e}")))?;
     let stdout = out_thread.join().unwrap_or_default();
     log!(
         "git {} -> {} in {:?}",
@@ -387,12 +639,7 @@ pub fn run_streaming(
         status,
         started.elapsed()
     );
-    if cancelled.load(Ordering::SeqCst) {
-        return Err(RpcError {
-            code: ErrorCode::Cancelled,
-            message: "cancelled".into(),
-        });
-    }
+    sp.check_cancelled()?;
     let mut stderr = stderr_lines.join("\n").into_bytes();
     stderr.push(b'\n');
     Ok(Output {
@@ -450,6 +697,15 @@ mod tests {
         s.feed(b"a: 1%\ra: 2%\r", t0, &mut out);
         s.finish(&mut out);
         assert_eq!(out, vec!["a: 1%", "a: 2%"]);
+    }
+
+    #[test]
+    fn parses_git_versions() {
+        assert_eq!(parse_version("git version 2.43.0"), (2, 43));
+        assert_eq!(parse_version("git version 2.30.1.windows.1"), (2, 30));
+        assert_eq!(parse_version("git version 1.8.3.1"), (1, 8));
+        assert_eq!(parse_version(""), (0, 0));
+        assert!(version() >= (2, 0), "a git is installed for the tests");
     }
 
     #[test]

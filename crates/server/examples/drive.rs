@@ -138,7 +138,10 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
         "open" => Request::OpenRepo { path: rest.into() },
         "refs" => Request::Refs,
         "status" => Request::Status,
-        "fetch" => Request::Fetch { remote: None },
+        "fetch" => Request::Fetch {
+            remote: None,
+            prune: false,
+        },
         "log" => {
             let (o, l) = rest.split_once(':').unwrap_or((rest, "200"));
             Request::Log {
@@ -162,6 +165,7 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
             Request::Diff {
                 target,
                 path: p.into(),
+                ignore_whitespace: false,
             }
         }
         _ if head.starts_with("detail@") => {

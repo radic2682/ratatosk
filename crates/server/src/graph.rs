@@ -20,7 +20,12 @@ pub const PALETTE: u16 = 8;
 /// `parents[i]` holds the parent indices of node `i`; parents outside `nodes`
 /// are ignored. `nodes` must not contain duplicates. Indices refer to a shared
 /// space of size `parents.len()`.
-pub fn topo_order(nodes: &[u32], parents: &[impl AsRef<[u32]>], time: &[i64]) -> Vec<u32> {
+pub fn topo_order(
+    nodes: &[u32],
+    parents: &[impl AsRef<[u32]>],
+    time: &[i64],
+    prefer: Option<u32>,
+) -> Vec<u32> {
     const ABSENT: u32 = u32::MAX;
     let n = parents.len();
     // children not yet emitted, per node; ABSENT marks nodes outside the set
@@ -40,8 +45,9 @@ pub fn topo_order(nodes: &[u32], parents: &[impl AsRef<[u32]>], time: &[i64]) ->
         .copied()
         .filter(|&c| pending[c as usize] == 0)
         .collect();
-    // oldest first, so the newest tip is on top of the stack
-    tips.sort_by_key(|&c| (time[c as usize], Reverse(c)));
+    // oldest first, so the newest tip is on top of the stack; among tips of
+    // the same second, `prefer` (HEAD) goes first
+    tips.sort_by_key(|&c| (time[c as usize], Some(c) == prefer, Reverse(c)));
     let mut stack = tips;
     let mut out = Vec::with_capacity(nodes.len());
     while let Some(c) = stack.pop() {
@@ -469,7 +475,7 @@ mod tests {
         }
         let time: Vec<i64> = (0..n).map(|_| rnd(1000) as i64).collect();
         let nodes: Vec<u32> = (0..n as u32).collect();
-        let order = topo_order(&nodes, &parents, &time);
+        let order = topo_order(&nodes, &parents, &time, None);
         let mut row_of = vec![0u32; n];
         for (r, &c) in order.iter().enumerate() {
             row_of[c as usize] = r as u32;
@@ -764,10 +770,10 @@ mod tests {
         // finishes before the next tip starts
         let parents = vec![vec![2u32], vec![], vec![]];
         let time = vec![30, 20, 10];
-        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![0, 2, 1]);
+        assert_eq!(topo_order(&[0, 1, 2], &parents, &time, None), vec![0, 2, 1]);
         // tips go newest first
         let time = vec![5, 20, 10];
-        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![1, 0, 2]);
+        assert_eq!(topo_order(&[0, 1, 2], &parents, &time, None), vec![1, 0, 2]);
 
         // m3 merges t2 into m2; by date the topic would interleave with main.
         // The merged branch comes right under its merge, then the main line.
@@ -775,7 +781,7 @@ mod tests {
         let parents = vec![vec![m2, t2], vec![t1], vec![m1], vec![m1], vec![]];
         let time = vec![10, 9, 8, 7, 1];
         assert_eq!(
-            topo_order(&[0, 1, 2, 3, 4], &parents, &time),
+            topo_order(&[0, 1, 2, 3, 4], &parents, &time, None),
             vec![m3, t2, t1, m2, m1]
         );
 
@@ -783,7 +789,20 @@ mod tests {
         let (a, b, base) = (0u32, 1, 2);
         let parents = vec![vec![base], vec![base], vec![]];
         let time = vec![10, 5, 1];
-        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![a, b, base]);
+        assert_eq!(
+            topo_order(&[0, 1, 2], &parents, &time, None),
+            vec![a, b, base]
+        );
+        // tips of the same second: the preferred one (HEAD) first
+        let time = vec![5, 5, 1];
+        assert_eq!(
+            topo_order(&[0, 1, 2], &parents, &time, Some(b)),
+            vec![b, a, base]
+        );
+        assert_eq!(
+            topo_order(&[0, 1, 2], &parents, &time, Some(a)),
+            vec![a, b, base]
+        );
     }
 
     #[test]

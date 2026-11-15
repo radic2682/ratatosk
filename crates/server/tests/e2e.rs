@@ -92,6 +92,7 @@ impl Env {
             next: 1,
             events: Vec::new(),
             progress: Vec::new(),
+            early: Default::default(),
         };
         match cl.recv(Duration::from_secs(10)) {
             Some(ServerMsg::Hello {
@@ -111,6 +112,14 @@ impl Env {
     }
 }
 
+fn git_version() -> (u32, u32) {
+    let out = Command::new("git").arg("--version").output().unwrap();
+    let s = String::from_utf8_lossy(&out.stdout).to_string();
+    let v = s.split_whitespace().nth(2).unwrap_or("0.0").to_string();
+    let mut it = v.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0))
+}
+
 fn strip_verbatim(p: PathBuf) -> PathBuf {
     match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
         Some(rest) => PathBuf::from(rest),
@@ -125,6 +134,8 @@ struct Client {
     next: u64,
     events: Vec<Event>,
     progress: Vec<(u64, String)>,
+    /// Responses that arrived while waiting for another request.
+    early: std::collections::HashMap<u64, RpcResult>,
 }
 
 impl Client {
@@ -144,14 +155,21 @@ impl Client {
     }
 
     fn wait(&mut self, id: u64) -> Result<Response, RpcError> {
+        let unwrap = |result: RpcResult| match result {
+            RpcResult::Ok { value } => Ok(value),
+            RpcResult::Err { error } => Err(error),
+        };
+        if let Some(result) = self.early.remove(&id) {
+            return unwrap(result);
+        }
         let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
             match self.recv(Duration::from_millis(200)) {
                 Some(ServerMsg::Response { id: rid, result }) if rid == id => {
-                    return match result {
-                        RpcResult::Ok { value } => Ok(value),
-                        RpcResult::Err { error } => Err(error),
-                    }
+                    return unwrap(result)
+                }
+                Some(ServerMsg::Response { id: rid, result }) => {
+                    self.early.insert(rid, result);
                 }
                 Some(ServerMsg::Event { event }) => self.events.push(event),
                 Some(ServerMsg::Progress { id, line }) => self.progress.push((id, line)),
@@ -225,6 +243,7 @@ impl Client {
         match self.ok(Request::Diff {
             target,
             path: path.into(),
+            ignore_whitespace: false,
         }) {
             Response::Diff { diff } => diff,
             other => panic!("{other:?}"),
@@ -687,7 +706,8 @@ fn status_with_renames_unicode_and_spaces() {
     assert_eq!(
         c.call(Request::Diff {
             target: DiffTarget::Unstaged,
-            path: "../escape".into()
+            path: "../escape".into(),
+            ignore_whitespace: false
         })
         .unwrap_err()
         .code,
@@ -721,6 +741,7 @@ fn hunk_staging_round_trip() {
         path: "f.txt".into(),
         hunk: 1,
         reverse: false,
+        hunk_id: None,
     });
     let staged = c.diff(DiffTarget::Staged, "f.txt");
     assert_eq!(staged.hunks.len(), 1);
@@ -739,6 +760,7 @@ fn hunk_staging_round_trip() {
         path: "f.txt".into(),
         hunk: 0,
         reverse: true,
+        hunk_id: None,
     });
     assert!(c.diff(DiffTarget::Staged, "f.txt").hunks.is_empty());
     assert_eq!(c.diff(DiffTarget::Unstaged, "f.txt").hunks.len(), 2);
@@ -747,7 +769,8 @@ fn hunk_staging_round_trip() {
         c.call(Request::StageHunk {
             path: "f.txt".into(),
             hunk: 9,
-            reverse: false
+            reverse: false,
+            hunk_id: None
         })
         .unwrap_err()
         .code,
@@ -794,6 +817,7 @@ fn hunk_staging_round_trip() {
         path: "new.txt".into(),
         hunk: 0,
         reverse: false,
+        hunk_id: None,
     });
     assert_eq!(
         kinds(&c.status().staged),
@@ -804,6 +828,7 @@ fn hunk_staging_round_trip() {
         path: "new.txt".into(),
         hunk: 0,
         reverse: true,
+        hunk_id: None,
     });
     assert!(c.status().staged.is_empty());
 }
@@ -841,6 +866,8 @@ fn unstage_in_repo_without_commits() {
     c.done(Request::Commit {
         message: "first".into(),
         amend: false,
+        sign_off: false,
+        no_verify: false,
     });
     c.event("RefsChanged after first commit", |e| {
         matches!(e, Event::RefsChanged { total: 1 })
@@ -884,7 +911,9 @@ fn discard_commit_amend_branches_checkout() {
     assert_eq!(
         c.call(Request::Commit {
             message: "  ".into(),
-            amend: false
+            amend: false,
+            sign_off: false,
+            no_verify: false
         })
         .unwrap_err()
         .code,
@@ -893,21 +922,27 @@ fn discard_commit_amend_branches_checkout() {
     c.done(Request::Commit {
         message: "add n\n\nwith body".into(),
         amend: false,
+        sign_off: false,
+        no_verify: false,
     });
     let total = c.log().len();
-    assert_eq!(c.log()[0].summary, "add n");
+    assert_eq!(head_summary(&mut c), "add n");
     c.done(Request::Commit {
         message: "add n (amended)".into(),
         amend: true,
+        sign_off: false,
+        no_verify: false,
     });
     let rows = c.log();
     assert_eq!(rows.len(), total);
-    assert_eq!(rows[0].summary, "add n (amended)");
+    assert_eq!(head_summary(&mut c), "add n (amended)");
     c.done(Request::Commit {
         message: String::new(),
         amend: true,
+        sign_off: false,
+        no_verify: false,
     });
-    assert_eq!(c.log()[0].summary, "add n (amended)");
+    assert_eq!(head_summary(&mut c), "add n (amended)");
 
     // branches
     c.done(Request::CreateBranch {
@@ -1016,29 +1051,45 @@ fn merge_conflict_and_stash() {
     c.done(Request::StashSave {
         message: Some("first".into()),
         include_untracked: true,
+        paths: None,
     });
     assert!(!r.join("u.txt").exists());
     assert!(c.status().unstaged.is_empty());
     let refs = c.refs();
     assert_eq!(refs.stashes.len(), 1);
     assert!(refs.stashes[0].message.contains("first"));
-    c.done(Request::StashApply { index: 0 });
+    c.done(Request::StashApply {
+        index: 0,
+        sha: None,
+    });
     assert!(r.join("u.txt").exists());
     assert_eq!(c.refs().stashes.len(), 1);
     c.done(Request::Discard {
         paths: vec!["a.txt".into(), "u.txt".into()],
     });
-    c.done(Request::StashPop { index: 0 });
+    c.done(Request::StashPop {
+        index: 0,
+        sha: None,
+    });
     assert_eq!(c.refs().stashes.len(), 0);
     c.done(Request::StashSave {
         message: None,
         include_untracked: true,
+        paths: None,
     });
     assert_eq!(c.refs().stashes.len(), 1);
-    c.done(Request::StashDrop { index: 0 });
+    c.done(Request::StashDrop {
+        index: 0,
+        sha: None,
+    });
     assert!(c.refs().stashes.is_empty());
     assert_eq!(
-        c.call(Request::StashDrop { index: 0 }).unwrap_err().code,
+        c.call(Request::StashDrop {
+            index: 0,
+            sha: None
+        })
+        .unwrap_err()
+        .code,
         ErrorCode::NotFound
     );
 
@@ -1047,10 +1098,16 @@ fn merge_conflict_and_stash() {
     c.done(Request::StashSave {
         message: None,
         include_untracked: false,
+        paths: None,
     });
     env.write(&r.join("a.txt"), "version B\n");
     env.git(&r, &["commit", "-q", "-am", "B"]);
-    let err = c.call(Request::StashPop { index: 0 }).unwrap_err();
+    let err = c
+        .call(Request::StashPop {
+            index: 0,
+            sha: None,
+        })
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict, "{err:?}");
 }
 
@@ -1071,6 +1128,7 @@ fn fetch_pull_push_with_progress() {
     let id = c.start(Request::Push {
         force: false,
         set_upstream: true,
+        tags: false,
     });
     c.wait(id).unwrap();
     assert!(
@@ -1101,7 +1159,10 @@ fn fetch_pull_push_with_progress() {
     env.git(&other, &["add", "."]);
     env.git(&other, &["commit", "-q", "-m", "theirs"]);
     env.git(&other, &["push", "-q", "origin", "main"]);
-    c.done(Request::Fetch { remote: None });
+    c.done(Request::Fetch {
+        remote: None,
+        prune: false,
+    });
     let main = c
         .refs()
         .local
@@ -1111,8 +1172,11 @@ fn fetch_pull_push_with_progress() {
     assert_eq!((main.ahead, main.behind), (0, 1));
     c.done(Request::Fetch {
         remote: Some("origin".into()),
+        prune: false,
     });
-    c.done(Request::Pull);
+    c.done(Request::Pull {
+        mode: PullMode::Default,
+    });
     assert!(r.join("theirs.txt").exists());
     let main = c
         .refs()
@@ -1133,11 +1197,14 @@ fn fetch_pull_push_with_progress() {
     c.done(Request::Commit {
         message: "mine".into(),
         amend: false,
+        sign_off: false,
+        no_verify: false,
     });
     let err = c
         .call(Request::Push {
             force: false,
             set_upstream: false,
+            tags: false,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::GitFailed);
@@ -1146,19 +1213,50 @@ fn fetch_pull_push_with_progress() {
         "{}",
         err.message
     );
-    // with a stale lease the forced push is refused too, after fetch it goes through
-    c.done(Request::Fetch { remote: None });
-    c.done(Request::Push {
+    // After a fetch the lease alone would pass and clobber "theirs 2"; with
+    // --force-if-includes (git >= 2.30) the forced push is refused until the
+    // fetched commits are integrated.
+    c.done(Request::Fetch {
+        remote: None,
+        prune: false,
+    });
+    let forced = c.call(Request::Push {
         force: true,
         set_upstream: false,
+        tags: false,
     });
+    if git_version() >= (2, 30) {
+        let err = forced.unwrap_err();
+        assert_eq!(err.code, ErrorCode::GitFailed);
+        assert!(err.message.contains("rejected"), "{}", err.message);
+        c.done(Request::Pull {
+            mode: PullMode::Rebase,
+        });
+        c.done(Request::Push {
+            force: false,
+            set_upstream: false,
+            tags: false,
+        });
+    } else {
+        forced.unwrap();
+    }
+    assert_eq!(
+        env.git(&other, &["ls-remote", "origin", "refs/heads/main"])
+            .split_whitespace()
+            .next()
+            .map(str::to_string),
+        Some(env.git(&r, &["rev-parse", "HEAD"]))
+    );
 
     // checking out a remote-only branch creates a tracking branch
     env.git(
         &other,
         &["push", "-q", "origin", "HEAD:refs/heads/remote-only"],
     );
-    c.done(Request::Fetch { remote: None });
+    c.done(Request::Fetch {
+        remote: None,
+        prune: false,
+    });
     c.done(Request::Checkout {
         branch: "origin/remote-only".into(),
     });
@@ -1186,6 +1284,7 @@ fn cancel_stops_a_hanging_fetch() {
     c.open(&r);
     let id = c.start(Request::Fetch {
         remote: Some("slow".into()),
+        prune: false,
     });
     std::thread::sleep(Duration::from_millis(500));
     let t = Instant::now();
@@ -1213,6 +1312,7 @@ fn requests_run_concurrently() {
     c.open(&r);
     let fetch = c.start(Request::Fetch {
         remote: Some("slow".into()),
+        prune: false,
     });
     std::thread::sleep(Duration::from_millis(300));
     let t = Instant::now();
@@ -1249,7 +1349,7 @@ fn watcher_reports_outside_changes() {
     c.event("RefsChanged", |e| {
         matches!(e, Event::RefsChanged { total: 7 })
     });
-    assert_eq!(c.log()[0].summary, "from terminal");
+    assert_eq!(head_summary(&mut c), "from terminal");
 
     // our own status must not trigger an index event loop
     c.quiet(Duration::from_millis(400));
@@ -1348,3 +1448,5 @@ fn commit_detail_caps_file_list() {
         other => panic!("{other:?}"),
     }
 }
+
+include!("e2e_parts/more.rs");

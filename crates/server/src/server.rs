@@ -3,17 +3,23 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use strata_protocol::{
-    ErrorCode, Event, RepoInfo, Request, Response, RpcError, RpcResult, ServerMsg,
+    ErrorCode, Event, PullMode, RepoInfo, Request, Response, RpcError, RpcResult, ServerMsg,
 };
 
-use crate::diff::{self, check_rel_path};
+use crate::diff::{self, check_rel_path, check_rev};
 use crate::git::{self, Output, Procs};
-use crate::repo::{self, Graph, Location, RefSnapshot, Store};
+use crate::ops::{self, conflict_or_failure, summary};
+use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot, Store};
 use crate::watch::{self, Change, Watch};
-use crate::{fsops, log, status};
+use crate::{fsops, inspect, log, status};
+
+/// A commit runs hooks and maybe a signing program; one that waits for input
+/// nobody can give must not hold the repository forever.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub struct Server {
     out: Sender<ServerMsg>,
@@ -29,6 +35,10 @@ pub struct OpenRepo {
     /// The commit store doubles as the rebuild lock.
     store: Mutex<Store>,
     graph: RwLock<Arc<Graph>>,
+    filter: Mutex<GraphFilter>,
+    /// Held for every mutating request, so two writes never race for
+    /// `index.lock` (or interleave a diff with the apply that uses it).
+    writing: Mutex<()>,
     watch: Mutex<Option<Watch>>,
     closed: AtomicBool,
 }
@@ -44,25 +54,29 @@ impl OpenRepo {
         }
     }
 
-    /// Rebuilds the graph if refs moved since the last build; announces it
-    /// with `RefsChanged`. Safe to call from several threads.
-    pub fn refresh(&self) -> Result<bool, RpcError> {
+    /// Rebuilds the graph if refs (or the filter) changed since the last
+    /// build, or always when `force`; announces it with `RefsChanged`.
+    pub fn refresh(&self, force: bool) -> Result<bool, RpcError> {
         let mut store = self.store.lock().unwrap();
         let gix_repo = repo::open_gix(&self.loc.root)?;
         let snap = RefSnapshot::read(&gix_repo)?;
+        let filter = self.filter.lock().unwrap().clone();
         let current = self.graph();
-        if snap == current.snapshot {
+        if !force && snap == current.snapshot && filter == current.filter {
             return Ok(false);
         }
         // Commits orphaned by rewrites pile up in the store; start over when
-        // they clearly outnumber the live graph.
-        if store.len() > current.rows.len() * 2 + 50_000 {
+        // they clearly outnumber the live graph. A changed shallow boundary
+        // also invalidates commits remembered as missing.
+        if store.len() > current.rows.len() * 2 + 50_000
+            || snap.shallow_stamp != current.snapshot.shallow_stamp
+        {
             *store = Store::default();
         }
-        let g = repo::build_graph(&mut store, &gix_repo, &snap);
+        let g = repo::build_graph(&mut store, &gix_repo, &snap, &filter);
         let total = g.total();
         *self.graph.write().unwrap() = Arc::new(g);
-        drop(store);
+        // sent under the lock so concurrent rebuilds announce in order
         self.send(Event::RefsChanged { total });
         Ok(true)
     }
@@ -72,6 +86,15 @@ impl OpenRepo {
             return Err(bad("this is a bare repository; it has no work tree"));
         }
         Ok(&self.loc.root)
+    }
+
+    fn head_branch(&self) -> Option<String> {
+        self.graph()
+            .snapshot
+            .head_ref
+            .as_deref()
+            .and_then(|h| h.strip_prefix("refs/heads/"))
+            .map(str::to_string)
     }
 
     fn info(&self) -> RepoInfo {
@@ -115,14 +138,6 @@ fn bad(message: impl Into<String>) -> RpcError {
     }
 }
 
-/// Rejects names git would read as options or that cannot be ref names.
-fn check_ref_arg(what: &str, s: &str) -> Result<(), RpcError> {
-    if s.is_empty() || s.starts_with('-') || s.chars().any(|c| c.is_control() || c == ' ') {
-        return Err(bad(format!("invalid {what}: {s:?}")));
-    }
-    Ok(())
-}
-
 fn check_paths(paths: &[String]) -> Result<(), RpcError> {
     if paths.is_empty() {
         return Err(bad("no paths given"));
@@ -130,40 +145,63 @@ fn check_paths(paths: &[String]) -> Result<(), RpcError> {
     paths.iter().try_for_each(|p| check_rel_path(p))
 }
 
-/// Last meaningful line of git's output, for the `Done` summary.
-fn summary(out: &Output) -> Option<String> {
-    let pick = |b: &[u8]| {
-        String::from_utf8_lossy(b)
-            .lines()
-            .map(str::trim)
-            .rfind(|l| !l.is_empty())
-            .map(str::to_string)
-    };
-    pick(&out.stdout).or_else(|| pick(&out.stderr))
+/// Requests that run without an open repository or change no repository.
+fn is_read(req: &Request) -> bool {
+    use Request as R;
+    matches!(
+        req,
+        R::Ping
+            | R::Home
+            | R::ListDir { .. }
+            | R::Refs
+            | R::Log { .. }
+            | R::FindCommit { .. }
+            | R::Search { .. }
+            | R::CommitDetail { .. }
+            | R::Status
+            | R::Diff { .. }
+            | R::Compare { .. }
+            | R::FileHistory { .. }
+            | R::Blame { .. }
+            | R::Blob { .. }
+            | R::CommitTemplate
+    )
 }
 
-/// A failed merge-like command: `Conflict` when git stopped on conflicts.
-fn merge_failure(what: &str, out: &Output) -> RpcError {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stdout.contains("CONFLICT")
-        || stderr.contains("CONFLICT")
-        || stdout.contains("Automatic merge failed")
-    {
-        let detail = format!("{}\n{}", stdout.trim(), stderr.trim());
-        return RpcError {
-            code: ErrorCode::Conflict,
-            message: format!("git {what} stopped on conflicts\n{}", detail.trim()),
-        };
-    }
-    git::git_failed(what, out)
+/// Mutations that also make sense in a bare repository.
+fn works_bare(req: &Request) -> bool {
+    use Request as R;
+    matches!(
+        req,
+        R::Fetch { .. }
+            | R::Push { .. }
+            | R::CreateTag { .. }
+            | R::DeleteTag { .. }
+            | R::PushTag { .. }
+            | R::AddRemote { .. }
+            | R::RemoveRemote { .. }
+            | R::RenameRemote { .. }
+            | R::SetRemoteUrl { .. }
+            | R::DeleteBranch { .. }
+            | R::RenameBranch { .. }
+            | R::Reset {
+                mode: strata_protocol::ResetMode::Soft,
+                ..
+            }
+    ) || matches!(
+        req,
+        R::CreateBranch {
+            checkout: false,
+            ..
+        }
+    )
 }
 
 impl Server {
-    pub fn new(out: Sender<ServerMsg>) -> Arc<Server> {
+    pub fn new(out: Sender<ServerMsg>, procs: Procs) -> Arc<Server> {
         Arc::new(Server {
             out,
-            procs: Procs::default(),
+            procs,
             repo: RwLock::new(None),
             opening: Mutex::new(()),
         })
@@ -184,60 +222,144 @@ impl Server {
         })
     }
 
+    /// Answers one request. Runs on its own thread; every git it starts is
+    /// tied to `id` for Cancel.
     pub fn handle(&self, id: u64, req: Request) -> Result<Response, RpcError> {
+        self.procs.in_request(id, || self.dispatch(id, req))
+    }
+
+    fn dispatch(&self, id: u64, req: Request) -> Result<Response, RpcError> {
         use Request as R;
+        if is_read(&req) {
+            return self.read(req);
+        }
         match req {
-            R::Ping => Ok(Response::Pong),
-            R::Home => {
-                let (home, suggestions) = fsops::home()?;
-                Ok(Response::Home { home, suggestions })
-            }
-            R::ListDir { path } => {
-                let (path, entries) = fsops::list_dir(&path)?;
-                Ok(Response::Dir { path, entries })
-            }
             R::OpenRepo { path } => self.open_repo(&path).map(|info| Response::Repo { info }),
-            R::Refs => Ok(Response::Refs {
-                refs: self.repo()?.graph().refs.clone(),
+            R::ScanRepos { path, depth } => Ok(Response::Repos {
+                paths: ops::scan_repos(&path, depth)?,
             }),
-            R::Log { offset, limit } => {
-                let g = self.repo()?.graph();
-                Ok(Response::Log {
-                    total: g.total(),
-                    offset,
-                    rows: g.page(offset, limit.min(10_000)),
+            R::Clone { url, dir } => {
+                let stream = |c: &mut std::process::Command| self.stream(id, c);
+                Ok(Response::Done {
+                    summary: ops::clone(&url, &dir, &stream)?,
                 })
             }
-            R::FindCommit { sha } => Ok(Response::Found {
-                row: self.repo()?.graph().find(&sha),
+            R::Init { path } => Ok(Response::Done {
+                summary: ops::init(&path)?,
             }),
-            R::Search { query, limit } => Ok(Response::SearchHits {
-                rows: self.repo()?.graph().search(&query, limit.clamp(1, 10_000)),
-            }),
-            R::CommitDetail { sha } => {
+            R::SetGraphFilter { hidden, solo } => {
                 let r = self.repo()?;
-                Ok(Response::CommitDetail {
-                    detail: repo::commit_detail(&r.loc.root, &r.loc.root, &sha)?,
-                })
-            }
-            R::Status => {
-                let r = self.repo()?;
-                Ok(Response::Status {
-                    status: status::status(r.need_worktree()?, &r.loc.git_dir)?,
-                })
-            }
-            R::Diff { target, path } => {
-                let r = self.repo()?;
-                let root = match target {
-                    strata_protocol::DiffTarget::Commit { .. } => r.loc.root.as_path(),
-                    _ => r.need_worktree()?,
-                };
-                Ok(Response::Diff {
-                    diff: diff::file_diff(root, &target, &path)?,
-                })
+                *r.filter.lock().unwrap() = GraphFilter { hidden, solo };
+                r.refresh(true)?;
+                Ok(Response::Done { summary: None })
             }
             req => self.mutate(id, req),
         }
+    }
+
+    fn read(&self, req: Request) -> Result<Response, RpcError> {
+        use Request as R;
+        Ok(match req {
+            R::Ping => Response::Pong,
+            R::Home => {
+                let (home, suggestions) = fsops::home()?;
+                Response::Home { home, suggestions }
+            }
+            R::ListDir { path } => {
+                let (path, entries) = fsops::list_dir(&path)?;
+                Response::Dir { path, entries }
+            }
+            R::Refs => Response::Refs {
+                refs: self.repo()?.graph().refs.clone(),
+            },
+            R::Log { offset, limit } => {
+                let g = self.repo()?.graph();
+                Response::Log {
+                    total: g.total(),
+                    offset,
+                    rows: g.page(offset, limit.min(10_000)),
+                }
+            }
+            R::FindCommit { sha } => Response::Found {
+                row: self.repo()?.graph().find(&sha),
+            },
+            R::Search { query, limit } => Response::SearchHits {
+                rows: self.repo()?.graph().search(&query, limit.clamp(1, 10_000)),
+            },
+            R::CommitDetail { sha } => {
+                let r = self.repo()?;
+                Response::CommitDetail {
+                    detail: repo::commit_detail(&r.loc.root, &r.loc.root, &sha)?,
+                }
+            }
+            R::Status => {
+                let r = self.repo()?;
+                Response::Status {
+                    status: status::status(r.need_worktree()?, &r.loc.git_dir)?,
+                }
+            }
+            R::Diff {
+                target,
+                path,
+                ignore_whitespace,
+            } => {
+                let r = self.repo()?;
+                let root = match &target {
+                    strata_protocol::DiffTarget::Commit { .. } => r.loc.root.as_path(),
+                    strata_protocol::DiffTarget::Range { to: Some(_), .. } => r.loc.root.as_path(),
+                    _ => r.need_worktree()?,
+                };
+                Response::Diff {
+                    diff: diff::file_diff(root, &target, &path, ignore_whitespace)?,
+                }
+            }
+            R::Compare { from, to } => {
+                let r = self.repo()?;
+                let root = if to.is_some() {
+                    r.loc.root.as_path()
+                } else {
+                    r.need_worktree()?
+                };
+                let (files, truncated) = inspect::compare(root, &from, to.as_deref())?;
+                Response::Compare { files, truncated }
+            }
+            R::FileHistory { path, limit } => Response::History {
+                entries: inspect::file_history(&self.repo()?.loc.root, &path, limit)?,
+            },
+            R::Blame { path, rev } => {
+                let r = self.repo()?;
+                let root = if rev.is_some() {
+                    r.loc.root.as_path()
+                } else {
+                    r.need_worktree()?
+                };
+                let (lines, truncated) = inspect::blame(root, &path, rev.as_deref())?;
+                Response::Blame { lines, truncated }
+            }
+            R::Blob {
+                rev,
+                path,
+                max_bytes,
+            } => {
+                let r = self.repo()?;
+                let root = if rev.is_some() {
+                    r.loc.root.as_path()
+                } else {
+                    r.need_worktree()?
+                };
+                let (data, size, truncated) =
+                    inspect::blob(root, rev.as_deref(), &path, max_bytes)?;
+                Response::Blob {
+                    data: inspect::base64(&data),
+                    size,
+                    truncated,
+                }
+            }
+            R::CommitTemplate => Response::Template {
+                text: inspect::commit_template(&self.repo()?.loc.root)?,
+            },
+            other => unreachable!("not a read request: {other:?}"),
+        })
     }
 
     fn open_repo(&self, path: &str) -> Result<RepoInfo, RpcError> {
@@ -272,7 +394,8 @@ impl Server {
         };
         let snap = RefSnapshot::read(&gix_repo)?;
         let mut store = Store::default();
-        let g = repo::build_graph(&mut store, &gix_repo, &snap);
+        let filter = GraphFilter::default();
+        let g = repo::build_graph(&mut store, &gix_repo, &snap, &filter);
         let w = watch_thread
             .join()
             .map_err(|_| git::internal("watcher setup panicked"))?;
@@ -281,6 +404,8 @@ impl Server {
             out: self.out.clone(),
             store: Mutex::new(store),
             graph: RwLock::new(Arc::new(g)),
+            filter: Mutex::new(filter),
+            writing: Mutex::new(()),
             watch: Mutex::new(Some(w)),
             closed: AtomicBool::new(false),
         });
@@ -289,23 +414,35 @@ impl Server {
             old.watch.lock().unwrap().take();
         }
         let info = open.info();
-        {
-            let mut t = target.lock().unwrap();
-            *t = Some(Arc::downgrade(&open));
-        }
+        *target.lock().unwrap() = Some(Arc::downgrade(&open));
         for c in pending.lock().unwrap().drain(..) {
             on_change(&open, c);
+        }
+        // Refs may have moved while the watches were still being added.
+        if let Err(e) = open.refresh(false) {
+            log!("catch-up refresh failed: {}", e.message);
         }
         Ok(info)
     }
 
     fn mutate(&self, id: u64, req: Request) -> Result<Response, RpcError> {
         let r = self.repo()?;
-        let root = r.need_worktree()?.to_path_buf();
+        let root = if works_bare(&req) {
+            r.loc.root.clone()
+        } else {
+            r.need_worktree()?.to_path_buf()
+        };
+        // A fetch only touches objects and remote refs (git locks those
+        // itself); letting it run beside staging keeps the UI responsive.
+        let _write = if matches!(req, Request::Fetch { .. }) {
+            None
+        } else {
+            Some(r.writing.lock().unwrap())
+        };
         let result = self.run_mutation(id, &r, &root, req);
         // Refs may have moved even when the command failed (a pull that
         // fetched and then hit a conflict); the graph should show that.
-        if let Err(e) = r.refresh() {
+        if let Err(e) = r.refresh(false) {
             log!("refresh after mutation failed: {}", e.message);
         }
         result.map(|summary| Response::Done { summary })
@@ -313,7 +450,7 @@ impl Server {
 
     fn stream(&self, id: u64, c: &mut std::process::Command) -> Result<Output, RpcError> {
         let out = self.out.clone();
-        git::run_streaming(c, id, &self.procs, |line| {
+        git::run_streaming(c, |line| {
             let _ = out.send(ServerMsg::Progress { id, line });
         })
     }
@@ -326,6 +463,8 @@ impl Server {
         req: Request,
     ) -> Result<Option<String>, RpcError> {
         use Request as R;
+        let git_dir = r.loc.git_dir.as_path();
+        let stream = |c: &mut std::process::Command| self.stream(id, c);
         match req {
             R::Stage { paths } => {
                 check_paths(&paths)?;
@@ -337,9 +476,17 @@ impl Server {
                 )?;
                 Ok(None)
             }
-            R::Unstage { paths } => {
+            R::Unstage { mut paths } => {
                 check_paths(&paths)?;
                 if diff::has_head(root) {
+                    // A staged rename is one row in the UI; unstaging it must
+                    // also unstage the deletion of the old path.
+                    let renames = diff::renames(root, &["--cached"])?;
+                    let sources: Vec<String> = paths
+                        .iter()
+                        .filter_map(|p| renames.get(p).cloned())
+                        .collect();
+                    paths.extend(sources);
                     let out = git::run(
                         git::cmd(root)
                             .args(["reset", "-q", "HEAD", "--"])
@@ -363,8 +510,28 @@ impl Server {
                 path,
                 hunk,
                 reverse,
+                hunk_id,
             } => {
-                diff::stage_hunk(root, &path, hunk, reverse)?;
+                diff::stage_hunk(root, &path, hunk, reverse, hunk_id.as_deref())?;
+                Ok(None)
+            }
+            R::StageLines {
+                path,
+                hunk,
+                lines,
+                reverse,
+                hunk_id,
+            } => {
+                diff::stage_lines(root, &path, hunk, &lines, reverse, hunk_id.as_deref())?;
+                Ok(None)
+            }
+            R::DiscardHunk {
+                path,
+                hunk,
+                lines,
+                hunk_id,
+            } => {
+                diff::discard_hunk(root, &path, hunk, lines.as_deref(), hunk_id.as_deref())?;
                 Ok(None)
             }
             R::Discard { paths } => {
@@ -392,19 +559,35 @@ impl Server {
                 )?;
                 Ok(None)
             }
-            R::Commit { message, amend } => {
+            R::Ignore { pattern } => ops::ignore(root, &pattern),
+            R::Commit {
+                message,
+                amend,
+                sign_off,
+                no_verify,
+            } => {
                 let mut c = git::cmd(root);
                 c.arg("commit");
                 if amend {
                     c.arg("--amend");
                 }
+                if sign_off {
+                    c.arg("--signoff");
+                }
+                if no_verify {
+                    c.arg("--no-verify");
+                }
                 let out = if message.trim().is_empty() {
                     if !amend {
                         return Err(bad("commit message is empty"));
                     }
-                    git::run(c.arg("--no-edit"))?
+                    git::run_with_timeout(c.arg("--no-edit"), None, COMMIT_TIMEOUT)?
                 } else {
-                    git::run_with_input(c.args(["-F", "-"]), Some(message.as_bytes()))?
+                    git::run_with_timeout(
+                        c.args(["-F", "-"]),
+                        Some(message.as_bytes()),
+                        COMMIT_TIMEOUT,
+                    )?
                 };
                 let out = out.into_result("commit")?;
                 Ok(String::from_utf8_lossy(&out.stdout)
@@ -413,7 +596,7 @@ impl Server {
                     .map(|l| l.trim().to_string()))
             }
             R::Checkout { branch } => {
-                check_ref_arg("branch", &branch)?;
+                check_rev("branch", &branch)?;
                 let g = r.graph();
                 let has = |full: &str| g.snapshot.refs.iter().any(|e| e.full == full);
                 let mut c = git::cmd(root);
@@ -432,6 +615,7 @@ impl Server {
                             branch.split('/').next().unwrap_or_default().to_string()
                         });
                     let local = &branch[remote.len() + 1..];
+                    check_rev("branch", local)?;
                     if has(&format!("refs/heads/{local}")) {
                         c.args(["checkout", "-q", local, "--"]);
                     } else {
@@ -452,9 +636,9 @@ impl Server {
                 start,
                 checkout,
             } => {
-                check_ref_arg("branch name", &name)?;
+                check_rev("branch name", &name)?;
                 if let Some(s) = &start {
-                    check_ref_arg("start point", s)?;
+                    check_rev("start point", s)?;
                 }
                 let mut c = git::cmd(root);
                 if checkout {
@@ -469,7 +653,7 @@ impl Server {
                 Ok(None)
             }
             R::DeleteBranch { name, force } => {
-                check_ref_arg("branch name", &name)?;
+                check_rev("branch name", &name)?;
                 let out = git::run_ok(
                     git::cmd(root).args(["branch", if force { "-D" } else { "-d" }, &name]),
                     "branch",
@@ -477,71 +661,118 @@ impl Server {
                 Ok(summary(&out))
             }
             R::RenameBranch { from, to } => {
-                check_ref_arg("branch name", &from)?;
-                check_ref_arg("branch name", &to)?;
+                check_rev("branch name", &from)?;
+                check_rev("branch name", &to)?;
                 git::run_ok(git::cmd(root).args(["branch", "-m", &from, &to]), "branch")?;
                 Ok(None)
             }
             R::Merge { branch } => {
-                check_ref_arg("branch", &branch)?;
-                let out = self.stream(
-                    id,
-                    git::cmd(root).args(["merge", "--progress", "--no-edit", &branch]),
-                )?;
+                check_rev("branch", &branch)?;
+                let out =
+                    stream(git::cmd(root).args(["merge", "--progress", "--no-edit", &branch]))?;
                 if !out.ok() {
-                    return Err(merge_failure("merge", &out));
+                    return Err(conflict_or_failure("merge", &out, git_dir));
                 }
                 Ok(summary(&out))
             }
-            R::Fetch { remote } => {
+            R::CherryPick { sha } => ops::pick(root, git_dir, &sha, false, &stream),
+            R::Revert { sha } => ops::pick(root, git_dir, &sha, true, &stream),
+            R::Reset { target, mode } => ops::reset(root, &target, mode),
+            R::Rebase { onto } => ops::rebase(root, git_dir, &onto, &stream),
+            R::Operation { action } => ops::operation(root, git_dir, action),
+            R::ResolveConflict { path, side } => ops::resolve_conflict(root, &path, side),
+            R::CreateTag {
+                name,
+                target,
+                message,
+            } => ops::create_tag(root, &name, &target, message.as_deref()),
+            R::DeleteTag { name } => ops::delete_tag(root, &name),
+            R::PushTag {
+                name,
+                remote,
+                delete,
+            } => ops::push_tag(
+                root,
+                &name,
+                remote.as_deref(),
+                delete,
+                r.head_branch().as_deref(),
+                &stream,
+            ),
+            R::AddRemote { name, url } => ops::add_remote(root, &name, &url),
+            R::RemoveRemote { name } => ops::remove_remote(root, &name),
+            R::RenameRemote { from, to } => ops::rename_remote(root, &from, &to),
+            R::SetRemoteUrl { name, url } => ops::set_remote_url(root, &name, &url),
+            R::Fetch { remote, prune } => {
                 let mut c = git::cmd(root);
                 c.args(["fetch", "--progress"]);
+                if prune {
+                    c.arg("--prune");
+                }
                 match &remote {
                     Some(rm) => {
-                        check_ref_arg("remote", rm)?;
+                        check_rev("remote", rm)?;
                         c.arg(rm)
                     }
                     None => c.arg("--all"),
                 };
-                let out = self.stream(id, &mut c)?.into_result("fetch")?;
+                let out = stream(&mut c)?.into_result("fetch")?;
                 Ok(summary(&out))
             }
-            R::Pull => {
-                let out =
-                    self.stream(id, git::cmd(root).args(["pull", "--progress", "--no-edit"]))?;
+            R::Pull { mode } => {
+                let mut c = git::cmd(root);
+                c.args(["pull", "--progress", "--no-edit"]);
+                match mode {
+                    PullMode::Default => {}
+                    PullMode::FastForwardOnly => {
+                        c.arg("--ff-only");
+                    }
+                    PullMode::Merge => {
+                        c.arg("--no-rebase");
+                    }
+                    PullMode::Rebase => {
+                        c.arg("--rebase");
+                    }
+                }
+                let out = stream(&mut c)?;
                 if !out.ok() {
-                    return Err(merge_failure("pull", &out));
+                    return Err(conflict_or_failure("pull", &out, git_dir));
                 }
                 Ok(summary(&out))
             }
             R::Push {
                 force,
                 set_upstream,
+                tags,
             } => {
                 let mut c = git::cmd(root);
                 c.args(["push", "--progress"]);
                 if force {
-                    // never clobber commits we have not seen
+                    // never clobber commits we have not seen: the lease alone
+                    // passes after any background fetch, so also require that
+                    // the remote tip is part of what we push (git >= 2.30)
                     c.arg("--force-with-lease");
+                    if git::version() >= (2, 30) {
+                        c.arg("--force-if-includes");
+                    }
+                }
+                if tags {
+                    c.arg("--follow-tags");
                 }
                 if set_upstream {
-                    let g = r.graph();
-                    let branch = g
-                        .snapshot
-                        .head_ref
-                        .as_deref()
-                        .and_then(|h| h.strip_prefix("refs/heads/"))
-                        .ok_or_else(|| bad("HEAD is detached; check out a branch to push it"))?
-                        .to_string();
-                    let remote = push_remote(root, &branch, &g)?;
+                    let branch = r
+                        .head_branch()
+                        .ok_or_else(|| bad("HEAD is detached; check out a branch to push it"))?;
+                    let remote = ops::default_remote(root, Some(&branch))?;
                     c.args(["-u", &remote, &branch]);
                 }
-                let out = self.stream(id, &mut c)?.into_result("push")?;
+                let out = stream(&mut c)?.into_result("push")?;
                 Ok(summary(&out))
             }
             R::StashSave {
                 message,
                 include_untracked,
+                paths,
             } => {
                 let mut c = git::cmd(root);
                 c.args(["stash", "push"]);
@@ -551,70 +782,65 @@ impl Server {
                 if let Some(m) = message.as_deref().filter(|m| !m.trim().is_empty()) {
                     c.args(["-m", m]);
                 }
+                if let Some(p) = paths.as_ref().filter(|p| !p.is_empty()) {
+                    check_paths(p)?;
+                    c.arg("--").args(git::lits(p));
+                }
                 let out = git::run_ok(&mut c, "stash")?;
                 Ok(summary(&out))
             }
-            R::StashApply { index } => stash_op(root, "apply", index, r),
-            R::StashPop { index } => stash_op(root, "pop", index, r),
-            R::StashDrop { index } => stash_op(root, "drop", index, r),
-            R::Ping
-            | R::Home
-            | R::ListDir { .. }
-            | R::OpenRepo { .. }
-            | R::Refs
-            | R::Log { .. }
-            | R::FindCommit { .. }
-            | R::Search { .. }
-            | R::CommitDetail { .. }
-            | R::Status
-            | R::Diff { .. } => {
-                unreachable!("read requests are handled in Server::handle")
+            R::StashClear => {
+                git::run_ok(git::cmd(root).args(["stash", "clear"]), "stash clear")?;
+                Ok(None)
+            }
+            R::StashApply { index, sha } => {
+                stash_op(root, git_dir, "apply", index, sha.as_deref(), r)
+            }
+            R::StashPop { index, sha } => stash_op(root, git_dir, "pop", index, sha.as_deref(), r),
+            R::StashDrop { index, sha } => {
+                stash_op(root, git_dir, "drop", index, sha.as_deref(), r)
+            }
+            other => unreachable!("handled before run_mutation: {other:?}"),
+        }
+    }
+}
+
+fn stash_op(
+    root: &Path,
+    git_dir: &Path,
+    verb: &str,
+    index: u32,
+    sha: Option<&str>,
+    r: &OpenRepo,
+) -> Result<Option<String>, RpcError> {
+    let name = format!("stash@{{{index}}}");
+    match sha {
+        // the stash list may have shifted since the client looked
+        Some(sha) => {
+            let out = git::run(git::read_cmd(root).args(["rev-parse", "--verify", "-q", &name]))?;
+            let current = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !out.ok() || !current.eq_ignore_ascii_case(sha.trim()) {
+                return Err(RpcError {
+                    code: ErrorCode::Conflict,
+                    message: "The stash list changed; refresh and try again.".into(),
+                });
+            }
+        }
+        None => {
+            if !r.graph().snapshot.stashes.iter().any(|s| s.index == index) {
+                return Err(RpcError {
+                    code: ErrorCode::NotFound,
+                    message: format!("no {name}"),
+                });
             }
         }
     }
-}
-
-/// Where `push -u` should go: the configured push remote, else the branch's
-/// remote, else `origin`, else the only remote.
-fn push_remote(root: &Path, branch: &str, g: &Graph) -> Result<String, RpcError> {
-    let get = |key: &str| -> Option<String> {
-        let out = git::run(git::read_cmd(root).args(["config", "--get", key])).ok()?;
-        out.ok()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .filter(|s| !s.is_empty())
-    };
-    if let Some(r) = get(&format!("branch.{branch}.pushRemote"))
-        .or_else(|| get("remote.pushDefault"))
-        .or_else(|| get(&format!("branch.{branch}.remote")))
-    {
-        if r != "." {
-            return Ok(r);
-        }
-    }
-    let names: Vec<&str> = g.refs.remotes.iter().map(|r| r.name.as_str()).collect();
-    if names.contains(&"origin") {
-        return Ok("origin".into());
-    }
-    match names.as_slice() {
-        [only] => Ok(only.to_string()),
-        [] => Err(bad("this repository has no remote to push to")),
-        _ => Err(bad("several remotes are configured and none is set for this branch; push from a terminal once with -u")),
-    }
-}
-
-fn stash_op(root: &Path, verb: &str, index: u32, r: &OpenRepo) -> Result<Option<String>, RpcError> {
-    if !r.graph().snapshot.stashes.iter().any(|s| s.index == index) {
-        return Err(RpcError {
-            code: ErrorCode::NotFound,
-            message: format!("no stash@{{{index}}}"),
-        });
-    }
-    let out = git::run(git::cmd(root).args(["stash", verb, &format!("stash@{{{index}}}")]))?;
+    let out = git::run(git::cmd(root).args(["stash", verb, &name]))?;
     if !out.ok() {
         return Err(if verb == "drop" {
             git::git_failed("stash drop", &out)
         } else {
-            merge_failure("stash", &out)
+            conflict_or_failure("stash", &out, git_dir)
         });
     }
     Ok(summary(&out))
@@ -631,7 +857,7 @@ fn on_change(r: &OpenRepo, c: Change) {
             paths,
         } => {
             if refs {
-                if let Err(e) = r.refresh() {
+                if let Err(e) = r.refresh(false) {
                     log!("graph rebuild failed: {}", e.message);
                 }
             }

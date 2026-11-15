@@ -6,6 +6,8 @@ mod diff;
 mod fsops;
 mod git;
 mod graph;
+mod inspect;
+mod ops;
 mod repo;
 mod server;
 mod status;
@@ -87,6 +89,8 @@ fn encode(msg: &ServerMsg) -> Option<Vec<u8>> {
 
 fn serve() {
     let (tx, rx) = crossbeam_channel::unbounded::<ServerMsg>();
+    let procs = git::Procs::default();
+    let writer_procs = procs.clone();
 
     // One writer owns stdout, so frames never interleave.
     let writer = std::thread::Builder::new()
@@ -96,7 +100,8 @@ fn serve() {
             for msg in rx {
                 let Some(bytes) = encode(&msg) else { continue };
                 if out.write_all(&bytes).and_then(|_| out.flush()).is_err() {
-                    // the app is gone
+                    // the app is gone: stop running git too, then leave
+                    writer_procs.kill_all();
                     std::process::exit(0);
                 }
             }
@@ -110,7 +115,7 @@ fn serve() {
         arch: std::env::consts::ARCH.to_string(),
     });
 
-    let srv = server::Server::new(tx.clone());
+    let srv = server::Server::new(tx.clone(), procs);
     let mut stdin = BufReader::new(std::io::stdin().lock());
     loop {
         // Decoded in two steps so a request we cannot understand (say, from a
@@ -166,7 +171,6 @@ fn serve() {
     srv.procs.kill_all();
     drop(srv);
     drop(tx);
-    // Request threads may still hold senders; give queued frames a moment.
     let _ = writer;
     std::process::exit(0);
 }
