@@ -137,3 +137,22 @@ The script installs nothing and changes no system config. These would need root:
   `codeberg.org/forgejo/forgejo` image), create a `forgejo` system user and a data dir, run it
   bound to `127.0.0.1` (HTTP on e.g. 3000, its own SSH on another port), then create an admin, a
   base repo, a fork with a PR, and a token for the app's Gitea account type.
+
+## Extra test services (local only)
+
+These were set up on the WSL test server with the owner's OK. None of them is
+reachable from outside this PC.
+
+- **OTP login:** user `otp` on `localhost:2222`. Log in with your SSH key, then a
+  TOTP code (`AuthenticationMethods publickey,keyboard-interactive`, Google
+  Authenticator PAM). The TOTP secret is in `/home/otp/.google_authenticator`
+  inside WSL; `oathtool --totp -b <secret>` prints the current code. Other users
+  are unaffected (`nullok`, keyboard-interactive is enabled only for `otp`).
+- **Linux client tests:** WSL root's key (`/root/.ssh/id_ed25519`) is authorized for
+  `dev`, so the Linux build can connect to `dev@localhost:2222` from inside WSL.
+- **Local Forgejo:** Forgejo 17.0.1 at `http://localhost:3000` (runs as user
+  `forgejo`, SQLite, no SSH, LFS on). Start it with `strata-forgejo-start` (as
+  root in WSL) after a WSL restart. Admin `tester`; password and an API token are
+  in `/root/strata-forgejo.txt` inside WSL. Repo `tester/shop` mirrors
+  `/home/dev/repos/shop` (remote `forge`) and has an open demo pull request from
+  `pr-demo`.
