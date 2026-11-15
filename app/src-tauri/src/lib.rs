@@ -309,7 +309,20 @@ async fn answer_prompt(
 ) -> Result<(), String> {
     let a = lock(&state.askpass).clone();
     if let Some(a) = a {
+        let stop = if answer.is_none() {
+            a.attempt_to_cancel(&prompt_id)
+        } else {
+            None
+        };
         a.answer(&prompt_id, answer);
+        // Cancel means "stop connecting", not "ask me again".
+        if let Some(session) = stop {
+            let attempt = lock(&state.attempts).get(&session).cloned();
+            if let Some(at) = attempt {
+                log::info!("session {session}: prompt cancelled, stopping the connect");
+                at.cancel();
+            }
+        }
     }
     Ok(())
 }
@@ -474,7 +487,35 @@ fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             }
             ok
         })
+        .on_page_load(|webview, payload| {
+            // A (re)loaded page knows no session ids, so sessions and connect attempts
+            // from the previous page would live on (and keep `strata serve` running on
+            // the server) until the app quits. Close them when the main page starts loading.
+            if payload.event() == tauri::webview::PageLoadEvent::Started
+                && webview.label() == "main"
+            {
+                if let Some(state) = webview.try_state::<AppState>() {
+                    let n = close_all_sessions(&state);
+                    if n > 0 {
+                        log::info!("page load: closed {n} session(s) left from the previous page");
+                    }
+                }
+            }
+        })
         .build()
+}
+
+/// Cancels every connect attempt and disconnects every session; returns how many.
+fn close_all_sessions(state: &AppState) -> usize {
+    let attempts: Vec<_> = lock(&state.attempts).drain().map(|(_, a)| a).collect();
+    for a in &attempts {
+        a.cancel();
+    }
+    let sessions: Vec<_> = lock(&state.sessions).values().cloned().collect();
+    for s in &sessions {
+        s.disconnect();
+    }
+    attempts.len() + sessions.len()
 }
 
 /// Installs state, the navigation guard and all bridge commands.
@@ -573,6 +614,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         // First: a second launch only focuses the running window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            log::info!("second launch: showing the running window");
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();

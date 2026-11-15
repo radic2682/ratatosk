@@ -684,22 +684,33 @@ export class MockRepo {
     return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
   }
 
-  push(force: boolean, setUpstream: boolean, tags = false): Event[] {
+  push(force: boolean, setUpstream: boolean, tags = false, branch: string | null = null): Event[] {
     if (tags) for (const t of this.tags.keys()) this.remoteTags.add(t);
-    if (!this.headBranch || !this.headSha) fail("gitFailed", "fatal: You are not currently on a branch.");
-    let up = this.upstream.get(this.headBranch);
+    const name = branch ?? this.headBranch;
+    const tip = name ? this.branches.get(name) : undefined;
+    if (!name || !tip) fail("gitFailed", "fatal: You are not currently on a branch.");
+    let up = this.upstream.get(name);
     if (!up) {
-      if (!setUpstream) fail("gitFailed", `fatal: The current branch ${this.headBranch} has no upstream branch.`);
-      up = `origin/${this.headBranch}`;
-      this.upstream.set(this.headBranch, up);
+      if (!setUpstream && !branch) fail("gitFailed", `fatal: The current branch ${name} has no upstream branch.`);
+      up = `origin/${name}`;
+      if (setUpstream) this.upstream.set(name, up);
     }
     const upSha = this.remote.get(up);
-    if (upSha && !force && this.aheadBehind(this.headSha, upSha).behind)
+    if (upSha && !force && this.aheadBehind(tip, upSha).behind)
       fail(
         "gitFailed",
         `To git.example.com:team/${this.name}.git\n ! [rejected]        ${this.headBranch} -> ${this.headBranch} (non-fast-forward)\nerror: failed to push some refs to 'git.example.com:team/${this.name}.git'\nhint: Updates were rejected because the tip of your current branch is behind\nhint: its remote counterpart. Pull first, then push again.`,
       );
-    this.remote.set(up, this.headSha);
+    this.remote.set(up, tip);
+    this.dirty();
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  deleteRemoteBranch(remote: string, name: string): Event[] {
+    const key = `${remote}/${name}`;
+    if (!this.remote.has(key)) fail("gitFailed", `error: unable to delete '${name}': remote ref does not exist`);
+    this.remote.delete(key);
+    for (const [b, up] of this.upstream) if (up === key) this.upstream.delete(b);
     this.dirty();
     return [{ type: "refsChanged", total: this.commits.length }];
   }

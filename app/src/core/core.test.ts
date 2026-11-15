@@ -76,6 +76,17 @@ describe("errorHint", () => {
     setLang("ko");
     expect(errorHint("gitFailed", " ! [rejected]        main -> main (non-fast-forward)")).toContain("Pull");
     expect(errorHint("conflict")).toContain("충돌");
+    // QA: common git refusals get a next step instead of the generic line.
+    expect(errorHint("gitFailed", "error: Your local changes to the following files would be overwritten by checkout:\n\tapp.py")).toContain("Stash");
+    expect(errorHint("gitFailed", "error: cannot pull with rebase: You have unstaged changes.")).toContain("Stash");
+    expect(errorHint("gitFailed", "fatal: Not possible to fast-forward, aborting.")).toContain("Fast-forward");
+    expect(errorHint("gitFailed", "git push failed\n ! [rejected]        main -> main (stale info)\nerror: failed to push some refs")).toContain("Fetch");
+    expect(errorHint("gitFailed", " ! [rejected]        main -> main (remote ref updated since checkout)")).toContain("Pull");
+    const diverged = "hint: You have divergent branches and need to specify how to reconcile them.\nfatal: Need to specify how to reconcile divergent branches.";
+    const { isDivergentPull } = await import("./changes");
+    expect(isDivergentPull(diverged)).toBe(true);
+    expect(isDivergentPull("fatal: Not possible to fast-forward, aborting.")).toBe(false);
+    expect(errorHint("gitFailed", diverged)).toContain("Rebase");
   });
 });
 
@@ -85,5 +96,39 @@ describe("reflow", () => {
     expect(reflow("one two\nthree four\n\n- a\n- b\n\nSigned-off-by: X <x@example.com>")).toBe(
       "one two three four\n\n- a\n- b\n\nSigned-off-by: X <x@example.com>",
     );
+  });
+});
+
+describe("isStaleStash", () => {
+  it("only matches the server's stale-list refusal, not an apply conflict", async () => {
+    const { isStaleStash } = await import("./commit");
+    expect(isStaleStash({ code: "conflict", message: "The stash list changed; refresh and try again." })).toBe(true);
+    expect(isStaleStash({ code: "conflict", message: "stash: CONFLICT (content): Merge conflict in a.txt" })).toBe(false);
+    expect(isStaleStash({ code: "gitFailed", message: "The stash list changed" })).toBe(false);
+  });
+});
+
+describe("emptyContinue", () => {
+  it("is true only for a pick-style operation with nothing staged and no conflicts", async () => {
+    const { emptyContinue } = await import("./commit");
+    const base = { branch: "main", upstream: null, ahead: 0, behind: 0, staged: [], unstaged: [], operation: "revert" };
+    const f = (kind: "modified" | "conflicted") => ({ path: "a.txt", oldPath: null, kind, added: 1, removed: 0 });
+    expect(emptyContinue(base)).toBe(true);
+    expect(emptyContinue({ ...base, operation: "cherry-pick" })).toBe(true);
+    expect(emptyContinue({ ...base, operation: "merge" })).toBe(false);
+    expect(emptyContinue({ ...base, staged: [f("modified")] })).toBe(false);
+    expect(emptyContinue({ ...base, unstaged: [f("conflicted")] })).toBe(false);
+    expect(emptyContinue(null)).toBe(false);
+  });
+});
+
+describe("emptyDiffMessage", () => {
+  it("explains a hunk-less diff by file kind", async () => {
+    const { emptyDiffMessage } = await import("./changes");
+    setLang("ko");
+    expect(emptyDiffMessage("conflicted", false)).toContain("우리 것");
+    expect(emptyDiffMessage("untracked", false)).toBe("빈 파일입니다.");
+    expect(emptyDiffMessage("modified", false)).toContain("권한");
+    expect(emptyDiffMessage("modified", true)).toContain("공백");
   });
 });

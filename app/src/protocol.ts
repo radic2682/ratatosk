@@ -123,7 +123,10 @@ export type Request =
   /** `remote: null` with prune fetches all remotes. */
   | { type: "fetch"; remote: string | null; prune?: boolean }
   | { type: "pull"; mode?: PullMode }
-  | { type: "push"; force: boolean; setUpstream: boolean; tags?: boolean }
+  /** `branch`: push this local branch instead of the current one. */
+  | { type: "push"; force: boolean; setUpstream: boolean; tags?: boolean; branch?: string | null }
+  /** `git push <remote> --delete <name>`. */
+  | { type: "deleteRemoteBranch"; remote: string; name: string }
   | { type: "stashSave"; message: string | null; includeUntracked: boolean; paths?: string[] | null }
   | { type: "stashClear" }
   /** `sha`: the stash's sha; the server answers Conflict when the list moved. */

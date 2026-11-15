@@ -38,9 +38,28 @@ export function changedCount(staged: FileChange[], unstaged: FileChange[]): numb
   return new Set([...staged, ...unstaged].map((f) => f.path)).size;
 }
 
+/** What a diff with no hunks means for a file of this kind. */
+export function emptyDiffMessage(kind: ChangeKind | undefined, ignoreWs: boolean): string {
+  if (kind === "conflicted") return t("한쪽에서는 지우고 다른 쪽에서는 고친 파일입니다. 우리 것이나 상대 것을 고르세요.");
+  if (kind === "untracked" || kind === "added") return t("빈 파일입니다.");
+  if (kind === "deleted") return t("빈 파일을 지웠습니다.");
+  return ignoreWs ? t("공백 말고는 바뀐 내용이 없습니다.") : t("내용은 같고 권한이나 모드만 바뀌었습니다.");
+}
+
+/** `git pull` refused because the branches diverged and no pull strategy is configured. */
+export function isDivergentPull(message: string): boolean {
+  return /Need to specify how to reconcile divergent branches/.test(message);
+}
+
 /** What to do next, by error code. */
 export function errorHint(code: ErrorCode, message = ""): string {
   if (/\[rejected\][\s\S]*(non-fast-forward|fetch first)/.test(message)) return t("원격에 새 커밋이 있습니다. 먼저 Pull하세요.");
+  if (/\[rejected\].*\(stale info\)/.test(message)) return t("마지막으로 Fetch한 뒤 원격이 바뀌어 강제 Push를 멈췄습니다. Fetch해서 원격 커밋을 확인한 뒤 다시 시도하세요.");
+  if (/\[rejected\].*\(remote ref updated since checkout\)/.test(message)) return t("원격에 아직 합치지 않은 커밋이 있어 강제 Push를 멈췄습니다. Pull로 합치거나 그 커밋을 먼저 확인하세요.");
+  if (isDivergentPull(message)) return t("로컬과 원격 브랜치가 갈라졌습니다. Merge나 Rebase 중 하나를 골라 Pull하세요.");
+  if (/would be overwritten by|untracked working tree files would be/.test(message)) return t("바뀐 파일을 덮어쓰게 되어 멈췄습니다. 먼저 커밋하거나 Stash하세요.");
+  if (/[Cc]annot (pull with rebase|rebase): You have unstaged changes|Please commit or stash them/.test(message)) return t("작업 중인 변경이 있어 멈췄습니다. 먼저 커밋하거나 Stash하세요.");
+  if (/Not possible to fast-forward|fatal: Not possible to fast-forward/.test(message)) return t("Fast-forward할 수 없습니다. Merge나 Rebase 방식으로 Pull하세요.");
   if (/could not read Username|Authentication failed|Permission denied \(publickey/.test(message)) return t("서버에서 원격 저장소 인증에 실패했습니다. 서버의 git 인증 설정을 확인하세요.");
   switch (code) {
     case "conflict":

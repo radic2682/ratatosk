@@ -183,14 +183,16 @@ export function BlameView({ sessionId, path, rev, onClose, onJump }: { sessionId
           <>
             {lines.map((l, i) => {
               const first = i === 0 || lines[i - 1].sha !== l.sha;
+              // git blame marks work-tree lines with an all-zero sha and "Not Committed Yet".
+              const uncommitted = /^0+$/.test(l.sha);
               const segs = (ready && highlightLine(lang, l.text)) || [{ text: l.text, cls: "" }];
               return (
                 <div key={i} className={cx("bl", first && "first")}>
                   <span className="bl-who">
                     {first && (
-                      <button type="button" className="bl-sha" onClick={() => onJump(l.sha)} data-tip={`${l.summary} · ${absTime(l.time)}`}>
+                      <button type="button" className="bl-sha" disabled={uncommitted} onClick={() => onJump(l.sha)} data-tip={uncommitted ? t("작업 폴더에서 바뀐 줄입니다") : `${l.summary} · ${absTime(l.time)}`}>
                         <span className="mono">{l.sha.slice(0, 7)}</span>
-                        <span className="bl-author">{l.author}</span>
+                        <span className="bl-author">{uncommitted ? t("커밋 전") : l.author}</span>
                         <span className="bl-time">{relTime(l.time)}</span>
                       </button>
                     )}

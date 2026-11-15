@@ -342,10 +342,13 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
 error: failed to push some refs to 'git.example.com:team/${rp.name}.git'
 hint: Updates were rejected because the tip of your current branch is behind
 hint: its remote counterpart. Pull first, then push again.`);
-        const ev = rp.push(req.force, req.setUpstream, !!req.tags);
+        const ev = rp.push(req.force, req.setUpstream, !!req.tags, req.branch ?? null);
         await stream(s, cid, [`To git.example.com:team/${rp.name}.git`]);
         return done(ev);
       }
+      case "deleteRemoteBranch":
+        await stream(s, cid, [`To git.example.com:team/${repo().name}.git`, ` - [deleted]         ${req.name}`]);
+        return done(repo().deleteRemoteBranch(req.remote, req.name));
       case "stashSave":
         return done(repo().stashSave(req.message, req.includeUntracked, req.paths ?? null));
       case "stashClear":

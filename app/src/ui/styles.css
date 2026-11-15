@@ -25,12 +25,56 @@ button {
   color: inherit;
   background: none;
   border: 0;
+  cursor: pointer;
+}
+/* Everything that acts on a click shows the hand; disabled controls and bars keep the arrow.
+   scripts/dev/check-interaction.mjs checks this against the running app. */
+a[href],
+summary,
+[role="tab"],
+[role="menuitem"],
+[role="menuitemradio"],
+[role="option"],
+[role="treeitem"],
+[role="checkbox"],
+.graph-pane [role="row"],
+.tab,
+.row-s,
+.f,
+.entry {
+  cursor: pointer;
+}
+button:disabled,
+[aria-disabled="true"] {
   cursor: default;
 }
 input,
 textarea {
   font: inherit;
   color: inherit;
+}
+/* One-line controls: body's 1.4 leading splits unevenly around Pretendard's ascent and
+   descent and lifts the text about 0.6px; the font's own line height centers it. */
+.tb,
+.btn,
+.ptab,
+.pick,
+.tab,
+.search,
+.chip,
+.hunk-btn,
+.mini-btn,
+.menu-i,
+.crumb,
+.seg,
+.link-btn,
+.row-s,
+.sh,
+.entry,
+.f,
+.badge,
+kbd {
+  line-height: normal;
 }
 input,
 textarea,
@@ -39,7 +83,9 @@ pre,
 code,
 .ci-title,
 .ci-body,
-.diff .cd {
+.diff .cd,
+.bl .cd,
+.dov-path {
   user-select: text;
 }
 [hidden] {
@@ -160,6 +206,10 @@ code,
   background: var(--paper);
   border-radius: var(--r-md);
   box-shadow: var(--pane-shadow);
+  /* The hairline is drawn inside the box (an outline paints over children), so the visible
+     edge is the box edge and every gap equals --pane-gap. */
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -437,6 +487,10 @@ code,
   min-width: 0;
   flex: 0 1 auto;
   overflow: hidden;
+  /* Full bar height so chips center on the bar's midline like the window buttons; the 1px
+     side padding keeps a ring from being clipped. */
+  align-self: stretch;
+  padding: 0 1px;
 }
 .tab {
   height: 28px;
@@ -457,7 +511,7 @@ code,
 .tab.on {
   background: var(--paper);
   color: var(--text-strong);
-  box-shadow: 0 0 0 1px var(--hairline);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .tab-name {
   overflow: hidden;
@@ -723,7 +777,7 @@ code,
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
+  height: var(--tool-h);
   padding: 0 8px 0 10px;
   border-radius: var(--r-sm);
   background: var(--field);
@@ -820,10 +874,10 @@ code,
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: var(--tool-h);
   border-radius: var(--r-sm);
   background: var(--field);
-  padding: 0 6px 0 10px;
+  padding: 0 10px;
   color: var(--text-muted);
   border: 1px solid transparent;
 }
@@ -922,12 +976,14 @@ code,
   text-align: left;
   color: var(--text-strong);
 }
-.menu-i:hover,
+.menu-i:hover:not(:disabled),
 .menu-i:focus-visible {
   background: var(--chrome-hover);
 }
+/* Checked items keep the same weight (a bolder label would widen the menu); the check mark
+   carries the state. */
 .menu-i.on {
-  font-weight: 700;
+  color: var(--text-strong);
 }
 .menu-t {
   overflow: hidden;
@@ -1393,7 +1449,8 @@ code,
   padding: 0 10px;
   border-radius: var(--r-sm);
   color: var(--text-dim);
-  font-weight: 500;
+  /* one weight for both states, so switching tabs never shifts them */
+  font-weight: 600;
   white-space: nowrap;
 }
 .ptab:hover:not(.on):not(:disabled) {
@@ -1405,7 +1462,6 @@ code,
 .ptab.on {
   background: var(--paper);
   color: var(--text-strong);
-  font-weight: 700;
   box-shadow: 0 0 0 1px var(--hairline);
 }
 .live-dot {
@@ -1851,7 +1907,7 @@ code,
   align-items: center;
   gap: 6px;
   color: var(--text-dim);
-  font-weight: 500;
+  font-weight: 600;
 }
 .seg-b:hover:not(.on) {
   background: var(--chrome-hover);
@@ -1859,7 +1915,6 @@ code,
 .seg-b.on {
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 600;
 }
 
 /* commit box */
@@ -2109,7 +2164,7 @@ code,
   color: var(--text-muted);
 }
 .raw summary {
-  cursor: default;
+  cursor: pointer;
   padding: 2px 0;
   width: max-content;
 }
@@ -2559,7 +2614,11 @@ code,
   white-space: nowrap;
   min-width: 0;
 }
-.side-link:hover {
+.side-link:disabled,
+.link-btn:disabled {
+  opacity: 0.5;
+}
+.side-link:hover:not(:disabled) {
   background: var(--chrome-hover);
   color: var(--text-strong);
 }
@@ -2678,7 +2737,7 @@ code,
   font-weight: 600;
   width: max-content;
 }
-.link-btn:hover {
+.link-btn:hover:not(:disabled) {
   background: var(--accent-soft);
 }
 .alert-text {

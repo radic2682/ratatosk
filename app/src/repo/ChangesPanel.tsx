@@ -362,6 +362,8 @@ export function ChangesPanel({
         error={diffErr}
         path={sel.path}
         side={forStaged ? "staged" : "unstaged"}
+        kind={selChange?.kind}
+        counts={selChange ? { added: selChange.added, removed: selChange.removed } : undefined}
         busy={busy}
         onHunk={onHunk}
         onLines={onLines}

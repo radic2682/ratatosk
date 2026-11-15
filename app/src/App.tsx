@@ -42,8 +42,9 @@ export default function App() {
     setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...(typeof p === "function" ? p(t) : p) } : t)));
   }, []);
 
-  const loadHosts = useCallback(() => {
-    setHosts(null);
+  /** `quiet`: refresh in place (new tab) without the loading state. */
+  const loadHosts = useCallback((quiet = false) => {
+    if (!quiet) setHosts(null);
     setHostsError(null);
     bridge
       .listHosts()
@@ -53,7 +54,7 @@ export default function App() {
       })
       .catch((e) => setHostsError(toRpcError(e).message));
   }, []);
-  useEffect(loadHosts, [loadHosts]);
+  useEffect(() => loadHosts(), [loadHosts]);
 
   // Backend messages follow the same language; check for updates once on start.
   useEffect(() => {
@@ -152,11 +153,13 @@ export default function App() {
   };
 
   const addTab = useCallback(() => {
+    // ~/.ssh/config may have changed since the app started.
+    loadHosts(true);
     const t = newTab();
     setTabs((ts) => [...ts, t]);
     setActive(t.id);
     return t.id;
-  }, []);
+  }, [loadHosts]);
 
   const closeTab = useCallback(
     (id: string) => {
@@ -310,7 +313,7 @@ export default function App() {
                     hostsError={hostsError}
                     onConnect={(target, repo) => connect(t.id, target, repo)}
                     onCancel={() => cancelConnect(t.id)}
-                    onRetryHosts={loadHosts}
+                    onRetryHosts={() => loadHosts()}
                   />
                 )}
               </div>

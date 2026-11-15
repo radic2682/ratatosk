@@ -89,7 +89,7 @@ export function finalSound(word: string): "none" | "rieul" | "other" {
     if (/[a-z]/i.test(c)) {
       const tail = w.slice(0, i + 1).toLowerCase();
       if (/(l|le)$/.test(tail)) return "rieul";
-      if (/(m|n|ng|b|p|k|t|ck|d|g)$/.test(tail)) return "other";
+      if (/(m|n|ng|b|p|k|t|ck|ic|d|g)$/.test(tail)) return "other";
       return "none";
     }
     // punctuation, slashes, brackets: look further left

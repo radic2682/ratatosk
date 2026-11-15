@@ -42,10 +42,11 @@ export function DiffOverlay(p: DiffProps & { onClose: () => void; title?: string
     writeJson(MODE_KEY, m);
   };
   const total = useMemo(() => {
+    if (p.counts && p.counts.added !== null && p.counts.removed !== null) return { add: p.counts.added, del: p.counts.removed };
     const a = { add: 0, del: 0 };
     for (const h of p.diff?.hunks ?? []) for (const l of h.lines) l.kind === "add" ? a.add++ : l.kind === "remove" ? a.del++ : 0;
     return a;
-  }, [p.diff]);
+  }, [p.diff, p.counts]);
   return (
     <div className="diff-overlay" role="dialog" aria-modal="true" aria-label={p.title ?? t("바뀐 내용")} ref={ref}>
       <div className="dov-head">

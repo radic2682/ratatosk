@@ -1,4 +1,5 @@
 // Commit message helpers: co-author trailers, templates, and small git text bits.
+import type { Status } from "../protocol";
 
 export interface Person {
   name: string;
@@ -66,4 +67,21 @@ export function ignoreOptions(path: string): string[] {
 export function operationName(op: string): string {
   const known: Record<string, string> = { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect", am: "am" };
   return known[op] ?? op;
+}
+
+/**
+ * The server refused a stash apply/pop/drop because `stash@{n}` no longer is the stash the
+ * client saw. A real conflict while applying is also code "conflict", so match the message.
+ */
+export function isStaleStash(err: { code: string; message: string }): boolean {
+  return err.code === "conflict" && /stash list changed/i.test(err.message);
+}
+
+/**
+ * A continue that can only fail as an empty commit: a pick-style operation (revert,
+ * cherry-pick, rebase) with every conflict resolved and nothing staged.
+ */
+export function emptyContinue(status: Status | null | undefined): boolean {
+  if (!status || !["revert", "cherry-pick", "rebase"].includes(status.operation ?? "")) return false;
+  return status.staged.length === 0 && !status.unstaged.some((f) => f.kind === "conflicted");
 }

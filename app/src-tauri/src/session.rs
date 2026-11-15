@@ -264,11 +264,13 @@ pub fn bootstrap_command(version: &str) -> String {
     format!("sh -c '{script}'")
 }
 
-/// Normalizes `uname -m` to our resource directory names.
+/// Normalizes `uname -m` to our resource directory names. Only 64-bit userlands map:
+/// `armv8l` (and `armv7l`, `i686`, …) is a 32-bit userland where neither bundled
+/// binary runs, so it gets the "no program for this server" message.
 pub fn map_arch(uname_m: &str) -> Option<&'static str> {
     match uname_m.trim().to_ascii_lowercase().as_str() {
         "x86_64" | "amd64" | "x64" => Some("x86_64"),
-        "aarch64" | "arm64" | "armv8" | "armv8l" => Some("aarch64"),
+        "aarch64" | "arm64" => Some("aarch64"),
         _ => None,
     }
 }
@@ -1708,7 +1710,11 @@ mod tests {
         assert_eq!(map_arch("amd64"), Some("x86_64"));
         assert_eq!(map_arch("aarch64"), Some("aarch64"));
         assert_eq!(map_arch("arm64"), Some("aarch64"));
+        assert_eq!(map_arch("ARM64"), Some("aarch64"));
         assert_eq!(map_arch("armv7l"), None);
+        assert_eq!(map_arch("armv8l"), None);
+        assert_eq!(map_arch("armv8"), None);
+        assert_eq!(map_arch("i686"), None);
         assert_eq!(map_arch("riscv64"), None);
     }
 
@@ -1730,7 +1736,49 @@ mod tests {
             head("Darwin", "x86_64").starts_with("이 서버(Darwin x86_64)용 실행 파일이 없습니다.")
         );
         assert!(head("Linux", "mips").starts_with("이 서버(Linux mips)용 실행 파일이 없습니다."));
+        assert!(
+            head("Linux", "armv8l").starts_with("이 서버(Linux armv8l)용 실행 파일이 없습니다.")
+        );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn server_binary_picks_aarch64_when_bundled() {
+        let dir = std::env::temp_dir().join(format!("strata-res-{}", uuid::Uuid::new_v4()));
+        for arch in ["x86_64", "aarch64"] {
+            std::fs::create_dir_all(dir.join(arch)).unwrap();
+            std::fs::write(dir.join(arch).join("strata"), arch.as_bytes()).unwrap();
+        }
+        let dirs = vec![dir.clone()];
+        for (uname, want) in [
+            ("aarch64", "aarch64"),
+            ("arm64", "aarch64"),
+            ("x86_64", "x86_64"),
+        ] {
+            assert_eq!(
+                find_server_binary(&dirs, "Linux", uname).unwrap(),
+                dir.join(want).join("strata")
+            );
+        }
+        assert!(find_server_binary(&dirs, "Linux", "armv8l").is_err());
+        assert!(find_server_binary(&dirs, "Linux", "armv7l").is_err());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn bundled_resources_have_both_architectures() {
+        let res = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources")
+            .join("server");
+        let dirs = vec![res.clone()];
+        for (uname, want) in [("x86_64", "x86_64"), ("aarch64", "aarch64")] {
+            if res.join(want).join("strata").is_file() {
+                assert_eq!(
+                    find_server_binary(&dirs, "Linux", uname).unwrap(),
+                    res.join(want).join("strata")
+                );
+            }
+        }
     }
 
     #[test]

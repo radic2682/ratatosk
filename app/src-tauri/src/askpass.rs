@@ -192,6 +192,8 @@ type Notify = Box<dyn Fn(AskpassEvent) + Send + Sync>;
 
 struct PendingPrompt {
     session: String,
+    /// A notice (not a question): dismissing it is not cancelling the login.
+    notice: bool,
     tx: mpsc::Sender<Option<String>>,
 }
 
@@ -301,6 +303,16 @@ impl Askpass {
         })
     }
 
+    /// The connect attempt to stop when the user cancels this prompt: ssh would
+    /// otherwise just ask again (up to NumberOfPasswordPrompts times). None for
+    /// notices and prompts that are gone.
+    pub fn attempt_to_cancel(&self, prompt_id: &str) -> Option<String> {
+        lock(&self.pending)
+            .get(prompt_id)
+            .filter(|p| !p.notice && !p.session.is_empty())
+            .map(|p| p.session.clone())
+    }
+
     /// Delivers the user's answer (`None` = cancel). False if the prompt is gone.
     pub fn answer(&self, prompt_id: &str, answer: Option<String>) -> bool {
         let tx = self
@@ -372,6 +384,8 @@ impl Askpass {
         }
         let prompt_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::channel();
+        let text = req.prompt.trim_end().to_string();
+        let (kind, secret) = classify_with_hint(&text, &req.hint);
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -379,12 +393,11 @@ impl Askpass {
                 prompt_id.clone(),
                 PendingPrompt {
                     session: req.session.clone(),
+                    notice: kind == PromptKind::Notice,
                     tx,
                 },
             );
 
-        let text = req.prompt.trim_end().to_string();
-        let (kind, secret) = classify_with_hint(&text, &req.hint);
         // Never log answers; the prompt kind and target are enough.
         log::info!("askpass: {kind:?} prompt for {}", req.target);
         (self.notify)(AskpassEvent::Prompt(PromptEvent {
@@ -622,7 +635,14 @@ mod tests {
         let h = std::thread::spawn(move || relay(port, &t, "Are you sure (yes/no)?"));
         let ev = next_prompt(&rx);
         assert_eq!(ev.kind, PromptKind::HostKey);
+        // cancelling a question stops its connect attempt (lib.rs answer_prompt)
+        assert_eq!(ap.attempt_to_cancel(&ev.prompt_id), Some("s1".to_string()));
         assert!(ap.answer(&ev.prompt_id, None));
+        assert_eq!(
+            ap.attempt_to_cancel(&ev.prompt_id),
+            None,
+            "answered prompt is gone"
+        );
         assert_eq!(h.join().unwrap().unwrap(), None);
         assert!(ap.take_cancelled("s1"));
         assert!(!ap.take_cancelled("s1"));

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Copy, FileClock, History, Maximize2 } from "lucide-react";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
-import type { CommitDetail, FileDiff, GraphRow } from "../protocol";
+import type { CommitDetail, DiffTarget, FileChange, FileDiff, GraphRow } from "../protocol";
 import { reflow } from "../core/text";
 import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
@@ -13,6 +13,9 @@ import { Details, IconButton, Spinner } from "../ui/primitives";
 import { DiffView } from "./DiffView";
 import { FileRow } from "./FileRow";
 import { RefChip } from "./Graph";
+
+/** git's empty tree: the base for listing and diffing a stash's untracked files. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 export function CommitInfo({
   sessionId,
@@ -42,17 +45,26 @@ export function CommitInfo({
   const [diffErr, setDiffErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  /** A stash's untracked files live in its third parent (`stash push -u`). */
+  const [untracked, setUntracked] = useState<FileChange[] | null>(null);
   const seq = useRef(0);
+  const fileChange = file ? (detail?.files ?? []).concat(untracked ?? []).find((f) => f.path === file) : undefined;
+  const isUntracked = (path: string | null) => !!path && !!untracked?.some((f) => f.path === path) && !detail?.files.some((f) => f.path === path);
 
   useEffect(() => {
     let alive = true;
     setDetail(null);
     setErr(null);
     setFile(null);
+    setUntracked(null);
     call(sessionId, { type: "commitDetail", sha }, "commitDetail")
       .then((r) => {
         if (!alive) return;
         setDetail(r.detail);
+        if (stash && r.detail.parents.length >= 3)
+          call(sessionId, { type: "compare", from: EMPTY_TREE, to: `${sha}^3` }, "compare")
+            .then((c) => alive && setUntracked(c.files.map((f) => ({ ...f, kind: "untracked" as const }))))
+            .catch(() => {});
         if (isDemo("commit") && r.detail.files[0]) setFile(r.detail.files[0].path);
       })
       .catch((e) => alive && setErr(toRpcError(e).message));
@@ -67,13 +79,15 @@ export function CommitInfo({
     const s = ++seq.current;
     setDiffLoading(true);
     setDiffErr(null);
-    call(sessionId, { type: "diff", target: { type: "commit", sha }, path: file }, "diff")
+    const target: DiffTarget = isUntracked(file) ? { type: "range", from: EMPTY_TREE, to: `${sha}^3` } : { type: "commit", sha };
+    call(sessionId, { type: "diff", target, path: file }, "diff")
       .then((r) => s === seq.current && setDiff(r.diff))
       .catch((e) => s === seq.current && setDiffErr(toRpcError(e).message))
       .finally(() => s === seq.current && setDiffLoading(false));
-  }, [file, sha, sessionId]);
+  }, [file, sha, sessionId, untracked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const revsFor = (path: string) => {
+    if (isUntracked(path)) return { before: undefined, after: `${sha}^3` };
     const fc = detail?.files.find((f) => f.path === path);
     return { before: fc?.kind === "added" ? undefined : `${sha}^`, after: fc?.kind === "deleted" ? undefined : sha };
   };
@@ -200,8 +214,20 @@ export function CommitInfo({
             </div>
           )}
         </div>
+        {untracked && untracked.length > 0 && (
+          <div className="blk">
+            <div className="bh">
+              {t("새 파일")} {untracked.length}
+            </div>
+            <div role="listbox" aria-label={t("새 파일")}>
+              {untracked.map((f) => (
+                <FileRow key={f.path} f={f} selected={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)} onContextMenu={(e) => fileMenu(e, f.path)} />
+              ))}
+            </div>
+          </div>
+        )}
         {detail?.filesTruncated && <p className="blk-note">{t("파일이 많아 {n}개까지만 보여 줍니다", { n: fmtNum(detail.files.length) })}</p>}
-        {file && <DiffView diff={diff} loading={diffLoading} error={diffErr} path={file} side={null} busy={false} sessionId={sessionId} revs={revsFor(file)} bigNonce={bigNonce} />}
+        {file && <DiffView diff={diff} loading={diffLoading} error={diffErr} path={file} side={null} busy={false} sessionId={sessionId} revs={revsFor(file)} bigNonce={bigNonce} kind={fileChange?.kind} counts={fileChange ? { added: fileChange.added, removed: fileChange.removed } : undefined} />}
         {menu.node}
       </div>
     </div>

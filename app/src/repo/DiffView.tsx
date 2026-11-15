@@ -2,6 +2,7 @@ import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect
 import { createPortal } from "react-dom";
 import { FileDiff as FileDiffIcon, FileWarning, Maximize2, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
+import { emptyDiffMessage } from "../core/changes";
 import { maxLineNo, splitRows } from "../core/diff";
 import { imageMime, languageFor } from "../core/highlight";
 import { clickLine, type LineSel } from "../core/lines";
@@ -10,7 +11,7 @@ import { splitPath } from "../core/text";
 import { markRanges, wordDiff, type Range } from "../core/wordDiff";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
-import type { DiffLine, FileDiff, Hunk } from "../protocol";
+import type { ChangeKind, DiffLine, FileDiff, Hunk } from "../protocol";
 import { IconButton, Spinner } from "../ui/primitives";
 import { highlightLine, useSyntaxReady } from "../ui/syntax";
 import { cx } from "../ui/util";
@@ -44,6 +45,10 @@ export interface DiffProps {
   revs?: { before: string | null | undefined; after: string | null | undefined };
   /** Bumping this opens 크게 보기 (from a file's context menu). */
   bigNonce?: number;
+  /** The file's change kind, when known; picks the message for a diff without hunks. */
+  kind?: ChangeKind;
+  /** Whole-file line counts from the file list; a truncated diff only holds part of them. */
+  counts?: { added: number | null; removed: number | null };
 }
 
 export function DiffView(p: DiffProps) {
@@ -136,7 +141,7 @@ export function DiffBody(p: BodyProps) {
       </div>
     );
   }
-  if (diff.hunks.length === 0) return <div className="diff-msg">{p.ignoreWs ? t("공백 말고는 바뀐 내용이 없습니다.") : t("내용은 같고 권한이나 모드만 바뀌었습니다.")}</div>;
+  if (diff.hunks.length === 0) return <div className="diff-msg">{emptyDiffMessage(p.kind, !!p.ignoreWs)}</div>;
   const digits = String(maxLineNo(diff.hunks)).length;
   // Staging is offered only for complete hunks of a work-tree diff with whitespace shown.
   const interactive = p.side !== null && !p.ignoreWs && !!p.onHunk;

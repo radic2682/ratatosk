@@ -139,7 +139,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         <IconButton tip={t("검색")} kbd="Ctrl K" onClick={p.onSearch} data-tauri-drag-region="false">
           <Search size={15} />
         </IconButton>
-        <IconButton tip={t("새 브랜치")} onClick={p.onNewBranch} disabled={offline} data-tauri-drag-region="false">
+        <IconButton tip={t("새 브랜치")} onClick={() => p.onNewBranch()} disabled={offline} data-tauri-drag-region="false">
           <GitBranchPlus size={15} />
         </IconButton>
         <IconButton tip={t("저장소 메뉴")} onClick={(e) => p.onRepoMenu(e.currentTarget)} data-tauri-drag-region="false">

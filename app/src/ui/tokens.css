@@ -8,6 +8,9 @@
   --r-lg: 12px;
   --bar-h: 36px;
   --icon-btn: 28px;
+  /* Toolbar controls: a button group (28px buttons, 2px padding, 1px border) and the lone
+     branch picker and search field share this height. */
+  --tool-h: 34px;
   --row-h: 28px;
   --pane-gap: 6px;
   --side-w: 256px;
@@ -41,7 +44,7 @@
   --float-border: rgb(190 190 190 / 92%);
   --float-bg: rgb(255 255 255 / 94%);
   --shadow-floating: rgb(0 0 0 / 12%);
-  --pane-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(18 24 33 / 6%);
+  --pane-shadow: 0 1px 3px rgb(18 24 33 / 6%);
   --shadow-toast: 0 8px 24px rgb(0 0 0 / 20%);
   --shadow-dialog: 0 24px 64px rgb(0 0 0 / 28%);
   --shadow-tooltip: 0 4px 14px rgb(0 0 0 / 18%);
@@ -146,7 +149,7 @@
   --float-border: rgb(98 98 98 / 92%);
   --float-bg: rgb(57 57 57 / 95%);
   --shadow-floating: rgb(0 0 0 / 45%);
-  --pane-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(0 0 0 / 30%);
+  --pane-shadow: 0 1px 3px rgb(0 0 0 / 30%);
   --shadow-toast: 0 8px 24px rgb(0 0 0 / 40%);
   --shadow-dialog: 0 24px 64px rgb(0 0 0 / 55%);
   --shadow-tooltip: 0 4px 14px rgb(0 0 0 / 40%);

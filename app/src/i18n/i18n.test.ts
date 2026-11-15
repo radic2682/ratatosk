@@ -8,6 +8,8 @@ describe("josa", () => {
     expect(josa("main", "으로")).toBe("main으로");
     expect(josa("dev", "으로")).toBe("dev로");
     expect(josa("feature/a", "으로")).toBe("feature/a로");
+    expect(josa("topic", "으로")).toBe("topic으로");
+    expect(josa("qa/logic", "을")).toBe("qa/logic을");
     expect(josa("파일", "으로")).toBe("파일로");
     expect(josa("브랜치", "을")).toBe("브랜치를");
     expect(josa("커밋", "를")).toBe("커밋을");

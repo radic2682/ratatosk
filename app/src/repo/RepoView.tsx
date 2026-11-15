@@ -19,12 +19,13 @@ import {
   Tag as TagIcon,
   Terminal,
   Trash2,
+  TriangleAlert,
   Undo2,
 } from "lucide-react";
 import { bridge, call, type UpdateInfo } from "../bridge";
 import type { Branch, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag } from "../protocol";
-import { changedCount } from "../core/changes";
-import { operationName, sshCommand } from "../core/commit";
+import { changedCount, errorHint, isDivergentPull } from "../core/changes";
+import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
 import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
 import { demo, isDemo } from "../demo";
 import { t } from "../i18n";
@@ -245,9 +246,30 @@ export function RepoView({
   const shortOf = (sha: string) => sha.slice(0, 7);
 
   const fetchNow = (remote: string | null = null) => run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" });
-  const pullNow = (mode = pullMode) => run({ type: "pull", mode }, t("Pull하지 못했습니다"), { label: "Pull" });
-  const pushNow = (force = false) =>
-    run({ type: "push", force, setUpstream: !status?.upstream }, force ? t("강제 Push하지 못했습니다") : t("Push하지 못했습니다"), {
+  const pullNow = (mode = pullMode): Promise<boolean> =>
+    run({ type: "pull", mode }, t("Pull하지 못했습니다"), {
+      label: "Pull",
+      onError: (err) => {
+        // git >= 2.27 with no pull.rebase/pull.ff config refuses divergent branches: offer both ways.
+        if (!isDivergentPull(err.message) && !/Not possible to fast-forward/.test(err.message)) return false;
+        api.setError({
+          title: t("Pull하지 못했습니다"),
+          hint: errorHint(err.code, err.message),
+          detail: err.message,
+          actions: [
+            { label: t("Merge로 Pull"), run: () => void pullNow("merge") },
+            { label: t("Rebase로 Pull"), run: () => void pullNow("rebase") },
+          ],
+        });
+        return true;
+      },
+    });
+  /** Pushes the current branch, or `branch` (another local branch) when given. */
+  const pushNow = (force = false, branch: string | null = null, tags = false) => {
+    const other = branch !== null && branch !== headBranch ? branch : null;
+    const upstream = other ? refs?.local.find((b) => b.name === other)?.upstream : status?.upstream;
+    const name = other ?? headBranch ?? "HEAD";
+    return run({ type: "push", force, setUpstream: !upstream, tags, branch: other }, force ? t("강제 Push하지 못했습니다") : t("Push하지 못했습니다"), {
       label: "Push",
       onError: (err) => {
         // Rejected as non-fast-forward: offer --force-with-lease with a warning.
@@ -257,13 +279,16 @@ export function RepoView({
           hint: t("원격에 새 커밋이 있습니다. 먼저 Pull하세요."),
           detail: err.message,
           actions: [
-            { label: t("Pull"), run: () => void pullNow() },
-            { label: t("강제 Push…"), danger: true, run: () => open((c) => <ForcePushDialog branch={headBranch ?? "HEAD"} onConfirm={() => void pushNow(true)} onClose={c} />) },
+            ...(other ? [] : [{ label: t("Pull"), run: () => void pullNow() }]),
+            { label: t("강제 Push…"), danger: true, run: () => open((c) => <ForcePushDialog branch={name} onConfirm={() => void pushNow(true, other, tags)} onClose={c} />) },
           ],
         });
         return true;
       },
     });
+  };
+  /** Remote that owns a remote-tracking branch (remote names may contain "/"). */
+  const remoteOf = (b: Branch) => refs?.remotes.find((r) => r.branches.some((x) => x.name === b.name))?.name ?? null;
 
   const op = (kind: "fetch" | "pull" | "push") => void (kind === "fetch" ? fetchNow() : kind === "pull" ? pullNow() : pushNow());
 
@@ -378,6 +403,8 @@ export function RepoView({
           run({ type: "deleteBranch", name, force: !!f.force }, t("브랜치를 지우지 못했습니다"), {
             onError: (err) => {
               if (f.force || !/not fully merged/.test(err.message)) return false;
+              // The error dialog takes over; leave no stale form behind it.
+              c();
               api.setError({
                 title: t("브랜치를 지우지 못했습니다"),
                 hint: t("{name}에는 다른 곳에 Merge하지 않은 커밋이 있습니다.", { name }),
@@ -436,14 +463,26 @@ export function RepoView({
   const stashRun = (kind: "apply" | "pop" | "drop", s: Stash) =>
     run(stashReq(kind, s), kind === "drop" ? t("Stash를 지우지 못했습니다") : t("Stash를 되살리지 못했습니다"), {
       onError: (err) => {
-        if (err.code !== "conflict" || !/stash/i.test(err.message)) return false;
-        api.toast({ kind: "info", text: t("Stash 목록이 바뀌었습니다. 다시 고르세요.") });
+        if (isStaleStash(err)) {
+          api.toast({ kind: "info", text: t("Stash 목록이 바뀌었습니다. 다시 고르세요.") });
+          return true;
+        }
+        if (err.code !== "conflict" || kind === "drop") return false;
+        // Applied with conflicts: the files now hold conflict markers and git keeps the stash.
+        api.setError({
+          title: t("Stash를 적용하다 충돌이 났습니다"),
+          hint: kind === "pop" ? t("충돌 파일을 고친 뒤 스테이징하세요. Stash는 지우지 않고 남겨 두었습니다.") : t("충돌 파일을 고친 뒤 스테이징하세요."),
+          detail: err.message,
+        });
         return true;
       },
     });
   const onStash = useStable((action: "apply" | "pop" | "drop" | "view", s: Stash) => {
     if (action === "view") return setSel({ kind: "stash", stash: s });
-    if (action === "drop") askConfirm(t("Stash 지우기"), t("{name:을} 지웁니다. 되돌릴 수 없습니다.", { name: s.message }), t("지우기"), stashReq("drop", s), t("Stash를 지우지 못했습니다"), true);
+    if (action === "drop")
+      open((c) => (
+        <ConfirmDialog title={t("Stash 지우기")} danger confirmLabel={t("지우기")} message={t("{name:을} 지웁니다. 되돌릴 수 없습니다.", { name: s.message })} onConfirm={() => void stashRun("drop", s)} onClose={c} />
+      ));
     else void stashRun(action, s);
   });
   const clearStashes = useStable(() =>
@@ -463,7 +502,21 @@ export function RepoView({
     const opName = operationName(status?.operation ?? "");
     if (a === "abort")
       askConfirm(t("{op} 중단", { op: opName }), t("{op:을} 시작하기 전 상태로 돌아갑니다. 지금까지 푼 충돌도 버립니다.", { op: opName }), t("중단"), { type: "operation", action: "abort" }, t("중단하지 못했습니다"), true);
-    else void run({ type: "operation", action: a }, a === "continue" ? t("계속하지 못했습니다") : t("건너뛰지 못했습니다"));
+    else
+      void run({ type: "operation", action: a }, a === "continue" ? t("계속하지 못했습니다") : t("건너뛰지 못했습니다"), {
+        onError: (err) => {
+          // Resolving every file to the current side leaves nothing to commit; git refuses to
+          // continue (it would be an empty commit). Say so and offer Skip instead of "fix conflicts".
+          if (a !== "continue" || !emptyContinue(status)) return false;
+          api.setError({
+            title: t("계속하지 못했습니다"),
+            hint: t("충돌을 푼 결과 바뀐 내용이 없어 커밋할 것이 없습니다. 이 커밋은 건너뛰세요."),
+            detail: err.message,
+            actions: [{ label: t("건너뛰기"), run: () => void run({ type: "operation", action: "skip" }, t("건너뛰지 못했습니다")) }],
+          });
+          return true;
+        },
+      });
   };
 
   const copy = (text: string, what: string) =>
@@ -531,7 +584,26 @@ export function RepoView({
       ? [
           { label: t("{name:으로} 받아서 전환", { name: short }), icon: <ArrowRightLeft size={13} />, disabled: offline, onSelect: () => askCheckout(b.name, true) },
           { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: offline || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
-          { label: t("원격에서 지우기"), icon: <Trash2 size={13} />, disabled: true, tip: t("아직 지원하지 않습니다"), onSelect: () => {} },
+          {
+            label: t("원격에서 지우기…"),
+            icon: <Trash2 size={13} />,
+            danger: true,
+            disabled: offline || !remoteOf(b),
+            onSelect: () => {
+              const r = remoteOf(b);
+              if (!r) return;
+              const name = b.name.slice(r.length + 1);
+              askConfirm(
+                t("원격 브랜치 지우기"),
+                t("{name} 브랜치를 {remote}에서 지웁니다. 다른 사람이 받은 커밋은 남습니다.", { name, remote: r }),
+                t("지우기"),
+                { type: "deleteRemoteBranch", remote: r, name },
+                t("원격 브랜치를 지우지 못했습니다"),
+                true,
+                "Push",
+              );
+            },
+          },
         ]
       : [
           { label: t("전환"), icon: <ArrowRightLeft size={13} />, disabled: offline || isCur, onSelect: () => askCheckout(b.name, false) },
@@ -543,13 +615,18 @@ export function RepoView({
             onSelect: () => askConfirm(t("Rebase"), t("{cur}의 커밋을 {name} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { cur: headBranch ?? "", name: b.name }), "Rebase", { type: "rebase", onto: b.name }, t("Rebase하지 못했습니다"), false, "Rebase"),
           },
           { kind: "sep" },
-          { label: t("Push"), icon: <ArrowUpFromLine size={13} />, disabled: offline || !isCur, tip: isCur ? undefined : t("현재 브랜치만 Push할 수 있습니다"), onSelect: () => void pushNow() },
+          {
+            label: t("Push"),
+            icon: <ArrowUpFromLine size={13} />,
+            disabled: offline || !(refs?.remotes.length ?? 0),
+            onSelect: () => void (isCur ? pushNow() : pushNow(false, b.name)),
+          },
           {
             label: t("추적 브랜치 정하고 Push"),
             icon: <Link size={13} />,
-            disabled: offline || !isCur || !!b.upstream,
-            tip: b.upstream ? t("이미 {up:을} 추적합니다", { up: b.upstream }) : !isCur ? t("현재 브랜치만 Push할 수 있습니다") : undefined,
-            onSelect: () => void run({ type: "push", force: false, setUpstream: true }, t("Push하지 못했습니다"), { label: "Push" }),
+            disabled: offline || !!b.upstream || !(refs?.remotes.length ?? 0),
+            tip: b.upstream ? t("이미 {up:을} 추적합니다", { up: b.upstream }) : undefined,
+            onSelect: () => void run({ type: "push", force: false, setUpstream: true, branch: isCur ? null : b.name }, t("Push하지 못했습니다"), { label: "Push" }),
           },
           { kind: "sep" },
           { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => renameBranch(b.name) },
@@ -648,6 +725,14 @@ export function RepoView({
       { label: t("이 방식으로 지금 Pull"), icon: <ArrowDownToLine size={13} />, onSelect: () => void pullNow() },
     ]);
   };
+
+  const pushMenu = (el: HTMLElement) =>
+    menu.openAt(el, [
+      { label: t("Push"), icon: <ArrowUpFromLine size={13} />, onSelect: () => void pushNow() },
+      { label: t("태그도 함께 Push"), icon: <TagIcon size={13} />, tip: t("올리는 커밋에 붙은 주석 태그를 함께 올립니다"), onSelect: () => void pushNow(false, null, true) },
+      { kind: "sep" },
+      { label: t("강제 Push…"), icon: <TriangleAlert size={13} />, danger: true, onSelect: () => open((c) => <ForcePushDialog branch={headBranch ?? "HEAD"} onConfirm={() => void pushNow(true)} onClose={c} />) },
+    ]);
 
   const fetchMenu = (el: HTMLElement) =>
     menu.openAt(el, [
@@ -839,6 +924,7 @@ export function RepoView({
               hasUpstream={!!status?.upstream}
               onOp={op}
               onPullMenu={pullMenu}
+              onPushMenu={pushMenu}
               onFetchMenu={fetchMenu}
               pullModeLabel={PULL_LABEL()[pullMode]}
               onCheckout={askCheckout}

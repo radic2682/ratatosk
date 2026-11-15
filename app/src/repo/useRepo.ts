@@ -40,7 +40,7 @@ export interface Busy {
   clientId: string;
 }
 
-const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "clone", "pushTag"]);
+const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "clone", "pushTag", "deleteRemoteBranch"]);
 const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore"]);
 
 /** Wraps an async refresh so calls during a run collapse into one trailing run. */

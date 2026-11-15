@@ -45,7 +45,7 @@ export function TooltipLayer() {
         if (current.current) clear();
         return;
       }
-      show(el, tip ? 60 : 450);
+      show(el, tip ? 60 : 500);
     };
     const focus = (e: FocusEvent) => {
       const el = e.target as HTMLElement;

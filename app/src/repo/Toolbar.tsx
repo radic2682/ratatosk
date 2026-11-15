@@ -56,6 +56,7 @@ export function Toolbar({
   hasUpstream,
   onOp,
   onPullMenu,
+  onPushMenu,
   onFetchMenu,
   pullModeLabel,
   onCheckout,
@@ -78,6 +79,7 @@ export function Toolbar({
   onOp: (op: Op) => void;
   /** Opens the Pull options / Fetch options menu under the chevron. */
   onPullMenu: (el: HTMLElement) => void;
+  onPushMenu: (el: HTMLElement) => void;
   onFetchMenu: (el: HTMLElement) => void;
   pullModeLabel: string;
   onCheckout: (branch: string, remote: boolean) => void;
@@ -204,6 +206,9 @@ export function Toolbar({
           disabled={offline || busy || detached || !hasRemote}
           onClick={() => onOp("push")}
         />
+        <button type="button" className="tb split" aria-label={t("Push 옵션")} data-tip={t("Push 옵션")} aria-haspopup="menu" disabled={offline || busy || detached || !hasRemote} onClick={(e) => onPushMenu(e.currentTarget)}>
+          <ChevronDown size={12} />
+        </button>
       </div>
 
       <div className="grpb">
