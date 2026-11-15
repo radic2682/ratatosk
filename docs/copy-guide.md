@@ -6,13 +6,13 @@ picks one. A missing English entry falls back to Korean, so a gap never breaks a
 
 ## Korean style
 
-- 합니다체. Short, plain sentences. Say what happens, not how clever it is.
+- 합니다체 for every UI string, the same as IWAE (`저장했습니다`, `확인하세요`). Never 해요체. Short, plain sentences. Say what happens, not how clever it is.
 - Attach particles to Latin words, numbers and placeholders: `main으로`, `파일 3개를`, `{name}에서`. Never `main 으로`.
 - One word per thing: **칸** = pane, **창** = app window, **화면** = screen. Versions are **버전**, never 판.
 - No em-dash connectors, no stacked parentheses, no "(눌러서 … · …)" instruction tails.
 - Tooltips: one short sentence or just the action name. Settings descriptions: two sentences at most.
 - No translationese, no coined verbs, nothing that reads like an AI wrote it. No emoji.
-- Errors say what happened and what to do: `서버에 연결하지 못했어요. 주소와 포트를 확인해 주세요.` Keep git's own stderr available under a "자세히" toggle instead of pasting it into the sentence.
+- Errors say what happened and what to do: `서버에 연결하지 못했습니다. 주소와 포트를 확인하세요.` Keep git's own stderr available under a "자세히" toggle instead of pasting it into the sentence.
 
 ## Git glossary
 
@@ -20,7 +20,7 @@ Git commands are English proper nouns on buttons and in sentences. Git objects a
 
 | English | Strata (Korean) | Notes |
 |---|---|---|
-| Fetch / Pull / Push | Fetch / Pull / Push | buttons and sentences: `Push했어요` |
+| Fetch / Pull / Push | Fetch / Pull / Push | buttons and sentences: `Push했습니다` |
 | Merge / Rebase / Cherry-pick | Merge / Rebase / Cherry-pick | |
 | Stash (noun and verb), Pop | Stash, Pop | list header `Stash` |
 | Amend | Amend | checkbox label |
