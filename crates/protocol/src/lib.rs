@@ -803,11 +803,18 @@ pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), Fra
 pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
     r: &mut R,
 ) -> Result<Option<T>, FrameError> {
+    // A clean EOF is only one that lands exactly between frames; EOF partway
+    // through the length prefix means the peer died mid-frame.
     let mut len = [0u8; 4];
-    match r.read_exact(&mut len) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e.into()),
+    let mut got = 0;
+    while got < 4 {
+        match r.read(&mut len[got..]) {
+            Ok(0) if got == 0 => return Ok(None),
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     let n = u32::from_le_bytes(len) as usize;
     if n > MAX_FRAME {

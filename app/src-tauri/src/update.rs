@@ -51,10 +51,26 @@ fn check_failed(e: impl std::fmt::Display) -> String {
     )
 }
 
+/// Hook run right before the installer takes over. On Windows the updater
+/// launches the installer and exits the process from inside
+/// `download_and_install`, so nothing after it runs: this is the only place
+/// to close sessions and save window state.
+pub type BeforeExit = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 async fn find<R: Runtime>(
     app: &AppHandle<R>,
+    before_exit: Option<BeforeExit>,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    let updater = match app.updater() {
+    let mut builder = app.updater_builder();
+    if let Some(hook) = before_exit {
+        let handle = app.clone();
+        builder = builder.on_before_exit(move || {
+            hook();
+            // What the plugin's default hook does.
+            handle.cleanup_before_exit();
+        });
+    }
+    let updater = match builder.build() {
         Ok(u) => u,
         // Not configured (dev builds): nothing to check.
         Err(tauri_plugin_updater::Error::EmptyEndpoints) => return Ok(None),
@@ -70,7 +86,7 @@ async fn find<R: Runtime>(
 }
 
 pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateInfo, String> {
-    Ok(match find(app).await? {
+    Ok(match find(app, None).await? {
         Some(u) => {
             log::info!("update available: {}", u.version);
             UpdateInfo {
@@ -83,10 +99,14 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<UpdateInfo, String>
     })
 }
 
-/// Downloads and installs the update, then returns; the caller restarts.
+/// Downloads and installs the update. On Windows the process exits inside
+/// (after `before_exit`); elsewhere it returns and the caller restarts.
 /// Ok(false) when there is nothing to install.
-pub async fn install<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
-    let Some(update) = find(app).await? else {
+pub async fn install<R: Runtime>(
+    app: &AppHandle<R>,
+    before_exit: BeforeExit,
+) -> Result<bool, String> {
+    let Some(update) = find(app, Some(before_exit)).await? else {
         return Ok(false);
     };
     log::info!("installing update {}", update.version);

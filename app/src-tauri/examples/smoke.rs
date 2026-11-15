@@ -11,6 +11,7 @@
 //!                     without it, prompts are read from stdin
 //!   --scenario S      basic (default) | watch | stream | cancel | killmid | many
 //!   --ssh PATH        ssh executable override
+//!   --cancel-connect-after S  cancel the connect attempt after S seconds
 //!   --print-bootstrap V  print the remote bootstrap command for version V and exit
 //!   --askpass-exe P   askpass program override (e.g. the release app exe)
 
@@ -58,6 +59,7 @@ fn main() {
     let mut scenario = "basic".to_string();
     let mut ssh: Option<PathBuf> = None;
     let mut askpass_exe: Option<PathBuf> = None;
+    let mut cancel_after: Option<f64> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().expect("missing value");
@@ -69,6 +71,7 @@ fn main() {
             "--ssh-opt" => ssh_opts.push(val()),
             "--answer" => answer = Some(val()),
             "--scenario" => scenario = val(),
+            "--cancel-connect-after" => cancel_after = Some(val().parse().expect("seconds")),
             "--print-bootstrap" => {
                 println!("{}", session::bootstrap_command(&val()));
                 return;
@@ -142,6 +145,15 @@ fn main() {
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     let t0 = Instant::now();
+    let attempt = Arc::new(session::Attempt::default());
+    opts.attempt = Some(attempt.clone());
+    if let Some(secs) = cancel_after {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs_f64(secs));
+            println!("cancelling the connect attempt");
+            attempt.cancel();
+        });
+    }
     let connected = match session::connect(opts, Arc::new(PrintSink)) {
         Ok(c) => c,
         Err(e) => {
@@ -214,13 +226,26 @@ fn main() {
                 show("Status", s.rpc(Request::Status).await);
             }
             "stream" => {
-                show("Fetch", s.rpc(Request::Fetch { remote: None }).await);
+                show(
+                    "Fetch",
+                    s.rpc(Request::Fetch {
+                        remote: None,
+                        prune: false,
+                    })
+                    .await,
+                );
             }
             "cancel" => {
                 let s2 = s.clone();
                 let h = tokio::spawn(async move {
-                    s2.rpc_tagged(Request::Fetch { remote: None }, Some("fetch-1".into()))
-                        .await
+                    s2.rpc_tagged(
+                        Request::Fetch {
+                            remote: None,
+                            prune: false,
+                        },
+                        Some("fetch-1".into()),
+                    )
+                    .await
                 });
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 s.cancel_client("fetch-1").unwrap();
@@ -229,7 +254,13 @@ fn main() {
             "killmid" => {
                 println!("sending Pull; kill the server now (pkill -u dev strata)…");
                 let t = Instant::now();
-                show("Pull", s.rpc(Request::Pull).await);
+                show(
+                    "Pull",
+                    s.rpc(Request::Pull {
+                        mode: Default::default(),
+                    })
+                    .await,
+                );
                 println!("  rpc settled after {:?}", t.elapsed());
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 show("Ping after kill", s.rpc(Request::Ping).await);

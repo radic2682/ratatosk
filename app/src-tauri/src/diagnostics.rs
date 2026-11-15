@@ -60,43 +60,56 @@ pub fn scrub(text: &str) -> String {
         + if text.ends_with('\n') { "\n" } else { "" }
 }
 
+/// Secret-ish keys whose `=`/`:` values get masked (ASCII, matched case-insensitively).
+const SECRET_KEYS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "token",
+    "secret",
+    "apikey",
+    "api_key",
+];
+
+/// Byte offset of the next ASCII-case-insensitive `key` at or after `from`.
+/// Works on bytes but only matches at char boundaries (keys are ASCII, so a
+/// match can never start inside a multibyte character).
+fn find_ascii_ci(s: &str, key: &str, from: usize) -> Option<usize> {
+    let hay = s.as_bytes();
+    let k = key.as_bytes();
+    (from..=hay.len().checked_sub(k.len())?)
+        .find(|&i| s.is_char_boundary(i) && hay[i..i + k.len()].eq_ignore_ascii_case(k))
+}
+
 fn scrub_line(line: &str) -> String {
     let mut s = line.to_string();
+
     // scheme://user:secret@host → scheme://user:***@host
     let mut from = 0;
-    while let Some(i) = s[from..].find("://") {
+    while let Some(i) = s.get(from..).and_then(|t| t.find("://")) {
         let start = from + i + 3;
         let rest = &s[start..];
         let end = rest
             .find(|c: char| c.is_whitespace() || c == '/')
             .unwrap_or(rest.len());
+        let mut next = start;
         if let Some(at) = rest[..end].rfind('@') {
             if let Some(colon) = rest[..at].find(':') {
-                s.replace_range(start + colon + 1..start + at, "***");
+                if &rest[colon + 1..at] != "***" {
+                    s.replace_range(start + colon + 1..start + at, "***");
+                }
+                next = start + colon + 1 + 3;
             }
         }
-        from = start;
-        if from >= s.len() {
-            break;
-        }
+        from = next.max(start);
     }
-    // key=value / key: value for secret-ish keys
-    for key in [
-        "password",
-        "passwd",
-        "passphrase",
-        "token",
-        "secret",
-        "apikey",
-        "api_key",
-    ] {
+
+    // key=value / key: value for secret-ish keys. All offsets come from `s`
+    // itself (never from a lowercased copy, whose byte lengths can differ).
+    for key in SECRET_KEYS {
         let mut search = 0;
-        loop {
-            let lower = s.to_lowercase();
-            let Some(i) = lower.get(search..).and_then(|t| t.find(key)) else {
-                break;
-            };
-            let k_end = search + i + key.len();
+        while let Some(i) = find_ascii_ci(&s, key, search) {
+            let k_end = i + key.len();
             search = k_end;
             let after = &s[k_end..];
             let trimmed = after.trim_start_matches([' ', '"', '\'']);
@@ -222,5 +235,14 @@ mod tests {
         );
         assert_eq!(scrub_line("password=***"), "password=***");
         assert_eq!(scrub("a\npassword=x\n"), "a\npassword=***\n");
+        // Offsets never mix with a lowercased copy: no panic, still scrubbed.
+        assert_eq!(scrub_line("İpassword한=비밀 x"), "İpassword한=비밀 x");
+        assert_eq!(scrub_line("İpassword=비밀 x"), "İpassword=*** x");
+        assert_eq!(scrub_line("KPASSWORD: 秘密"), "KPASSWORD: ***");
+        assert_eq!(scrub_line("\u{212a}token=abc"), "\u{212a}token=***");
+        assert_eq!(
+            scrub_line("https://u:p@h https://v:q@g"),
+            "https://u:***@h https://v:***@g"
+        );
     }
 }

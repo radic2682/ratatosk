@@ -197,8 +197,17 @@ fn set_first(slot: &mut Option<String>, v: &str) {
     }
 }
 
+/// A Host pattern that names one host ssh will actually accept as a
+/// destination: no wildcards or negation, and none of the characters
+/// OpenSSH rejects in a hostname ("hostname contains invalid characters"),
+/// e.g. spaces in a quoted `Host "my box"`.
 fn is_concrete(pat: &str) -> bool {
-    !pat.is_empty() && !pat.contains('*') && !pat.contains('?') && !pat.starts_with('!')
+    !pat.is_empty()
+        && !pat.starts_with('!')
+        && !pat.starts_with('-')
+        && !pat
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "*?'`\"$\\;&<>|(){}".contains(c))
 }
 
 /// Splits `Keyword args` or `Keyword=args` / `Keyword = args`.
@@ -299,12 +308,43 @@ pub struct SshTarget {
 
 /// Accepts an ssh config alias, `host`, `user@host`, `user@host:port`,
 /// `[v6addr]:port` or `user@[v6addr]:port`.
+/// Aliases from `~/.ssh/config`, as `list_hosts` shows them.
+pub fn alias_names() -> Vec<String> {
+    list_hosts().into_iter().map(|h| h.alias).collect()
+}
+
+/// A target picked from the host list is passed to ssh untouched (aliases
+/// may contain spaces or `:`); anything else is parsed as `user@host[:port]`.
+pub fn resolve_target(target: &str, aliases: &[String]) -> Result<SshTarget, String> {
+    let t = target.trim();
+    if !t.is_empty()
+        && !t.starts_with('-')
+        && !t.chars().any(|c| c.is_control())
+        && aliases.iter().any(|a| a == t)
+    {
+        return Ok(SshTarget {
+            destination: t.to_string(),
+            port: None,
+        });
+    }
+    parse_target(t)
+}
+
+/// Characters a free-form target may contain. Keeps shell metacharacters
+/// out, since a `ProxyCommand … %h` in the user's config may put the host
+/// into a local shell command (CVE-2023-51385 territory).
+fn allowed_target_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '.' | '_' | '-' | '@' | ':' | '[' | ']' | '%')
+        || (!c.is_ascii() && c.is_alphanumeric())
+}
+
 pub fn parse_target(target: &str) -> Result<SshTarget, String> {
     let t = target.trim();
     if t.is_empty() {
         return Err(tr!("서버 주소를 입력하세요.", "Enter a server address.").into());
     }
-    if t.starts_with('-') || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if t.starts_with('-') || !t.chars().all(allowed_target_char) {
         return Err(bad_target(t));
     }
     let (user, hostport) = match t.rsplit_once('@') {
@@ -421,14 +461,15 @@ Host *
 
     #[test]
     fn quoted_values_equals_syntax_and_comments() {
-        let cfg = "Host \"quoted alias\" plain\nHostName=\"my host.local\"\nUser = bob # trailing\nProxyJump jump1,jump2\nPORT 2200\n";
+        let cfg = "Host \"quoted\" \"two words\" plain git:2222 bad;name\nHostName=\"my host.local\"\nUser = bob # trailing\nProxyJump jump1,jump2\nPORT 2200\n";
         let hosts = parse_config(cfg, Path::new("."));
-        assert_eq!(hosts[0].alias, "quoted alias");
-        assert_eq!(hosts[1].alias, "plain");
+        // ssh refuses destinations with spaces or shell characters, so those are left out.
+        let aliases: Vec<_> = hosts.iter().map(|h| h.alias.as_str()).collect();
+        assert_eq!(aliases, vec!["quoted", "plain", "git:2222"]);
         assert_eq!(hosts[0].hostname.as_deref(), Some("my host.local"));
         assert_eq!(hosts[0].user.as_deref(), Some("bob"));
         assert_eq!(hosts[0].proxy_jump.as_deref(), Some("jump1,jump2"));
-        assert_eq!(hosts[0].port, Some(2200));
+        assert_eq!(hosts[2].port, Some(2200));
     }
 
     #[test]
@@ -568,8 +609,53 @@ Host *
             "[::1",
             "[::1]x",
             ":22",
+            "a;b",
+            "h$(x)",
+            "a|b",
+            "a`b",
+            "a'b",
+            "a\"b",
+            "a&b",
         ] {
             assert!(parse_target(bad).is_err(), "should reject {bad:?}");
         }
+        // Non-ASCII host names are fine.
+        assert!(parse_target("사용자@서버.예시").is_ok());
+    }
+
+    #[test]
+    fn aliases_pass_through_untouched() {
+        let aliases = vec![
+            "my box".to_string(),
+            "git:2222".to_string(),
+            "plain".to_string(),
+        ];
+        let r = |t: &str| resolve_target(t, &aliases);
+        assert_eq!(
+            r("my box").unwrap(),
+            SshTarget {
+                destination: "my box".into(),
+                port: None
+            }
+        );
+        assert_eq!(
+            r(" git:2222 ").unwrap(),
+            SshTarget {
+                destination: "git:2222".into(),
+                port: None
+            }
+        );
+        // Not an alias: parsed as before.
+        assert_eq!(
+            r("git:2200").unwrap(),
+            SshTarget {
+                destination: "git".into(),
+                port: Some(2200)
+            }
+        );
+        assert!(r("other box").is_err());
+        // An alias never smuggles an option in.
+        let evil = vec!["-oProxyCommand=x".to_string()];
+        assert!(resolve_target("-oProxyCommand=x", &evil).is_err());
     }
 }

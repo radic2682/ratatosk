@@ -5,6 +5,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Strata (debug)",
         "width": 1440,
         "height": 900,

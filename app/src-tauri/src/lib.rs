@@ -9,14 +9,15 @@ pub mod diagnostics;
 pub mod hosts;
 pub mod session;
 pub mod update;
+pub mod vscode;
 
 use askpass::Askpass;
 use hosts::HostEntry;
 use serde::Serialize;
-use session::{ConnState, ConnectOptions, ConnectionEvent, Session, SessionSink};
+use session::{Attempt, ConnState, ConnectOptions, ConnectionEvent, Session, SessionSink};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 use strata_protocol::{ErrorCode, Event, Request, Response, RpcError, ServerMsg};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -47,33 +48,33 @@ pub struct BackendOptions {
 
 struct AppState {
     sessions: Arc<SessionMap>,
-    /// Loopback askpass listener, started on the first connect.
-    askpass: OnceLock<Option<Arc<Askpass>>>,
+    /// Connect attempts still bootstrapping, so `disconnect` can cancel them.
+    attempts: Arc<Mutex<HashMap<String, Arc<Attempt>>>>,
+    /// Loopback askpass listener, started on the first connect (retried if it failed).
+    askpass: Mutex<Option<Arc<Askpass>>>,
     opts: BackendOptions,
 }
 
 impl AppState {
     fn askpass<R: Runtime>(&self, app: &AppHandle<R>) -> Option<Arc<Askpass>> {
-        self.askpass
-            .get_or_init(|| {
-                let handle = app.clone();
-                match Askpass::start(move |ev| match ev {
-                    askpass::AskpassEvent::Prompt(p) => {
-                        let _ = handle.emit(EV_PROMPT, p);
-                    }
-                    askpass::AskpassEvent::Closed(c) => {
-                        let _ = handle.emit(EV_PROMPT_CLOSED, c);
-                    }
-                }) {
-                    Ok(a) => Some(a),
-                    Err(e) => {
-                        // Key-based logins still work; prompts then fail with ssh's own error.
-                        log::error!("askpass listener failed: {e}");
-                        None
-                    }
+        let mut slot = lock(&self.askpass);
+        if slot.is_none() {
+            let handle = app.clone();
+            match Askpass::start(move |ev| match ev {
+                askpass::AskpassEvent::Prompt(p) => {
+                    let _ = handle.emit(EV_PROMPT, p);
                 }
-            })
-            .clone()
+                askpass::AskpassEvent::Closed(c) => {
+                    let _ = handle.emit(EV_PROMPT_CLOSED, c);
+                }
+            }) {
+                Ok(a) => *slot = Some(a),
+                // Key-based logins still work; prompts then fail with ssh's own
+                // error. The next connect tries again.
+                Err(e) => log::error!("askpass listener failed: {e}"),
+            }
+        }
+        slot.clone()
     }
 
     fn server_dirs<R: Runtime>(&self, app: &AppHandle<R>) -> Vec<PathBuf> {
@@ -183,6 +184,7 @@ fn generic_connect_error(e: impl std::fmt::Display) -> String {
 
 /// Rejects with a string: a short headline (what happened, what to do), then
 /// optionally a blank line and ssh's own output for a details toggle.
+/// `disconnect` with the id from the `connecting` event cancels it.
 #[tauri::command]
 async fn connect<R: Runtime>(
     app: AppHandle<R>,
@@ -194,11 +196,16 @@ async fn connect<R: Runtime>(
         Some(a) => Some(a.env().map_err(generic_connect_error)?),
         None => None,
     };
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let attempt = Arc::new(Attempt::default());
+    lock(&state.attempts).insert(session_id.clone(), attempt.clone());
+
     let mut opts = ConnectOptions::new(target.clone());
     opts.server_dirs = state.server_dirs(&app);
     opts.askpass = askpass_env;
     opts.askpass_server = askpass;
     opts.extra_ssh_args = state.opts.extra_ssh_args.clone();
+    opts.attempt = Some(attempt);
     if let Some(v) = &state.opts.server_version {
         opts.version = v.clone();
     }
@@ -207,16 +214,22 @@ async fn connect<R: Runtime>(
         sessions: Arc::downgrade(&state.sessions),
     });
 
-    let connected = tauri::async_runtime::spawn_blocking(move || session::connect(opts, sink))
-        .await
-        .map_err(generic_connect_error)?
-        .inspect_err(|e| log::warn!("connect {target}: {}", e.replace('\n', " | ")))?;
+    let id = session_id.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || session::connect_with_id(id, opts, sink))
+            .await
+            .map_err(generic_connect_error);
+    lock(&state.attempts).remove(&session_id);
+    let connected =
+        result?.inspect_err(|e| log::warn!("connect {target}: {}", e.replace('\n', " | ")))?;
 
     let session = connected.session;
     lock(&state.sessions).insert(session.id.clone(), session.clone());
     if session.is_closed() {
-        // Died between Hello and registration; its closed event has gone out already.
+        // Died between Hello and registration: its closed event went out before
+        // the UI knew this id, so report the reason here instead.
         lock(&state.sessions).remove(&session.id);
+        return Err(session.close_message());
     }
     Ok(ConnectResult {
         session_id: session.id.clone(),
@@ -224,9 +237,15 @@ async fn connect<R: Runtime>(
     })
 }
 
-/// Idempotent: unknown or already closed sessions are fine.
+/// Idempotent: unknown or already closed sessions are fine. Also cancels a
+/// connect attempt still in progress (id from its `connecting` event).
 #[tauri::command]
 async fn disconnect(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    let attempt = lock(&state.attempts).get(&session_id).cloned();
+    if let Some(a) = attempt {
+        log::info!("session {session_id}: connect cancelled");
+        a.cancel();
+    }
     let s = lock(&state.sessions).get(&session_id).cloned();
     if let Some(s) = s {
         log::info!("session {session_id}: disconnect");
@@ -288,7 +307,8 @@ async fn answer_prompt(
     prompt_id: String,
     answer: Option<String>,
 ) -> Result<(), String> {
-    if let Some(Some(a)) = state.askpass.get() {
+    let a = lock(&state.askpass).clone();
+    if let Some(a) = a {
         a.answer(&prompt_id, answer);
     }
     Ok(())
@@ -363,15 +383,50 @@ async fn install_update<R: Runtime>(
     if !state.opts.updater {
         return Ok(());
     }
-    if update::install(&app).await? {
-        let sessions = state.sessions.clone();
-        tauri::async_runtime::spawn_blocking(move || shutdown_sessions(&sessions))
-            .await
-            .map_err(|e| e.to_string())?;
+    let before_exit: update::BeforeExit = {
+        let app = app.clone();
+        Arc::new(move || prepare_exit(&app))
+    };
+    if update::install(&app, before_exit).await? {
+        // Not Windows: the installer returned; finish the job ourselves.
+        prepare_exit(&app);
         log::info!("restarting after update");
         app.restart();
     }
     Ok(())
+}
+
+/// Closes sessions and connect attempts, and saves the window state. Safe to
+/// call more than once.
+fn prepare_exit<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let attempts: Vec<Arc<Attempt>> = lock(&state.attempts).drain().map(|(_, a)| a).collect();
+        for a in attempts {
+            a.cancel();
+        }
+        shutdown_sessions(&state.sessions);
+    }
+    if app.try_state::<WindowStatePlugin>().is_some() {
+        use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+        if let Err(e) =
+            app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+        {
+            log::warn!("could not save the window state: {e}");
+        }
+    }
+    log::logger().flush();
+}
+
+/// Present when the window-state plugin is registered (not in tests).
+struct WindowStatePlugin;
+
+/// Opens a folder on the server in VS Code (Remote - SSH):
+/// `code --remote ssh-remote+<target> <path>`. No shell is involved.
+#[tauri::command]
+async fn open_in_vscode(target: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || vscode::open(&target, &path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Closes every session (stdin EOF, then kill) and waits briefly. Children
@@ -394,7 +449,9 @@ pub fn is_app_url(url: &tauri::Url) -> bool {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => {
             let host = url.host_str().unwrap_or("");
-            host == "tauri.localhost"
+            // Exact origins only: `tauri.localhost` with any explicit port would
+            // be served by whatever listens there, not by the app.
+            (host == "tauri.localhost" && url.port().is_none())
                 || (cfg!(debug_assertions)
                     && (host == "localhost" || host == "127.0.0.1")
                     && url.port() == Some(1420))
@@ -409,7 +466,11 @@ fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .on_navigation(|_webview, url| {
             let ok = is_app_url(url);
             if !ok {
-                log::warn!("blocked navigation to {url}");
+                // Origin only: query strings may carry tokens.
+                log::warn!(
+                    "blocked navigation to {}",
+                    url.origin().ascii_serialization()
+                );
             }
             ok
         })
@@ -425,7 +486,8 @@ pub fn configure<R: Runtime>(
         .plugin(navigation_guard())
         .manage(AppState {
             sessions: Arc::new(Mutex::new(HashMap::new())),
-            askpass: OnceLock::new(),
+            attempts: Arc::new(Mutex::new(HashMap::new())),
+            askpass: Mutex::new(None),
             opts,
         })
         .invoke_handler(tauri::generate_handler![
@@ -439,16 +501,15 @@ pub fn configure<R: Runtime>(
             set_language,
             diagnostics,
             check_update,
-            install_update
+            install_update,
+            open_in_vscode
         ])
 }
 
 /// Run-loop hook: closes all sessions when the app exits.
 pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
     if let tauri::RunEvent::Exit = event {
-        if let Some(state) = app.try_state::<AppState>() {
-            shutdown_sessions(&state.sessions);
-        }
+        prepare_exit(app);
     }
 }
 
@@ -546,13 +607,33 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Checks only when the UI asks (check_update); never in the background.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .manage(WindowStatePlugin)
         .setup(|app| {
             log::info!(
                 "Strata {} starting (protocol {})",
                 env!("CARGO_PKG_VERSION"),
                 strata_protocol::PROTOCOL_VERSION
             );
+            // The main window is declared with `create: false` and built here,
+            // so it can refuse popups (window.open, target=_blank).
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned();
+            if let Some(config) = config {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                    .on_new_window(|url, _features| {
+                        log::warn!(
+                            "blocked a new window for {}",
+                            url.origin().ascii_serialization()
+                        );
+                        tauri::webview::NewWindowResponse::Deny
+                    })
+                    .build()?;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 // Match the UI's dark chrome so the first paint doesn't flash light.
                 if w.theme().ok() == Some(tauri::Theme::Dark) {
@@ -596,5 +677,6 @@ mod tests {
         assert!(!ok("javascript:alert(1)"));
         assert_eq!(ok("http://localhost:1420/"), cfg!(debug_assertions));
         assert!(!ok("http://localhost:8080/"));
+        assert!(!ok("http://tauri.localhost:8080/"));
     }
 }

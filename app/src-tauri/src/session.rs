@@ -19,8 +19,14 @@ use strata_protocol::{
     ServerMsg, PROTOCOL_VERSION,
 };
 
-/// ssh options for every session. Compression pays off: graph pages are large,
-/// very repetitive JSON.
+/// ssh options for every session.
+///
+/// Compression pays off: graph pages are large, very repetitive JSON. The
+/// rest neutralizes `~/.ssh/config` directives that would break or burden a
+/// Strata session: a configured `RemoteCommand` (ssh refuses a command-line
+/// command next to it), forwards (bind conflicts with a terminal or a second
+/// session), agent/X11 forwarding (nothing to forward to a helper process)
+/// and TTY allocation (would mangle the binary stream).
 pub const SSH_OPTIONS: &[&str] = &[
     "-T",
     "-o",
@@ -31,10 +37,24 @@ pub const SSH_OPTIONS: &[&str] = &[
     "ConnectTimeout=15",
     "-o",
     "Compression=yes",
+    "-o",
+    "RemoteCommand=none",
+    "-o",
+    "RequestTTY=no",
+    "-o",
+    "ClearAllForwardings=yes",
+    "-o",
+    "ForwardAgent=no",
+    "-o",
+    "ForwardX11=no",
 ];
 
 /// How long to wait for `Hello` once the server was started.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bootstrap may go this long without progress (a boot line, an upload
+/// finishing) before the attempt is given up. Paused while a prompt is open
+/// or an upload is being written.
+const BOOT_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const PING_INTERVAL: Duration = Duration::from_secs(10);
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a graceful disconnect (stdin EOF) may take before the ssh process is killed.
@@ -78,6 +98,97 @@ pub trait SessionSink: Send + Sync + 'static {
 
 // ───────────────────────── options ─────────────────────────
 
+/// A connect attempt in progress, so the UI can cancel it (`disconnect` with
+/// the id from the `connecting` event) and the bootstrap watchdog can stop it.
+pub struct Attempt {
+    cancelled: AtomicBool,
+    timed_out: AtomicBool,
+    done: AtomicBool,
+    /// Set while the upload is being written (slow links take a while).
+    uploading: AtomicBool,
+    last_activity: Mutex<Instant>,
+    child: Mutex<Option<Arc<Mutex<Child>>>>,
+}
+
+impl Default for Attempt {
+    fn default() -> Self {
+        Attempt {
+            cancelled: AtomicBool::new(false),
+            timed_out: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+            uploading: AtomicBool::new(false),
+            last_activity: Mutex::new(Instant::now()),
+            child: Mutex::new(None),
+        }
+    }
+}
+
+impl Attempt {
+    /// Stops the attempt: ssh is killed and `connect` fails with "cancelled".
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.kill_child();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn kill_child(&self) {
+        let child = lock(&self.child).clone();
+        if let Some(c) = child {
+            let _ = lock(&c).kill();
+        }
+    }
+
+    fn touch(&self) {
+        *lock(&self.last_activity) = Instant::now();
+    }
+
+    fn idle_for(&self) -> Duration {
+        lock(&self.last_activity).elapsed()
+    }
+}
+
+/// Ends the bootstrap if it makes no progress for [`BOOT_IDLE_TIMEOUT`]
+/// (e.g. a shell rc file that hangs), not counting time spent on prompts or
+/// writing the upload.
+fn start_boot_watchdog(
+    attempt: Arc<Attempt>,
+    askpass: Option<Arc<askpass::Askpass>>,
+    session_id: String,
+) {
+    let _ = std::thread::Builder::new()
+        .name("ssh-boot-watchdog".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if attempt.done.load(Ordering::SeqCst) || attempt.is_cancelled() {
+                return;
+            }
+            let paused = attempt.uploading.load(Ordering::SeqCst)
+                || askpass
+                    .as_ref()
+                    .is_some_and(|a| a.has_open_prompt(&session_id));
+            if paused {
+                attempt.touch();
+            } else if attempt.idle_for() > BOOT_IDLE_TIMEOUT {
+                log::warn!("session {session_id}: bootstrap made no progress, giving up");
+                attempt.timed_out.store(true, Ordering::SeqCst);
+                attempt.kill_child();
+                return;
+            }
+        });
+}
+
+/// Marks the attempt finished (stops the watchdog) when dropped.
+struct AttemptDone(Arc<Attempt>);
+
+impl Drop for AttemptDone {
+    fn drop(&mut self) {
+        self.0.done.store(true, Ordering::SeqCst);
+    }
+}
+
 pub struct ConnectOptions {
     /// ssh config alias or `user@host[:port]`.
     pub target: String,
@@ -92,6 +203,8 @@ pub struct ConnectOptions {
     pub extra_ssh_args: Vec<String>,
     /// Overrides the ssh executable (tests).
     pub ssh_path: Option<PathBuf>,
+    /// Handle to cancel this attempt from elsewhere.
+    pub attempt: Option<Arc<Attempt>>,
 }
 
 impl ConnectOptions {
@@ -104,6 +217,7 @@ impl ConnectOptions {
             askpass_server: None,
             extra_ssh_args: Vec::new(),
             ssh_path: None,
+            attempt: None,
         }
     }
 }
@@ -116,7 +230,8 @@ impl ConnectOptions {
 /// Upload path: the file is written with umask 077, its SHA-256 is checked
 /// with the first tool found (sha256sum, shasum, openssl, busybox), and only a
 /// verified file is made executable and moved into place. Exit codes: 90 write
-/// failed, 91 checksum mismatch, 92 no checksum tool. The caller's umask is
+/// failed, 91 checksum mismatch, 92 no checksum tool. Each attempt writes its
+/// own temp file (`strata.tmp.<pid>`), stale ones are swept. The caller's umask is
 /// restored before `exec`, so files git creates through the server are normal.
 pub fn bootstrap_command(version: &str) -> String {
     // The version is ours, but keep anything shell-active out regardless.
@@ -129,18 +244,21 @@ pub fn bootstrap_command(version: &str) -> String {
         "if [ -x \"$B\" ]; then echo STRATA_READY; exec \"$B\" serve; fi".into(),
         "echo \"STRATA_NEED $(uname -s) $(uname -m)\"".into(),
         "IFS= read -r SIZE; IFS= read -r SUM".into(),
-        "M=$(umask); umask 077".into(),
-        "mkdir -p \"$D\" && head -c \"$SIZE\" > \"$B.tmp\" || exit 90".into(),
-        "if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$B.tmp\")".into(),
-        "elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$B.tmp\")".into(),
-        "elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$B.tmp\")"
+        // One temp file per attempt: parallel first connects must not share it.
+        "T=\"$B.tmp.$$\"; M=$(umask); umask 077".into(),
+        "mkdir -p \"$D\" || exit 90".into(),
+        // Leftovers of attempts that died mid-upload (older than 10 minutes).
+        "find \"$D\" -maxdepth 1 -name \"strata.tmp.*\" -mmin +10 -exec rm -f {} + 2>/dev/null"
             .into(),
-        "elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$B.tmp\")".into(),
-        "else rm -f \"$B.tmp\"; exit 92; fi".into(),
-        "if [ \"${H%% *}\" != \"$SUM\" ]; then rm -f \"$B.tmp\"; exit 91; fi".into(),
+        "head -c \"$SIZE\" > \"$T\" || { rm -f \"$T\"; exit 90; }".into(),
+        "if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$T\")".into(),
+        "elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$T\")".into(),
+        "elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$T\")".into(),
+        "elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$T\")".into(),
+        "else rm -f \"$T\"; exit 92; fi".into(),
+        "if [ \"${H%% *}\" != \"$SUM\" ]; then rm -f \"$T\"; exit 91; fi".into(),
         "umask \"$M\"".into(),
-        "chmod 755 \"$B.tmp\" && mv \"$B.tmp\" \"$B\" && echo STRATA_READY && exec \"$B\" serve"
-            .into(),
+        "chmod 755 \"$T\" && mv -f \"$T\" \"$B\" && echo STRATA_READY && exec \"$B\" serve".into(),
     ]
     .join("; ");
     format!("sh -c '{script}'")
@@ -530,13 +648,12 @@ mod job {
             }
         }
 
-        pub fn adopt(&self, child: &std::process::Child) {
+        /// False if Windows refused (e.g. a parent job that forbids nesting).
+        pub fn adopt(&self, child: &std::process::Child) -> bool {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
             // SAFETY: both handles are valid for the duration of the call.
-            unsafe {
-                AssignProcessToJobObject(self.0, child.as_raw_handle() as _);
-            }
+            unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as _) != 0 }
         }
 
         /// Kills everything still in the job.
@@ -564,7 +681,9 @@ mod job {
         pub fn new() -> Option<Job> {
             None
         }
-        pub fn adopt(&self, _child: &std::process::Child) {}
+        pub fn adopt(&self, _child: &std::process::Child) -> bool {
+            true
+        }
         pub fn terminate(&self) {}
     }
 }
@@ -606,6 +725,10 @@ impl StderrTail {
                             if s.len() > STDERR_KEEP {
                                 let cut = s.len() - STDERR_KEEP;
                                 s.drain(..cut);
+                                // The cut may split a character; drop the partial line.
+                                if let Some(p) = s.iter().position(|b| *b == b'\n') {
+                                    s.drain(..=p);
+                                }
                             }
                         }
                     }
@@ -642,11 +765,21 @@ pub fn decode_ssh_output(raw: &[u8]) -> String {
         bytes.push(raw[i]);
         i += 1;
     }
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => decode_ansi(e.as_bytes())
-            .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    // Line by line: ssh's own (ANSI) messages and the server's UTF-8 output
+    // can be mixed, and one odd line must not garble the rest.
+    let mut out = String::with_capacity(bytes.len());
+    for (i, line) in bytes.split(|b| *b == b'\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        match std::str::from_utf8(line) {
+            Ok(s) => out.push_str(s),
+            Err(_) => out.push_str(
+                &decode_ansi(line).unwrap_or_else(|| String::from_utf8_lossy(line).into_owned()),
+            ),
+        }
     }
+    out
 }
 
 #[cfg(windows)]
@@ -746,6 +879,8 @@ pub struct Session {
     user_closed: AtomicBool,
     stderr: StderrTail,
     meta: Mutex<SessionMeta>,
+    /// Why the session ended (the `closed` event's detail), once it has.
+    close_detail: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -781,19 +916,36 @@ impl Drop for AbandonPrompts {
     }
 }
 
+fn msg_cancelled() -> String {
+    tr!("연결을 취소했습니다.", "Connection cancelled.").into()
+}
+
+fn msg_boot_stalled() -> String {
+    tr!(
+        "서버 준비가 끝나지 않습니다. 셸 시작 파일(.bashrc 등)이 멈추지 않는지 확인하세요.",
+        "The server didn't get ready. Check that your shell startup files (.bashrc etc.) don't hang."
+    )
+    .into()
+}
+
 pub fn connect_with_id(
     session_id: String,
     opts: ConnectOptions,
     sink: Arc<dyn SessionSink>,
 ) -> Result<Connected, String> {
-    let target = hosts::parse_target(&opts.target)?;
+    let target = hosts::resolve_target(&opts.target, &hosts::alias_names())?;
     // However this attempt ends, prompts it left open can no longer be answered.
     let _prompts = AbandonPrompts(opts.askpass_server.clone(), session_id.clone());
+    let attempt = opts.attempt.clone().unwrap_or_default();
+    let _attempt_done = AttemptDone(attempt.clone());
     let ssh = opts
         .ssh_path
         .clone()
         .or_else(find_ssh)
         .ok_or_else(msg_ssh_missing)?;
+    if attempt.is_cancelled() {
+        return Err(msg_cancelled());
+    }
 
     sink.connection(ConnectionEvent {
         session_id: session_id.clone(),
@@ -823,11 +975,17 @@ pub fn connect_with_id(
         cmd.env_remove(v);
     }
     if let Some(ap) = &opts.askpass {
+        // A token for this attempt only; the listener rejects it once the attempt ends.
+        let token = opts
+            .askpass_server
+            .as_ref()
+            .map(|a| a.register_attempt(&session_id))
+            .unwrap_or_else(|| ap.token.clone());
         cmd.env("SSH_ASKPASS", &ap.exe)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("DISPLAY", "strata:0")
             .env(askpass::ENV_PORT, ap.port.to_string())
-            .env(askpass::ENV_TOKEN, &ap.token)
+            .env(askpass::ENV_TOKEN, token)
             .env(askpass::ENV_TARGET, opts.target.trim())
             .env(askpass::ENV_SESSION, &session_id);
     }
@@ -838,6 +996,11 @@ pub fn connect_with_id(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    // Created before the spawn so ssh joins it as early as std allows.
+    let job = Arc::new(job::Job::new());
+    if job.is_none() {
+        log::warn!("session {session_id}: could not create a job object");
+    }
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             msg_ssh_missing()
@@ -851,9 +1014,10 @@ pub fn connect_with_id(
             )
         }
     })?;
-    let job = Arc::new(job::Job::new());
     if let Some(j) = job.as_ref() {
-        j.adopt(&child);
+        if !j.adopt(&child) {
+            log::warn!("session {session_id}: could not put ssh into its job object");
+        }
     }
 
     let stdin = child.stdin.take().expect("piped stdin");
@@ -862,6 +1026,17 @@ pub fn connect_with_id(
     let (stderr_tail, stderr_thread) = StderrTail::spawn(stderr);
     let child = Arc::new(Mutex::new(child));
     watch_child(child.clone(), job.clone());
+    *lock(&attempt.child) = Some(child.clone());
+    if attempt.is_cancelled() {
+        // Cancelled while spawning.
+        attempt.kill_child();
+    }
+    attempt.touch();
+    start_boot_watchdog(
+        attempt.clone(),
+        opts.askpass_server.clone(),
+        session_id.clone(),
+    );
 
     let user_cancelled = |opts: &ConnectOptions| {
         opts.askpass_server
@@ -873,15 +1048,31 @@ pub fn connect_with_id(
     let fail = |child: &Mutex<Child>| -> Failure {
         let code = reap(child, Duration::from_millis(1500));
         let _ = stderr_thread_join(&stderr_thread);
-        if user_cancelled(&opts) {
+        let fixed = |summary: String| Failure {
+            summary,
+            detail: String::new(),
+            generic: false,
+            detail_is_code: false,
+        };
+        if attempt.is_cancelled() || user_cancelled(&opts) {
+            return fixed(msg_cancelled());
+        }
+        let f = diagnose(code, &stderr_tail.text());
+        if attempt.timed_out.load(Ordering::SeqCst) {
+            // We killed ssh; its exit code says nothing.
+            let detail = if f.detail_is_code {
+                String::new()
+            } else {
+                f.detail
+            };
             return Failure {
-                summary: tr!("연결을 취소했습니다.", "Connection cancelled.").into(),
-                detail: String::new(),
+                summary: msg_boot_stalled(),
+                detail,
                 generic: false,
                 detail_is_code: false,
             };
         }
-        diagnose(code, &stderr_tail.text())
+        f
     };
 
     let mut reader = BufReader::new(stdout);
@@ -898,7 +1089,7 @@ pub fn connect_with_id(
                 drop(stdin.take());
                 return Err(fail(&child).message());
             }
-            Ok(_) => {}
+            Ok(_) => attempt.touch(),
         }
         match parse_boot_line(&String::from_utf8_lossy(&line)) {
             BootLine::Ready => break,
@@ -937,11 +1128,14 @@ pub fn connect_with_id(
                     )),
                     latency_ms: None,
                 });
+                attempt.uploading.store(true, Ordering::SeqCst);
                 let w = stdin.as_mut().expect("stdin present until READY");
                 let sent = w
                     .write_all(upload_header(&bytes).as_bytes())
                     .and_then(|_| w.write_all(&bytes))
                     .and_then(|_| w.flush());
+                attempt.uploading.store(false, Ordering::SeqCst);
+                attempt.touch();
                 if sent.is_err() {
                     drop(stdin.take());
                     return Err(fail(&child)
@@ -954,6 +1148,8 @@ pub fn connect_with_id(
             }
         }
     }
+    // Ready: the watchdog's job is done; Hello has its own timeout.
+    attempt.done.store(true, Ordering::SeqCst);
 
     // ── framed phase ──
     let session = Arc::new(Session {
@@ -968,6 +1164,7 @@ pub fn connect_with_id(
         user_closed: AtomicBool::new(false),
         stderr: stderr_tail.clone(),
         meta: Mutex::new(SessionMeta::default()),
+        close_detail: Mutex::new(None),
     });
 
     let (hello_tx, hello_rx) = mpsc::channel::<Result<ServerMsg, String>>();
@@ -988,7 +1185,11 @@ pub fn connect_with_id(
         Ok(Err(msg)) => {
             session.user_closed.store(true, Ordering::SeqCst);
             session.kill();
-            return Err(msg);
+            return Err(if attempt.is_cancelled() {
+                msg_cancelled()
+            } else {
+                msg
+            });
         }
         Err(_) => {
             session.user_closed.store(true, Ordering::SeqCst);
@@ -1133,6 +1334,7 @@ fn reader_loop(
         session.mark_closed();
         return; // connect() reports the failure; there is no session to close yet
     }
+    *lock(&session.close_detail) = detail.clone();
     session.mark_closed();
     sink.connection(ConnectionEvent {
         session_id: session.id.clone(),
@@ -1173,6 +1375,17 @@ fn start_pinger(session: &Arc<Session>, sink: Arc<dyn SessionSink>) {
 impl Session {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// The message the UI should see for a session that has ended.
+    pub fn close_message(&self) -> String {
+        lock(&self.close_detail).clone().unwrap_or_else(|| {
+            tr!(
+                "연결이 끊겼습니다. 다시 연결하세요.",
+                "The connection was lost. Connect again."
+            )
+            .into()
+        })
     }
 
     pub fn meta(&self) -> SessionMeta {
@@ -1287,25 +1500,26 @@ impl Session {
     }
 
     /// Request/response; resolves when the server answers or the connection drops.
-    pub async fn rpc(&self, req: Request) -> Result<Response, RpcError> {
+    pub async fn rpc(self: &Arc<Self>, req: Request) -> Result<Response, RpcError> {
         self.rpc_tagged(req, None).await
     }
 
     /// [`rpc`](Self::rpc) with the UI's own id, usable with
     /// [`cancel_client`](Self::cancel_client) and echoed in progress events.
     pub async fn rpc_tagged(
-        &self,
+        self: &Arc<Self>,
         req: Request,
         client_id: Option<String>,
     ) -> Result<Response, RpcError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.send(
-            req,
-            client_id,
-            Box::new(move |r| {
-                let _ = tx.send(r);
-            }),
-        )?;
+        let reply: Reply = Box::new(move |r| {
+            let _ = tx.send(r);
+        });
+        // The pipe write can block on a stalled network; keep it off the async workers.
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || me.send(req, client_id, reply))
+            .await
+            .map_err(|_| closed_error())??;
         match rx.await {
             Ok(RpcResult::Ok { value }) => {
                 self.note_response(&value);
@@ -1377,7 +1591,7 @@ impl Session {
     /// ssh if it is still around after a few seconds. Returns immediately.
     pub fn disconnect(self: &Arc<Self>) {
         self.user_closed.store(true, Ordering::SeqCst);
-        drop(lock(&self.writer).take());
+        self.close_stdin();
         let me = self.clone();
         let _ = std::thread::Builder::new()
             .name("ssh-disconnect".into())
@@ -1389,15 +1603,24 @@ impl Session {
     /// Same as [`disconnect`](Self::disconnect) but waits (at most `timeout`) for ssh to exit.
     pub fn disconnect_blocking(&self, timeout: Duration) {
         self.user_closed.store(true, Ordering::SeqCst);
-        drop(lock(&self.writer).take());
+        self.close_stdin();
         let _ = reap(&self.child, timeout);
     }
 
-    /// Kills ssh right away.
+    /// Closes ssh's stdin (EOF ends `strata serve`) unless a write is stuck
+    /// holding the writer; then the caller's kill-after-grace takes over.
+    fn close_stdin(&self) {
+        if let Ok(mut w) = self.writer.try_lock() {
+            drop(w.take());
+        }
+    }
+
+    /// Kills ssh right away. The kill comes first so a write stuck on a full
+    /// pipe fails and releases the writer.
     pub fn kill(&self) {
         self.user_closed.store(true, Ordering::SeqCst);
-        drop(lock(&self.writer).take());
         let _ = lock(&self.child).kill();
+        drop(lock(&self.writer).take());
     }
 }
 

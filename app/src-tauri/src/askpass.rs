@@ -14,8 +14,13 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 use std::time::Duration;
 
 pub const ENV_PORT: &str = "STRATA_ASKPASS_PORT";
@@ -112,6 +117,11 @@ pub enum PromptKind {
     HostKey,
     Passphrase,
     Other,
+    /// Information only (ssh's hint `none`): show it, nothing to type; it
+    /// goes away with `prompt-closed`. Dismissing it answers null.
+    Notice,
+    /// A yes/no question (ssh's hint `confirm`): answer "yes" or null.
+    Confirm,
 }
 
 /// Kind of prompt and whether the answer should be masked.
@@ -134,6 +144,20 @@ pub fn classify(text: &str) -> (PromptKind, bool) {
         (PromptKind::Password, true)
     } else {
         (PromptKind::Other, true)
+    }
+}
+
+/// [`classify`] with ssh's `SSH_ASKPASS_PROMPT` hint: `none` is a notice
+/// with nothing to answer (e.g. "Confirm user presence for key …" while a
+/// FIDO key waits for a touch; ssh ends it itself), `confirm` wants yes/no.
+pub fn classify_with_hint(text: &str, hint: &str) -> (PromptKind, bool) {
+    match hint.trim().to_ascii_lowercase().as_str() {
+        "none" => (PromptKind::Notice, false),
+        "confirm" => match classify(text) {
+            (PromptKind::HostKey, s) => (PromptKind::HostKey, s),
+            _ => (PromptKind::Confirm, false),
+        },
+        _ => classify(text),
     }
 }
 
@@ -173,12 +197,22 @@ struct PendingPrompt {
 
 pub struct Askpass {
     port: u16,
+    /// Placeholder handed out by [`env`](Self::env); never accepted. Each
+    /// connect attempt gets its own token from
+    /// [`register_attempt`](Self::register_attempt).
     token: String,
+    /// Connect attempt (session id) → its token. Only listed attempts may prompt.
+    tokens: Mutex<HashMap<String, String>>,
     pending: Mutex<HashMap<String, PendingPrompt>>,
     /// Connection attempts in which the user cancelled a prompt.
     cancelled: Mutex<HashSet<String>>,
+    /// Connections being handled right now (capped).
+    active: Arc<AtomicUsize>,
     notify: Notify,
 }
+
+/// Most askpass connections handled at once; more are dropped.
+const MAX_ACTIVE: usize = 16;
 
 /// What a spawned ssh needs in its environment to reach us.
 #[derive(Debug, Clone)]
@@ -188,6 +222,14 @@ pub struct AskpassEnv {
     pub token: String,
 }
 
+fn new_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
 impl Askpass {
     /// Binds the loopback listener and starts accepting in a background thread.
     pub fn start(
@@ -195,16 +237,13 @@ impl Askpass {
     ) -> io::Result<Arc<Askpass>> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
-        let token = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
         let me = Arc::new(Askpass {
             port,
-            token,
+            token: new_token(),
+            tokens: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
             cancelled: Mutex::new(HashSet::new()),
+            active: Arc::new(AtomicUsize::new(0)),
             notify: Box::new(notify),
         });
         let weak = Arc::downgrade(&me);
@@ -214,12 +253,39 @@ impl Askpass {
                 for stream in listener.incoming() {
                     let Some(me) = weak.upgrade() else { break };
                     let Ok(stream) = stream else { continue };
-                    let _ = std::thread::Builder::new()
+                    if me.active.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIVE {
+                        me.active.fetch_sub(1, Ordering::SeqCst);
+                        continue; // dropping the stream closes it
+                    }
+                    let active = me.active.clone();
+                    let spawned = std::thread::Builder::new()
                         .name("askpass-conn".into())
-                        .spawn(move || me.handle(stream));
+                        .spawn(move || {
+                            me.handle(stream);
+                            active.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    if spawned.is_err() {
+                        // The closure (and its counter decrement) never ran.
+                        if let Some(me) = weak.upgrade() {
+                            me.active.fetch_sub(1, Ordering::SeqCst);
+                        }
+                    }
                 }
             })?;
         Ok(me)
+    }
+
+    /// A fresh token for one connect attempt; valid until
+    /// [`abandon_session`](Self::abandon_session) for that attempt.
+    pub fn register_attempt(&self, session: &str) -> String {
+        let token = new_token();
+        lock(&self.tokens).insert(session.to_string(), token.clone());
+        token
+    }
+
+    /// Whether a prompt of this attempt is waiting for the user.
+    pub fn has_open_prompt(&self, session: &str) -> bool {
+        lock(&self.pending).values().any(|p| p.session == session)
     }
 
     pub fn port(&self) -> u16 {
@@ -252,6 +318,8 @@ impl Askpass {
     /// or the attempt finished): the askpass processes get "no answer" and
     /// exit, and the UI gets `prompt-closed` for each.
     pub fn abandon_session(&self, session: &str) {
+        lock(&self.tokens).remove(session);
+        lock(&self.cancelled).remove(session);
         let gone: Vec<String> = {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             let ids: Vec<String> = pending
@@ -293,8 +361,14 @@ impl Askpass {
         let Ok(req) = serde_json::from_str::<RelayRequest>(line.trim()) else {
             return;
         };
-        if !constant_time_eq(req.token.as_bytes(), self.token.as_bytes()) {
-            return;
+        // Only a connect attempt in progress, with its own token, may prompt.
+        let expected = lock(&self.tokens).get(&req.session).cloned();
+        match expected {
+            Some(t) if constant_time_eq(req.token.as_bytes(), t.as_bytes()) => {}
+            _ => {
+                log::warn!("askpass: rejected a request with an unknown token or attempt");
+                return;
+            }
         }
         let prompt_id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = mpsc::channel();
@@ -310,7 +384,7 @@ impl Askpass {
             );
 
         let text = req.prompt.trim_end().to_string();
-        let (kind, secret) = classify(&text);
+        let (kind, secret) = classify_with_hint(&text, &req.hint);
         // Never log answers; the prompt kind and target are enough.
         log::info!("askpass: {kind:?} prompt for {}", req.target);
         (self.notify)(AskpassEvent::Prompt(PromptEvent {
@@ -349,7 +423,8 @@ impl Askpass {
                 }
             }
         };
-        if answer.is_none() {
+        // Dismissing a notice is not cancelling the login.
+        if answer.is_none() && kind != PromptKind::Notice {
             log::info!("askpass: prompt cancelled");
             if !req.session.is_empty() {
                 self.cancelled
@@ -387,9 +462,10 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Path of this executable for `SSH_ASKPASS`. Prefer the 8.3 short path when
-/// the real one contains a space (e.g. under "Program Files"), since ssh
-/// passes the askpass path through a command line.
+/// Path of this executable for `SSH_ASKPASS`. OpenSSH for Windows 9.5 handles
+/// a path with spaces (tested); the 8.3 short path, when the volume has one,
+/// is used anyway as cheap insurance for other builds. Without 8.3 names the
+/// long path is used as is.
 pub fn askpass_exe_path() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     #[cfg(windows)]
@@ -525,7 +601,7 @@ mod tests {
     fn relay_answers_cancels_and_rejects_bad_token() {
         let (ap, rx) = start_collecting();
         let port = ap.port();
-        let token = ap.token.clone();
+        let token = ap.register_attempt("s1");
 
         // answered
         let t = token.clone();
@@ -555,6 +631,37 @@ mod tests {
         let r = relay(port, "wrong", "password: ").unwrap();
         assert_eq!(r, None);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        // The app-wide placeholder token and another attempt's token are refused,
+        // and so is any token once its attempt ended.
+        assert_eq!(relay(port, &ap.token.clone(), "password: ").unwrap(), None);
+        let other = ap.register_attempt("s9"); // relay() always claims session "s1"
+        assert_eq!(relay(port, &other, "password: ").unwrap(), None);
+        ap.abandon_session("s1");
+        assert_eq!(relay(port, &token, "password: ").unwrap(), None);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn hints() {
+        assert_eq!(
+            classify_with_hint("Confirm user presence for key ED25519-SK SHA256:x", "none"),
+            (PromptKind::Notice, false)
+        );
+        assert_eq!(
+            classify_with_hint("Allow use of key id_ed25519?", "confirm"),
+            (PromptKind::Confirm, false)
+        );
+        assert_eq!(
+            classify_with_hint("Are you sure (yes/no)?", "confirm"),
+            (PromptKind::HostKey, false)
+        );
+        assert_eq!(
+            classify_with_hint("dev@h's password: ", ""),
+            (PromptKind::Password, true)
+        );
+        let v = serde_json::to_value(PromptKind::Notice).unwrap();
+        assert_eq!(v, "notice");
     }
 
     #[test]
@@ -563,7 +670,7 @@ mod tests {
         let port = ap.port();
 
         // The connection attempt ends while a prompt is open.
-        let t = ap.token.clone();
+        let t = ap.register_attempt("s1");
         let h = std::thread::spawn(move || relay(port, &t, "password: "));
         let ev = next_prompt(&rx);
         ap.abandon_session("other-session");
@@ -579,7 +686,7 @@ mod tests {
 
         // The askpass process (ssh) goes away while a prompt is open.
         let req = RelayRequest {
-            token: ap.token.clone(),
+            token: ap.register_attempt("s2"),
             target: "dev@h".into(),
             session: "s2".into(),
             prompt: "password: ".into(),
