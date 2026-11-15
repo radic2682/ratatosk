@@ -192,23 +192,41 @@ pub struct NewRemote {
     pub url: String,
 }
 
-/// How the UI checks out a PR with the server's existing requests: `AddRemote` (only when the
-/// source is a fork with no remote yet), `Fetch { remote }`, then
+/// How the UI checks out a PR with the server's requests: `AddRemote` (only when `add_remote`
+/// is set), `Fetch { remote, refspecs: fetch_refspecs }`, then
 /// `CreateBranch { name: branch, start: remote_branch, checkout: true }`.
+///
+/// The preferred plan fetches the forge's PR head ref from the base remote
+/// (`+refs/pull/7/head:refs/remotes/origin/pr/7`), so it works when the fork was deleted and
+/// needs no new remote. If that fetch fails (a server that hides the PR refs), the UI runs
+/// `fallback`, the same three steps against the source repository's branch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutPlan {
     pub number: u64,
-    /// The forge's own ref for the PR head, for reference
-    /// (`pull/7/head`, GitLab `merge-requests/7/head`).
+    /// The forge's own ref for the PR head (`pull/7/head`, GitLab `merge-requests/7/head`).
     pub refspec: String,
     /// Remote to fetch (an existing one, or `add_remote.name`).
     pub remote: String,
     pub add_remote: Option<NewRemote>,
-    /// `remote/branch` to start the local branch from.
+    /// Explicit refspecs for `Fetch`; empty means the remote's configured ones.
+    pub fetch_refspecs: Vec<String>,
+    /// `remote/...` to start the local branch from (`origin/pr/7`, or `fork/topic` in a fallback).
     pub remote_branch: String,
     /// Suggested local branch name (the source branch); the UI picks another if it is taken.
     pub branch: String,
+    /// The source-repository route, when there is one (absent when the fork was deleted).
+    pub fallback: Option<CheckoutFallback>,
+}
+
+/// Fetching the PR's source branch itself: `AddRemote` when set, `Fetch { remote }`, then
+/// `CreateBranch { start: remote_branch }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutFallback {
+    pub remote: String,
+    pub add_remote: Option<NewRemote>,
+    pub remote_branch: String,
 }
 
 // ───────────── errors ─────────────
@@ -469,10 +487,52 @@ fn plan_checkout(
             "This pull request's branch name can't be used."
         )));
     }
+    let fallback = source_route(account, base_remote, remotes, &src);
+    // The PR head ref lives in the base repository: `pull/7/head` → `refs/pull/7/head`.
+    let pr_ref = format!("refs/{}", src.refspec);
+    let dst = format!("refs/remotes/{}/pr/{}", base_remote.name, src.number);
+    let spec = format!("+{pr_ref}:{dst}");
+    let base_ok = !base_remote.name.is_empty()
+        && valid_branch(&base_remote.name)
+        && !base_remote.name.contains('/')
+        && strata_protocol::check_fetch_refspec(&spec).is_ok();
+    if base_ok {
+        return Ok(CheckoutPlan {
+            number: src.number,
+            refspec: src.refspec,
+            remote: base_remote.name.clone(),
+            add_remote: None,
+            fetch_refspecs: vec![spec],
+            remote_branch: format!("{}/pr/{}", base_remote.name, src.number),
+            branch: src.branch,
+            fallback: fallback.ok(),
+        });
+    }
+    let f = fallback?;
+    Ok(CheckoutPlan {
+        number: src.number,
+        refspec: src.refspec,
+        remote: f.remote,
+        add_remote: f.add_remote,
+        fetch_refspecs: Vec::new(),
+        remote_branch: f.remote_branch,
+        branch: src.branch,
+        fallback: None,
+    })
+}
+
+/// The PR's source repository as a remote: an existing one, or a new one to add.
+fn source_route(
+    account: &Account,
+    base_remote: &RemoteIn,
+    remotes: &[RemoteIn],
+    src: &PrSource,
+) -> Result<CheckoutFallback, ForgeError> {
     let existing = remotes.iter().find(|r| {
-        r.url
-            .as_deref()
-            .is_some_and(|u| remote::same_repo(account, u, &src.repo))
+        !src.repo.is_empty()
+            && r.url
+                .as_deref()
+                .is_some_and(|u| remote::same_repo(account, u, &src.repo))
     });
     let (remote, add_remote) = match existing {
         Some(r) => (r.name.clone(), None),
@@ -485,9 +545,9 @@ fn plan_checkout(
                 .and_then(remote::parse_remote)
                 .is_some_and(|r| r.http);
             let url = if base_http {
-                src.http_url.or(src.ssh_url)
+                src.http_url.clone().or_else(|| src.ssh_url.clone())
             } else {
-                src.ssh_url.or(src.http_url)
+                src.ssh_url.clone().or_else(|| src.http_url.clone())
             };
             let Some(url) = url.filter(|u| !u.starts_with('-') && !u.contains(char::is_whitespace))
             else {
@@ -501,13 +561,10 @@ fn plan_checkout(
             (name.clone(), Some(NewRemote { name, url }))
         }
     };
-    Ok(CheckoutPlan {
-        number: src.number,
-        refspec: src.refspec,
+    Ok(CheckoutFallback {
         remote_branch: format!("{remote}/{}", src.branch),
         remote,
         add_remote,
-        branch: src.branch,
     })
 }
 
@@ -546,8 +603,29 @@ pub struct NewPr {
     pub draft: bool,
 }
 
-/// Normalizes the server address the user typed. https only (plain http just for loopback,
-/// so a token never crosses a network in clear text).
+/// Hosts where plain http is allowed: loopback and private-LAN servers (10/8, 172.16/12,
+/// 192.168/16, `*.local`, localhost). Self-hosted forges there often have no certificate; the
+/// account dialog warns that the token then travels unencrypted on the local network.
+pub fn plain_http_allowed(host: &str) -> bool {
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+            std::net::IpAddr::V6(v6) => v6.is_loopback(),
+        };
+    }
+    false
+}
+
+/// Normalizes the server address the user typed. https only, except plain http for loopback
+/// and private-LAN hosts (see [`plain_http_allowed`]), so a token never crosses the internet in
+/// clear text.
 pub fn normalize_base_url(kind: ForgeKind, input: &str) -> Result<String, ForgeError> {
     let mut s = input.trim().trim_end_matches('/').to_string();
     if s.is_empty() {
@@ -565,10 +643,9 @@ pub fn normalize_base_url(kind: ForgeKind, input: &str) -> Result<String, ForgeE
         .host_str()
         .ok_or_else(ForgeError::invalid_url)?
         .to_ascii_lowercase();
-    let loopback = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
     match url.scheme() {
         "https" => {}
-        "http" if loopback => {}
+        "http" if plain_http_allowed(&host) => {}
         _ => return Err(ForgeError::invalid_url()),
     }
     if !url.username().is_empty() || url.password().is_some() || url.query().is_some() {

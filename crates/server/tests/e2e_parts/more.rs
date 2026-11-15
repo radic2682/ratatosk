@@ -832,6 +832,7 @@ fn tags_remotes_ignore_commit_options_stash() {
     c.done(Request::Fetch {
         remote: None,
         prune: false,
+        refspecs: vec![],
     });
     assert!(c.refs().remotes[0]
         .branches
@@ -842,6 +843,7 @@ fn tags_remotes_ignore_commit_options_stash() {
     c.done(Request::Fetch {
         remote: Some("origin".into()),
         prune: true,
+        refspecs: vec![],
     });
     assert!(!c.refs().remotes[0]
         .branches
@@ -1291,4 +1293,97 @@ fn push_named_branch_and_delete_remote_branch() {
             ErrorCode::BadRequest
         );
     }
+}
+
+#[test]
+fn fetch_pr_head_by_refspec_after_fork_is_gone() {
+    let env = Env::new();
+    let r = sample_repo(&env);
+    let remote = env.base.join("upstream.git");
+    env.git(
+        &env.base,
+        &["init", "-q", "--bare", remote.to_str().unwrap()],
+    );
+    env.git(&r, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    env.git(&r, &["push", "-q", "origin", "main"]);
+
+    // a contributor's fork pushes a PR head into the forge's refs/pull/7/head,
+    // then the fork is deleted
+    let fork = env.base.join("fork");
+    env.git(
+        &env.base,
+        &["clone", "-q", remote.to_str().unwrap(), fork.to_str().unwrap()],
+    );
+    env.write(&fork.join("pr.txt"), "from the fork\n");
+    env.git(&fork, &["add", "."]);
+    env.git(&fork, &["commit", "-q", "-m", "PR work"]);
+    let pr_sha = env.git(&fork, &["rev-parse", "HEAD"]);
+    env.git(&fork, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    std::fs::remove_dir_all(&fork).unwrap();
+
+    let mut c = env.serve(&[]);
+    c.open(&r);
+    let id = c.start(Request::Fetch {
+        remote: Some("origin".into()),
+        prune: false,
+        refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+    });
+    c.wait(id).unwrap();
+    assert!(c.refs().remotes[0]
+        .branches
+        .iter()
+        .any(|b| b.name == "origin/pr/7"));
+    c.done(Request::CreateBranch {
+        name: "pr-7".into(),
+        start: Some("origin/pr/7".into()),
+        checkout: true,
+    });
+    assert_eq!(env.git(&r, &["rev-parse", "HEAD"]), pr_sha);
+    assert_eq!(env.git(&r, &["branch", "--show-current"]), "pr-7");
+    assert!(r.join("pr.txt").exists());
+
+    // a force-pushed PR head is picked up again (the "+")
+    let fork2 = env.base.join("fork2");
+    env.git(
+        &env.base,
+        &["clone", "-q", remote.to_str().unwrap(), fork2.to_str().unwrap()],
+    );
+    env.write(&fork2.join("pr.txt"), "rewritten\n");
+    env.git(&fork2, &["add", "."]);
+    env.git(&fork2, &["commit", "-q", "-m", "PR rewritten"]);
+    let new_sha = env.git(&fork2, &["rev-parse", "HEAD"]);
+    env.git(&fork2, &["push", "-q", "-f", "origin", "HEAD:refs/pull/7/head"]);
+    c.done(Request::Fetch {
+        remote: Some("origin".into()),
+        prune: false,
+        refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+    });
+    assert_eq!(env.git(&r, &["rev-parse", "origin/pr/7"]), new_sha);
+
+    // refused before git runs
+    for (remote, spec) in [
+        (Some("origin"), "--upload-pack=touch /tmp/x"),
+        (Some("origin"), "+refs/pull/7/head:refs/tags/pr7"),
+        (Some("origin"), "refs/pull/*/head:refs/remotes/origin/pr/*"),
+        (Some("origin"), "refs/pull/7/head"),
+        (None, "+refs/pull/7/head:refs/remotes/origin/pr/7"),
+    ] {
+        let err = c
+            .call(Request::Fetch {
+                remote: remote.map(Into::into),
+                prune: false,
+                refspecs: vec![spec.into()],
+            })
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::BadRequest, "{spec}: {err:?}");
+    }
+    // a PR that does not exist is git's error
+    let err = c
+        .call(Request::Fetch {
+            remote: Some("origin".into()),
+            prune: false,
+            refspecs: vec!["+refs/pull/99/head:refs/remotes/origin/pr/99".into()],
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::GitFailed, "{err:?}");
 }

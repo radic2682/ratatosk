@@ -828,16 +828,31 @@ impl Engine {
                 }
                 done(parse::summary(&r.out, &r.err))
             }
-            Q::Fetch { remote, prune } => {
+            Q::Fetch {
+                remote,
+                prune,
+                refspecs,
+            } => {
+                for s in &refspecs {
+                    strata_protocol::check_fetch_refspec(s)
+                        .map_err(|m| err(ErrorCode::BadRequest, m))?;
+                }
                 let root = self.root()?;
                 let remote = match remote {
                     Some(r) => {
                         check_rev("remote", &r)?;
                         r
                     }
+                    None if !refspecs.is_empty() => {
+                        return Err(err(
+                            ErrorCode::BadRequest,
+                            "a fetch with refspecs needs a remote",
+                        ));
+                    }
                     None => String::new(),
                 };
-                let args = [root, (if prune { "1" } else { "0" }).into(), remote];
+                let mut args = vec![root, (if prune { "1" } else { "0" }).into(), remote];
+                args.extend(refspecs);
                 let r = ensure_ok("fetch", self.stream(id, "fetch", &args, b"", None)?)?;
                 done(parse::summary(&r.out, &r.err))
             }

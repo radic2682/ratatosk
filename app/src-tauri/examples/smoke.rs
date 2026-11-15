@@ -252,6 +252,7 @@ fn main() {
                     s.rpc(Request::Fetch {
                         remote: None,
                         prune: false,
+                        refspecs: vec![],
                     })
                     .await,
                 );
@@ -263,6 +264,7 @@ fn main() {
                         Request::Fetch {
                             remote: None,
                             prune: false,
+                            refspecs: vec![],
                         },
                         Some("fetch-1".into()),
                     )

@@ -1200,6 +1200,7 @@ fn fetch_pull_push_with_progress() {
     c.done(Request::Fetch {
         remote: None,
         prune: false,
+        refspecs: vec![],
     });
     let main = c
         .refs()
@@ -1211,6 +1212,7 @@ fn fetch_pull_push_with_progress() {
     c.done(Request::Fetch {
         remote: Some("origin".into()),
         prune: false,
+        refspecs: vec![],
     });
     c.done(Request::Pull {
         mode: PullMode::Default,
@@ -1259,6 +1261,7 @@ fn fetch_pull_push_with_progress() {
     c.done(Request::Fetch {
         remote: None,
         prune: false,
+        refspecs: vec![],
     });
     let forced = c.call(Request::Push {
         force: true,
@@ -1298,6 +1301,7 @@ fn fetch_pull_push_with_progress() {
     c.done(Request::Fetch {
         remote: None,
         prune: false,
+        refspecs: vec![],
     });
     c.done(Request::Checkout {
         branch: "origin/remote-only".into(),
@@ -1327,6 +1331,7 @@ fn cancel_stops_a_hanging_fetch() {
     let id = c.start(Request::Fetch {
         remote: Some("slow".into()),
         prune: false,
+        refspecs: vec![],
     });
     std::thread::sleep(Duration::from_millis(500));
     let t = Instant::now();
@@ -1355,6 +1360,7 @@ fn requests_run_concurrently() {
     let fetch = c.start(Request::Fetch {
         remote: Some("slow".into()),
         prune: false,
+        refspecs: vec![],
     });
     std::thread::sleep(Duration::from_millis(300));
     let t = Instant::now();

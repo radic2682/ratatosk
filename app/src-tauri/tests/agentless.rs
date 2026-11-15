@@ -302,6 +302,31 @@ fn live_agentless_round_trip() {
     assert_eq!(remote_head.trim(), head.sha);
     println!("push progress: {:?}", sink.progress.lock().unwrap());
 
+    // a PR head fetched by explicit refspec from the base remote
+    remote(&format!(
+        "git -C {dir}/remote.git update-ref refs/pull/7/head HEAD && echo ok"
+    ));
+    rpc(
+        &s,
+        Request::Fetch {
+            remote: Some("origin".into()),
+            prune: false,
+            refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+        },
+    );
+    let pr = remote(&format!("git -C {work} rev-parse refs/remotes/origin/pr/7"));
+    assert_eq!(pr.trim(), head.sha);
+    assert!(s
+        .rpc_blocking(
+            Request::Fetch {
+                remote: Some("origin".into()),
+                prune: false,
+                refspecs: vec!["--upload-pack=touch PWNED".into()],
+            },
+            T,
+        )
+        .is_err());
+
     // a commit made in a terminal shows up through polling
     sink.take();
     remote(&format!(

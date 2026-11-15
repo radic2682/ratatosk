@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use strata_protocol::{
-    ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo, Request, Response, RpcError,
-    RpcResult, ServerMsg,
+    check_fetch_refspec, ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo, Request,
+    Response, RpcError, RpcResult, ServerMsg,
 };
 
 use crate::diff::{self, check_rel_path, check_rev};
@@ -834,7 +834,14 @@ impl Server {
             R::RemoveRemote { name } => ops::remove_remote(root, &name),
             R::RenameRemote { from, to } => ops::rename_remote(root, &from, &to),
             R::SetRemoteUrl { name, url } => ops::set_remote_url(root, &name, &url),
-            R::Fetch { remote, prune } => {
+            R::Fetch {
+                remote,
+                prune,
+                refspecs,
+            } => {
+                for s in &refspecs {
+                    check_fetch_refspec(s).map_err(bad)?;
+                }
                 let mut c = git::cmd(root);
                 c.args(["fetch", "--progress"]);
                 if prune {
@@ -843,9 +850,18 @@ impl Server {
                 match &remote {
                     Some(rm) => {
                         check_rev("remote", rm)?;
-                        c.arg(rm)
+                        if refspecs.is_empty() {
+                            c.arg(rm);
+                        } else {
+                            c.arg("--").arg(rm).args(&refspecs);
+                        }
                     }
-                    None => c.arg("--all"),
+                    None if !refspecs.is_empty() => {
+                        return Err(bad("a fetch with refspecs needs a remote"));
+                    }
+                    None => {
+                        c.arg("--all");
+                    }
                 };
                 let out = stream(&mut c)?.into_result("fetch")?;
                 Ok(summary(&out))

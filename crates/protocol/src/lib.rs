@@ -395,6 +395,12 @@ pub enum Request {
         /// `--prune`. With `remote: None`, fetches all remotes.
         #[serde(default)]
         prune: bool,
+        /// Explicit `[+]<src>:<dst>` refspecs instead of the remote's
+        /// configured ones (needs `remote`). Each must pass
+        /// [`check_fetch_refspec`]; used to fetch a PR head
+        /// (`+refs/pull/7/head:refs/remotes/origin/pr/7`) from the base remote.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refspecs: Vec<String>,
     },
     Pull {
         #[serde(default)]
@@ -1508,6 +1514,71 @@ pub enum FrameError {
     Json(#[from] serde_json::Error),
 }
 
+/// Source namespaces an explicit fetch refspec may read.
+pub const FETCH_SRC_PREFIXES: &[&str] = &[
+    "refs/pull/",
+    "refs/merge-requests/",
+    "refs/heads/",
+    "refs/remotes/",
+    "refs/tags/",
+];
+
+/// Local namespaces an explicit fetch refspec may write.
+pub const FETCH_DST_PREFIXES: &[&str] = &["refs/remotes/", "refs/heads/", "refs/strata/"];
+
+/// Checks one explicit fetch refspec: `[+]<src>:<dst>`, full ref names only
+/// (no globs, no negative or deleting refspecs), `src` under
+/// [`FETCH_SRC_PREFIXES`], `dst` under [`FETCH_DST_PREFIXES`], each a valid
+/// ref name by `git check-ref-format` rules. Returns why it is refused.
+pub fn check_fetch_refspec(spec: &str) -> Result<(), String> {
+    let refuse = |why: &str| Err(format!("invalid refspec {spec:?}: {why}"));
+    if spec.len() > 1024 {
+        return refuse("too long");
+    }
+    if spec.starts_with('-') {
+        return refuse("starts with '-'");
+    }
+    let body = spec.strip_prefix('+').unwrap_or(spec);
+    let Some((src, dst)) = body.split_once(':') else {
+        return refuse("needs <src>:<dst>");
+    };
+    if !FETCH_SRC_PREFIXES.iter().any(|p| src.starts_with(p)) {
+        return refuse("source is outside the allowed namespaces");
+    }
+    if !FETCH_DST_PREFIXES.iter().any(|p| dst.starts_with(p)) {
+        return refuse("destination is outside the allowed namespaces");
+    }
+    for name in [src, dst] {
+        if let Err(why) = check_ref_name(name) {
+            return refuse(why);
+        }
+    }
+    Ok(())
+}
+
+/// `git check-ref-format` rules for a full ref name (no `--allow-onelevel`,
+/// no globs).
+fn check_ref_name(name: &str) -> Result<(), &'static str> {
+    if name.ends_with('/') || name.ends_with('.') || name.contains("//") {
+        return Err("bad ref name");
+    }
+    if name.contains("..") || name.contains("@{") {
+        return Err("bad ref name");
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\\u{7f}".contains(c))
+    {
+        return Err("bad character in ref name");
+    }
+    for comp in name.split('/') {
+        if comp.is_empty() || comp.starts_with('.') || comp.ends_with(".lock") {
+            return Err("bad ref name component");
+        }
+    }
+    Ok(())
+}
+
 /// Writes one frame and flushes.
 pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), FrameError> {
     // Length and body go out in one write: two small writes stall on
@@ -1853,5 +1924,73 @@ mod tests {
         let empty: &[u8] = &[];
         let got: Option<ClientMsg> = read_frame(&mut &*empty).unwrap();
         assert!(got.is_none());
+    }
+
+    #[test]
+    fn fetch_refspecs_default_and_roundtrip() {
+        let old: Request =
+            serde_json::from_str(r#"{"type":"fetch","remote":"origin","prune":false}"#).unwrap();
+        match old {
+            Request::Fetch { refspecs, .. } => assert!(refspecs.is_empty()),
+            _ => panic!("not a fetch"),
+        }
+        let r = Request::Fetch {
+            remote: Some("origin".into()),
+            prune: false,
+            refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+        };
+        let s = serde_json::to_string(&r).unwrap();
+        assert!(s.contains(r#""refspecs":["+refs/pull/7/head:refs/remotes/origin/pr/7"]"#));
+        let back: Request = serde_json::from_str(&s).unwrap();
+        assert_eq!(serde_json::to_string(&back).unwrap(), s);
+    }
+
+    #[test]
+    fn fetch_refspec_validation() {
+        for ok in [
+            "+refs/pull/7/head:refs/remotes/origin/pr/7",
+            "refs/pull/7/head:refs/remotes/origin/pr/7",
+            "+refs/merge-requests/12/head:refs/remotes/up/pr/12",
+            "refs/heads/main:refs/remotes/fork/main",
+            "refs/heads/feature/x:refs/heads/feature/x",
+            "refs/tags/v1.0:refs/strata/tags/v1.0",
+            "refs/remotes/a/b:refs/strata/x",
+        ] {
+            assert_eq!(check_fetch_refspec(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "-refs/pull/7/head:refs/remotes/o/pr/7",
+            "--upload-pack=x",
+            "+-refs/pull/7/head:refs/remotes/o/pr/7",
+            "refs/pull/7/head",
+            "refs/pull/7/head:",
+            ":refs/remotes/o/x",
+            "^refs/heads/x",
+            "refs/pull/*/head:refs/remotes/o/pr/*",
+            "refs/notes/x:refs/remotes/o/x",
+            "HEAD:refs/remotes/o/x",
+            "main:refs/remotes/o/main",
+            "refs/heads/x:refs/tags/x",
+            "refs/heads/x:refs/notes/x",
+            "refs/heads/x:HEAD",
+            "refs/heads/x:refs/remotes/o/a:b",
+            "refs/heads/a..b:refs/remotes/o/x",
+            "refs/heads/x:refs/remotes/o/../../heads/main",
+            "refs/heads/x:refs/remotes/o/x.lock",
+            "refs/heads/x:refs/remotes/o/.x",
+            "refs/heads/x:refs/remotes/o/x/",
+            "refs/heads/x:refs/remotes/o//x",
+            "refs/heads/x y:refs/remotes/o/x",
+            "refs/heads/x\n:refs/remotes/o/x",
+            "refs/heads/x@{1}:refs/remotes/o/x",
+            "refs/heads/x\\y:refs/remotes/o/x",
+            "refs/heads/x:refs/remotes/o/x.",
+        ] {
+            assert!(check_fetch_refspec(bad).is_err(), "{bad:?} passed");
+        }
+        assert!(
+            check_fetch_refspec(&format!("refs/heads/{}:refs/heads/x", "a".repeat(1100))).is_err()
+        );
     }
 }

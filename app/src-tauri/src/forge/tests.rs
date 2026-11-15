@@ -207,6 +207,12 @@ fn github_router(base: String) -> Box<Handler> {
             ("GET", "/api/v3/repos/octo/hello/pulls/3") => {
                 json(200, gh_pull(3, &base, "fork/hello", "open"))
             }
+            ("GET", "/api/v3/repos/octo/hello/pulls/4") => {
+                // the fork was deleted: GitHub reports no head repository
+                let mut p = gh_pull(4, &base, "gone/hello", "open");
+                p["head"]["repo"] = serde_json::Value::Null;
+                json(200, p)
+            }
             ("GET", "/api/v3/repos/octo/hello/pulls/1/reviews") => json(
                 200,
                 serde_json::json!([
@@ -291,33 +297,78 @@ async fn github_end_to_end() {
     assert_eq!(issues.items.len(), 1, "pull requests filtered out");
     assert_eq!(issues.items[0].labels, vec!["bug".to_string()]);
 
-    // Same repository: fetch origin, start from origin/feature-1.
+    // Same repository: the PR head ref from origin, origin/feature-1 as the fallback.
     let plan = core.checkout_pr(origin, 1, &remotes(origin)).await.unwrap();
     assert_eq!(plan.remote, "origin");
     assert_eq!(plan.add_remote, None);
-    assert_eq!(plan.remote_branch, "origin/feature-1");
+    assert_eq!(
+        plan.fetch_refspecs,
+        vec!["+refs/pull/1/head:refs/remotes/origin/pr/1".to_string()]
+    );
+    assert_eq!(plan.remote_branch, "origin/pr/1");
     assert_eq!(plan.refspec, "pull/1/head");
+    assert_eq!(plan.branch, "feature-1");
+    let fb = plan.fallback.unwrap();
+    assert_eq!(
+        (fb.remote.as_str(), fb.add_remote, fb.remote_branch.as_str()),
+        ("origin", None, "origin/feature-1")
+    );
 
-    // A fork with no remote yet: add one named after the owner, ssh like origin.
+    // A fork with no remote yet: still the base remote first, no remote added; the fallback
+    // adds one named after the owner, ssh like origin.
     let plan = core.checkout_pr(origin, 3, &remotes(origin)).await.unwrap();
-    let add = plan.add_remote.clone().unwrap();
+    assert_eq!(plan.remote, "origin");
+    assert_eq!(plan.add_remote, None);
+    assert_eq!(plan.remote_branch, "origin/pr/3");
+    let fb = plan.fallback.unwrap();
+    let add = fb.add_remote.unwrap();
     assert_eq!(add.name, "fork");
     assert_eq!(add.url, "git@127.0.0.1:fork/hello.git");
-    assert_eq!(plan.remote_branch, "fork/feature-3");
+    assert_eq!(fb.remote_branch, "fork/feature-3");
 
-    // An https origin gets the https clone URL.
+    // An https origin gets the https clone URL in the fallback.
     let https = format!("{}/octo/hello.git", mock.base);
     let plan = core.checkout_pr(&https, 3, &remotes(&https)).await.unwrap();
-    assert!(plan.add_remote.unwrap().url.starts_with("http://127.0.0.1"));
+    assert!(plan
+        .fallback
+        .unwrap()
+        .add_remote
+        .unwrap()
+        .url
+        .starts_with("http://127.0.0.1"));
 
-    // The fork already a remote: use it.
+    // The fork already a remote: the fallback uses it.
     let mut rs = remotes(origin);
     rs.push(RemoteIn {
         name: "theirs".into(),
         url: Some("ssh://git@127.0.0.1/fork/hello".into()),
     });
     let plan = core.checkout_pr(origin, 3, &rs).await.unwrap();
-    assert_eq!((plan.remote.as_str(), plan.add_remote), ("theirs", None));
+    let fb = plan.fallback.unwrap();
+    assert_eq!((fb.remote.as_str(), fb.add_remote), ("theirs", None));
+
+    // The fork was deleted: the PR head ref still works, there is no fallback.
+    let plan = core.checkout_pr(origin, 4, &remotes(origin)).await.unwrap();
+    assert_eq!(
+        plan.fetch_refspecs,
+        vec!["+refs/pull/4/head:refs/remotes/origin/pr/4".to_string()]
+    );
+    assert_eq!(plan.remote_branch, "origin/pr/4");
+    assert_eq!((plan.add_remote, plan.fallback), (None, None));
+
+    // A base remote whose name can't go into a ref: the source route is the plan.
+    let odd = vec![RemoteIn {
+        name: "my origin".into(),
+        url: Some(origin.into()),
+    }];
+    let plan = core.checkout_pr(origin, 3, &odd).await.unwrap();
+    assert!(plan.fetch_refspecs.is_empty());
+    assert_eq!(plan.remote, "fork");
+    assert_eq!(plan.remote_branch, "fork/feature-3");
+    assert!(plan.add_remote.is_some() && plan.fallback.is_none());
+    // ... and with the fork deleted too, there is nothing to fetch.
+    let e = core.checkout_pr(origin, 4, &odd).await.unwrap_err();
+    assert_eq!(e.code, ErrCode::NotFound);
 
     // The token went out only as a header, never in a URL.
     for r in mock.requests() {
@@ -449,10 +500,18 @@ async fn gitlab_end_to_end() {
 
     let plan = core.checkout_pr(ssh, 2, &remotes(ssh)).await.unwrap();
     assert_eq!(plan.refspec, "merge-requests/2/head");
-    assert_eq!(plan.add_remote.unwrap().url, "git@127.0.0.1:erin/app.git");
-    assert_eq!(plan.remote_branch, "erin/topic-2");
+    assert_eq!(
+        plan.fetch_refspecs,
+        vec!["+refs/merge-requests/2/head:refs/remotes/origin/pr/2".to_string()]
+    );
+    assert_eq!(plan.remote_branch, "origin/pr/2");
+    assert_eq!(plan.add_remote, None);
+    let fb = plan.fallback.unwrap();
+    assert_eq!(fb.add_remote.unwrap().url, "git@127.0.0.1:erin/app.git");
+    assert_eq!(fb.remote_branch, "erin/topic-2");
     let plan = core.checkout_pr(ssh, 1, &remotes(ssh)).await.unwrap();
-    assert_eq!(plan.remote_branch, "origin/topic-1");
+    assert_eq!(plan.remote_branch, "origin/pr/1");
+    assert_eq!(plan.fallback.unwrap().remote_branch, "origin/topic-1");
 }
 
 // ───────────── Gitea / Forgejo ─────────────
@@ -562,7 +621,12 @@ async fn gitea_end_to_end() {
     assert_eq!(issues.items[0].labels, vec!["docs".to_string()]);
 
     let plan = core.checkout_pr(origin, 1, &remotes(origin)).await.unwrap();
-    assert_eq!(plan.remote_branch, "origin/b1");
+    assert_eq!(plan.remote_branch, "origin/pr/1");
+    assert_eq!(
+        plan.fetch_refspecs,
+        vec!["+refs/pull/1/head:refs/remotes/origin/pr/1".to_string()]
+    );
+    assert_eq!(plan.fallback.unwrap().remote_branch, "origin/b1");
 }
 
 // ───────────── errors, limits, privacy ─────────────
@@ -790,8 +854,24 @@ fn base_urls_are_normalized() {
         n(ForgeKind::Gitea, "http://localhost:3000"),
         Some("http://localhost:3000".into())
     );
+    // Private-LAN servers may use plain http (the dialog warns).
+    for lan in [
+        "http://10.1.2.3:3000",
+        "http://172.16.0.9",
+        "http://172.31.255.1",
+        "http://192.168.0.13:30143",
+        "http://forge.local",
+        "http://127.0.0.2:8080",
+        "http://[::1]:3000",
+    ] {
+        assert_eq!(n(ForgeKind::Gitea, lan).as_deref(), Some(lan), "{lan}");
+    }
     // Plain http elsewhere would send the token in clear text.
     assert_eq!(n(ForgeKind::Gitea, "http://forge.example.org"), None);
+    assert_eq!(n(ForgeKind::Gitea, "http://172.32.0.1"), None);
+    assert_eq!(n(ForgeKind::Gitea, "http://8.8.8.8"), None);
+    assert_eq!(n(ForgeKind::Gitea, "http://local.example.com"), None);
+    assert_eq!(n(ForgeKind::Gitea, "http://192.169.0.1"), None);
     assert_eq!(
         n(ForgeKind::Gitea, "https://user:pw@forge.example.org"),
         None

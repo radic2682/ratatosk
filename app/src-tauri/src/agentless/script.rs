@@ -174,7 +174,7 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_wtblob() { S_cd "$1"; S_root=$(pwd -P); S_f=$2; [ -L "$S_f" ] && exit 5; [ -f "$S_f" ] || exit 4; S_d=$(cd -- "$(dirname -- "$S_f")" && pwd -P) || exit 4; case $S_d/ in "$S_root"/*) ;; *) exit 5;; esac; S_pt S_wcc "$S_f"; S_pt S_cap "$3" cat -- "$S_f"; }"#,
     r#"S_o_tmpl() { S_cd "$1"; S_t=$(g config --get commit.template) || return 0; case $S_t in "~") S_t=$HOME;; "~/"*) S_t=$HOME/${S_t#"~/"};; /*) ;; *) S_t=./$S_t;; esac; [ -f "$S_t" ] || return 0; head -c 65536 "$S_t"; }"#,
     r#"S_o_ignore() { S_cd "$1"; if [ -f .gitignore ] && grep -qxF -e "$2" .gitignore; then printf "already\n"; return 0; fi; if [ -s .gitignore ] && [ -n "$(tail -c 1 .gitignore)" ]; then printf "\n" >>.gitignore; fi; printf "%s\n" "$2" >>.gitignore; }"#,
-    r#"S_o_fetch() { S_cd "$1"; S_p=$2; S_rm=$3; set -- fetch --progress; [ "$S_p" = 1 ] && set -- "$@" --prune; if [ -n "$S_rm" ]; then set -- "$@" "$S_rm"; else set -- "$@" --all; fi; S_bg "$@"; }"#,
+    r#"S_o_fetch() { S_cd "$1"; S_p=$2; S_rm=$3; shift 3; if [ -z "$S_rm" ]; then set -- --all; elif [ "$#" -gt 0 ]; then set -- -- "$S_rm" "$@"; else set -- "$S_rm"; fi; [ "$S_p" = 1 ] && set -- --prune "$@"; S_bg fetch --progress "$@"; }"#,
     r#"S_o_pull() { S_cd "$1"; case $2 in d) S_m=;; f) S_m=--ff-only;; m) S_m=--no-rebase;; r) S_m=--rebase;; *) return 2;; esac; S_bg pull --progress --no-edit $S_m; }"#,
     r#"S_o_push() { S_cd "$1"; S_f=$2; S_fi=$3; S_t=$4; S_u=$5; S_rm=$6; S_rs=$7; set -- push --progress; [ "$S_f" = 1 ] && set -- "$@" --force-with-lease; [ "$S_fi" = 1 ] && set -- "$@" --force-if-includes; [ "$S_t" = 1 ] && set -- "$@" --follow-tags; [ "$S_u" = 1 ] && set -- "$@" -u; [ -n "$S_rm" ] && set -- "$@" "$S_rm"; [ -n "$S_rs" ] && set -- "$@" "$S_rs"; S_bg "$@"; }"#,
     r#"S_o_pushref() { S_cd "$1"; S_bg push --progress "$2" "$3"; }"#,
@@ -358,6 +358,57 @@ mod tests {
                 .unwrap();
             assert!(!f.contains("S_bg "), "{op} is not a streaming op");
         }
+    }
+
+    /// Runs `S_o_fetch` in `sh` with `S_bg` stubbed to print its argv, one per line.
+    /// None when no `sh` is on PATH (plain Windows).
+    fn fetch_argv(args: &[&str]) -> Option<Vec<String>> {
+        let f = OP_FUNCS
+            .iter()
+            .find(|f| f.starts_with("S_o_fetch() {"))
+            .unwrap();
+        let script =
+            format!("S_cd() {{ :; }}; S_bg() {{ printf '%s\\n' \"$@\"; }}; {f}; S_o_fetch \"$@\"");
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .arg("sh")
+            .args(args)
+            .output()
+            .ok()?;
+        assert!(out.status.success());
+        Some(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .lines()
+                .map(String::from)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn fetch_passes_refspecs_as_separate_words() {
+        let Some(all) = fetch_argv(&["/r", "1", ""]) else {
+            return;
+        };
+        assert_eq!(all, ["fetch", "--progress", "--prune", "--all"]);
+        let one = fetch_argv(&["/r", "0", "origin"]).unwrap();
+        assert_eq!(one, ["fetch", "--progress", "origin"]);
+        let spec = "+refs/pull/7/head:refs/remotes/origin/pr/7";
+        let hostile = "refs/heads/$(touch x) `y` *:refs/heads/z";
+        let with = fetch_argv(&["/r", "1", "origin", spec, hostile]).unwrap();
+        assert_eq!(
+            with,
+            [
+                "fetch",
+                "--progress",
+                "--prune",
+                "--",
+                "origin",
+                spec,
+                hostile
+            ]
+        );
     }
 
     /// `cargo test -p strata-app --lib print_auto_bootstrap -- --ignored --nocapture`

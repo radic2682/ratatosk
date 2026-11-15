@@ -10,7 +10,8 @@
 //! steps: ping | home | ls:<dir> | open:<path> | refs | log:<offset>:<limit>
 //!        clog:<offset>:<limit> (compact graph encoding)
 //!        find:<sha> | search:<query> | detail:<sha> | detail@<row> | status
-//!        diff:<unstaged|staged>:<path> | fetch | watch:<seconds> | json
+//!        diff:<unstaged|staged>:<path> | fetch | worktrees | flow | watch:<seconds>
+//!        json
 //! ```
 //! `json` switches to printing whole responses as JSON.
 
@@ -139,9 +140,12 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
         "open" => Request::OpenRepo { path: rest.into() },
         "refs" => Request::Refs,
         "status" => Request::Status,
+        "worktrees" => Request::Worktrees,
+        "flow" => Request::FlowConfig,
         "fetch" => Request::Fetch {
             remote: None,
             prune: false,
+            refspecs: vec![],
         },
         "log" | "clog" => {
             let (o, l) = rest.split_once(':').unwrap_or((rest, "200"));
@@ -250,10 +254,11 @@ fn summarize(r: &RpcResult) -> String {
         }
         Response::CommitDetail { detail } => {
             format!(
-                "{} by {}, {} files, msg {:?}",
+                "{} by {}, {} files, signature {:?}, msg {:?}",
                 &detail.sha[..10],
                 detail.author,
                 detail.files.len(),
+                detail.signature,
                 detail.message.lines().next().unwrap_or("")
             )
         }

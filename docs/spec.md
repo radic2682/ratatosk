@@ -382,13 +382,17 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 | `forge_pr_detail` | `{ remoteUrl, number }` | `PrDetail`: summary + `body` (markdown source), `review`, `checkList`, `commentCount`, sizes, `mergeable`, `headRepo` |
 | `forge_create_pr` | `{ remoteUrl, headRemoteUrl?, head, base, title, body, draft }` | `PrSummary` (GitLab drafts: `Draft:` title; Gitea: `WIP:`; forks: `owner:branch` / `target_project_id`) |
 | `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
-| `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, remoteBranch, branch }` |
+| `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, fetchRefspecs, remoteBranch, branch, fallback?: { remote, addRemote?, remoteBranch } }` |
 
-Checkout uses the server's existing requests only: `AddRemote` (when the PR comes from a fork
-with no remote yet; same scheme as the base remote), `Fetch { remote }`, then
-`CreateBranch { name, start: remoteBranch, checkout: true }`. `refspec` (`pull/N/head`,
-`merge-requests/N/head`) is informational: `Fetch` takes no refspec, so a PR whose source repo
-was deleted cannot be checked out.
+Checkout: `Fetch { remote: <base remote>, refspecs: ["+refs/pull/N/head:refs/remotes/<base>/pr/N"] }`
+(GitLab `refs/merge-requests/N/head`), then `CreateBranch { name, start: "<base>/pr/N", checkout:
+true }`. This needs no new remote and works when the fork was deleted. If that fetch fails, the UI
+runs `fallback` (absent when the source repo is gone): `AddRemote` (when the PR comes from a fork
+with no remote yet; same scheme as the base remote), `Fetch { remote }`, then `CreateBranch { start:
+remoteBranch }`. `Fetch.refspecs` accepts only `[+]<src>:<dst>` with full ref names, `src` under
+`refs/{pull,merge-requests,heads,remotes,tags}/`, `dst` under `refs/{remotes,heads,strata}/`, no
+globs (`check_fetch_refspec` in the protocol crate; both the server and the agentless engine apply
+it).
 
 UI: sidebar section "Pull Request" ("Merge Request" on GitLab) after Stash, with CI dots and a
 read-only issues group; a detail view over the graph pane (markdown rendered as React text with
