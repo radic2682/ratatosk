@@ -4099,3 +4099,27 @@ code,
 .rb-issue {
   margin-top: 4px;
 }
+
+/* Sidebar counts: one right edge (8px inside the row) for section headers, remote groups and
+   branch ahead/behind, same font and colour. */
+.side .sh-row {
+  padding-right: 8px;
+}
+.side .sh {
+  padding-right: 4px;
+}
+.side-n,
+.side .meta {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.side .sh-row .side-n {
+  margin-left: 6px;
+}
+.side .row-s {
+  padding-right: 8px;
+}

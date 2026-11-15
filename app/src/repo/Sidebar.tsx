@@ -34,10 +34,11 @@ function Section({ icon, title, count, children, defaultOpen = true, extra }: { 
         <button type="button" className="sh" aria-expanded={open} onClick={() => setOpen(!open)}>
           {icon}
           <span>{title}</span>
-          <span className="n">{count}</span>
           {open ? <ChevronDown size={13} className="sh-chev" /> : <ChevronRight size={13} className="sh-chev" />}
         </button>
         {extra}
+        {/* Counts sit outside the button so every row ends on the same right edge. */}
+        <span className="n side-n">{count}</span>
       </div>
       {open && children}
     </div>
@@ -198,7 +199,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                     >
                       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       <span className="row-t">{r.name}</span>
-                      <span className="meta">{r.branches.length}</span>
+                      <span className="side-n">{r.branches.length}</span>
                     </button>
                     {open && r.branches.map((b) => branchRow(b, true, true))}
                   </div>
