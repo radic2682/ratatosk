@@ -6,6 +6,8 @@ import type {
   ConnectionPayload,
   ConnectResult,
   HostEntry,
+  PlatformInfo,
+  TerminalPayload,
   ProgressPayload,
   PromptClosedPayload,
   PromptPayload,
@@ -36,12 +38,13 @@ export function createTauriBridge(): Bridge {
   return {
     kind: "tauri",
     listHosts: () => invoke<HostEntry[]>("list_hosts"),
-    connect: (target) => invoke<ConnectResult>("connect", { target }),
+    connect: (target, mode) => invoke<ConnectResult>("connect", mode && mode !== "auto" ? { target, mode } : { target }),
     disconnect: (sessionId) => invoke<void>("disconnect", { sessionId }),
     rpc: (sessionId, req: Request, clientId?: string) => invoke<Response>("rpc", clientId ? { sessionId, req, clientId } : { sessionId, req }),
     cancel: (sessionId, clientId) => invoke<void>("cancel", { sessionId, clientId }),
     answerPrompt: (promptId, answer) => invoke<void>("answer_prompt", { promptId, answer }),
     windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
+    platform: () => invoke<PlatformInfo>("platform"),
     setLanguage: (lang) => invoke<void>("set_language", { lang }),
     setZoom: async (scale) => {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
@@ -65,5 +68,10 @@ export function createTauriBridge(): Bridge {
     onPrompt: (cb) => subscribe<PromptPayload>("strata://prompt", cb),
     onPromptClosed: (cb) => subscribe<PromptClosedPayload>("strata://prompt-closed", cb),
     onConnection: (cb) => subscribe<ConnectionPayload>("strata://connection", cb),
+    terminalOpen: (target, cwd, cols, rows) => invoke<{ terminalId: string }>("terminal_open", { target, cwd, cols, rows }),
+    terminalWrite: (terminalId, data) => invoke<void>("terminal_write", { terminalId, data }),
+    terminalResize: (terminalId, cols, rows) => invoke<void>("terminal_resize", { terminalId, cols, rows }),
+    terminalClose: (terminalId) => invoke<void>("terminal_close", { terminalId }),
+    onTerminal: (cb) => subscribe<TerminalPayload>("strata://terminal", cb),
   };
 }

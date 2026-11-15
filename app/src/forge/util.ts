@@ -24,6 +24,16 @@ export function unconnected(found: RemoteForge[]): RemoteForge | null {
   return found.find((r) => !r.accountId && r.kind && r.repo) ?? null;
 }
 
+/** Plain http is allowed only on loopback and private-LAN hosts (same rule as the backend). */
+export function plainHttpAllowed(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "::1") return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
 /** The server address to show and to build links from; empty input means the public server. */
 export function serverUrl(kind: ForgeKind, input: string): string | null {
   let s = input.trim().replace(/\/+$/, "");
@@ -31,8 +41,7 @@ export function serverUrl(kind: ForgeKind, input: string): string | null {
   if (!/^[a-z]+:\/\//i.test(s)) s = `https://${s}`;
   try {
     const u = new URL(s);
-    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-    if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) return null;
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && plainHttpAllowed(u.hostname))) return null;
     if (u.username || u.password || u.search || u.hash) return null;
     return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "").replace(/\/api\/v[134]$/, "")}`;
   } catch {
@@ -120,3 +129,15 @@ export function forgetRepos(accountId: string) {
 }
 
 export const accountLabel = (a: Account) => `${a.login}@${hostOf(a.baseUrl)}`;
+
+/**
+ * Start point for a PR checkout that came in through the PR refspec: the fetched commit's id
+ * (`origin/pr/7` → its sha), so CreateBranch sets no upstream. null when the ref isn't there.
+ */
+export function checkoutStart(remoteBranch: string, remotes: { name: string; branches: { name: string; sha: string }[] }[]): string | null {
+  for (const r of remotes) {
+    const b = r.branches.find((x) => x.name === remoteBranch);
+    if (b && /^[0-9a-f]{40,64}$/.test(b.sha)) return b.sha;
+  }
+  return null;
+}

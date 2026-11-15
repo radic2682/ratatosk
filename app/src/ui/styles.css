@@ -459,6 +459,7 @@ code,
   align-items: center;
   gap: 4px;
   padding-left: 6px;
+  padding-right: var(--tl-pad-right, 0px);
   background: var(--workspace);
   min-width: 0;
 }
@@ -607,7 +608,16 @@ code,
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 6px 0 12px;
+  /* macOS: the traffic lights sit over this corner (--tl-inset from ui/platform.ts) */
+  padding: 0 6px 0 calc(12px + var(--tl-inset, 0px));
+}
+/* Title bars that start at the window's left edge keep the traffic-light corner free. */
+.shell > .titlebar {
+  padding-left: calc(6px + var(--tl-inset, 0px));
+}
+/* Without our window buttons the bar ends with the app menu: same 6px as the left. */
+:root[data-os="macos"] .titlebar {
+  --tl-pad-right: 6px;
 }
 .side-top b {
   margin-left: 8px;
@@ -1284,7 +1294,7 @@ code,
 .floatbar {
   position: absolute;
   left: 50%;
-  bottom: 12px;
+  bottom: calc(12px + var(--term-h, 0px));
   transform: translateX(-50%);
   height: var(--status-h);
   font-size: var(--status-font);
@@ -1328,7 +1338,7 @@ code,
 .toasts {
   position: absolute;
   right: 12px;
-  bottom: 60px;
+  bottom: calc(60px + var(--term-h, 0px));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -4589,4 +4599,469 @@ code,
 .ref.more.count {
   gap: 4px;
   padding: 0 7px;
+}
+
+/* connect screen: host row with a connection-mode menu (shown on hover/focus, over the arrow) */
+.host-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.host-more {
+  position: absolute;
+  right: 8px;
+  opacity: 0;
+}
+.host-row:hover .host-more,
+.host-more:focus-visible,
+.host-more.on {
+  opacity: 1;
+}
+.host-row:hover .host-go {
+  visibility: hidden;
+}
+.commit-sign {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.select.sm {
+  height: 24px;
+}
+/* commit signature (CommitInfo) */
+.sig {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.sig.good {
+  color: var(--success);
+}
+.sig.warn {
+  color: var(--warn);
+}
+.sig.bad {
+  color: var(--danger);
+}
+/* small tags on file rows: submodule, LFS */
+.ftag {
+  flex: none;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--chrome-active);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 16px;
+  letter-spacing: 0.2px;
+}
+
+/* sidebar: submodules, worktrees, gitflow (repo/extras.tsx) */
+.sm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--success);
+}
+.sm-dot.uninitialized {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+}
+.sm-dot.modified {
+  background: var(--warn);
+}
+.sm-dot.outOfDate {
+  background: var(--accent);
+}
+.sm-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.row-ic {
+  flex: none;
+  color: var(--text-muted);
+}
+.wt-branch {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.row-s.grp.static {
+  cursor: default;
+  padding-left: 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.row-s.grp.static:hover {
+  background: none;
+}
+
+/* ───────────── merge editor (repo/MergeEditor.tsx) ───────────── */
+.me-scrim {
+  padding: 24px;
+}
+.merge-ed {
+  width: min(1400px, 100%);
+  height: 100%;
+}
+.me-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 10px 18px;
+  border-bottom: 1px solid var(--hairline);
+}
+.me-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+.me-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.me-left {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--warn);
+  margin-right: 4px;
+}
+.me-left.done {
+  color: var(--success);
+}
+.me-err {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px;
+  gap: 8px;
+}
+.me-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 6px;
+  padding: 6px;
+  background: var(--workspace);
+}
+.me-sides {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  min-height: 0;
+}
+.me-pane,
+.me-result {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--paper);
+  border-radius: var(--r-md);
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
+  overflow: hidden;
+}
+.me-h {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: normal;
+}
+.me-h b {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+.me-pane.ours .me-h b {
+  color: var(--accent);
+}
+.me-pane.theirs .me-h b {
+  color: var(--warn);
+}
+.me-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0;
+  font-family: var(--mono);
+  font-size: var(--diff-font);
+  line-height: var(--diff-lh);
+}
+.me-l {
+  display: flex;
+  min-height: var(--diff-lh);
+  padding-right: 12px;
+}
+.me-n {
+  flex: none;
+  width: 44px;
+  padding-right: 10px;
+  text-align: right;
+  color: var(--text-faint);
+  user-select: none;
+}
+.me-t {
+  white-space: pre;
+  color: var(--ink);
+}
+.me-result .me-l {
+  padding-left: 12px;
+}
+.me-l.auto {
+  background: var(--hunk-bg);
+}
+.me-pane.base .me-l.c {
+  background: var(--chrome-active);
+}
+.me-pane.ours .me-l.c {
+  background: var(--accent-soft);
+}
+.me-pane.theirs .me-l.c {
+  background: var(--warn-soft);
+}
+.me-l.c.cur {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.me-l.c.empty {
+  height: 4px;
+  min-height: 4px;
+}
+.me-block {
+  margin: 4px 8px;
+  border-radius: var(--r-sm);
+  outline: 1px solid var(--warn);
+  outline-offset: -1px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.me-block.done {
+  outline-color: var(--divider);
+}
+.me-block.cur {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.me-block .me-l {
+  padding-left: 10px;
+}
+.me-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--hairline);
+  font-family: var(--font-ui);
+  line-height: normal;
+}
+.me-num {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-right: 4px;
+}
+.me-chosen {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--success);
+}
+.me-pick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.me-side {
+  padding: 2px 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+.me-side.ours {
+  background: var(--accent-soft);
+}
+.me-side.theirs {
+  background: var(--warn-soft);
+}
+.me-edit {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--diff-font);
+  line-height: var(--diff-lh);
+  resize: vertical;
+}
+.me-bar .mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.me-bar .mini-btn:hover {
+  background: var(--chrome-hover);
+  color: var(--text-strong);
+}
+/* rebase with merges */
+.rb-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 10px 0 8px;
+}
+.rb-opts .field-hint {
+  margin: 0 0 0 23px;
+}
+.rb-row.seg {
+  margin-top: 8px;
+  position: relative;
+}
+.rb-row.seg::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  border-top: 1px dashed var(--divider);
+}
+.rb-row.merge {
+  background: var(--chrome);
+}
+.rb-grip.fixed {
+  cursor: default;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+}
+.rb-fixed {
+  flex: none;
+  width: 132px;
+  padding-left: 9px;
+  box-sizing: border-box;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* ───────────── built-in terminal (repo/TerminalPanel.tsx) ───────────── */
+.term-dock {
+  flex: none;
+}
+.term-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+  background: var(--term-bg);
+  min-height: 0;
+}
+.term-drag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  height: 8px;
+  cursor: row-resize;
+  z-index: 3;
+}
+.term-drag:hover {
+  background: linear-gradient(to bottom, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px);
+}
+.term-head {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 12px;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--hairline);
+}
+.term-ic {
+  flex: none;
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+.term-tab {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: normal;
+  max-width: 200px;
+  cursor: pointer;
+}
+.term-tab:hover:not(.on) {
+  background: var(--chrome-hover);
+}
+.term-tab.on {
+  background: var(--paper);
+  color: var(--text-strong);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.term-tab.exited .term-tab-t {
+  color: var(--text-faint);
+}
+.term-tab-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.term-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.term-view {
+  position: absolute;
+  inset: 6px 4px 4px 12px;
+}
+.term-view .xterm {
+  height: 100%;
+}
+.term-view .xterm-viewport {
+  background: var(--term-bg) !important;
+}
+.tb.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* LFS in diffs */
+.diff-msg.lfs {
+  color: var(--text-dim);
+}
+.lfs-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.wt-branch.plain {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
 }

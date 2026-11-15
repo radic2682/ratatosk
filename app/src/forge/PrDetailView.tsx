@@ -97,7 +97,7 @@ export function PrDetailView({
         {error ? (
           <div className="empty-state tall">
             <GitPullRequest size={22} />
-            <b>{t("{pr} 정보를 불러오지 못했습니다", { pr: word })}</b>
+            <b>{t("{pr:을} 불러오지 못했습니다", { pr: word })}</b>
             <span className="dim">{errorLine(error)}</span>
             {error.detail && <Details text={error.detail} />}
             <Button onClick={() => setNonce((n) => n + 1)}>{t("다시 시도")}</Button>

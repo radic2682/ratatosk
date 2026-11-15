@@ -9,6 +9,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+,` | Open settings |
+| `` Ctrl+` `` | Show or hide the terminal |
 | `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |

@@ -86,11 +86,19 @@ export interface Listed<T> {
 
 export interface CheckoutPlan {
   number: number;
+  /** The forge's own ref for the PR head (informational). */
   refspec: string;
+  /** Remote to fetch (existing, or addRemote.name). */
   remote: string;
   addRemote: { name: string; url: string } | null;
+  /** Explicit refspecs for Fetch, e.g. +refs/pull/7/head:refs/remotes/origin/pr/7; empty = the remote's own. */
+  fetchRefspecs: string[];
+  /** remote/… to start the local branch from. */
   remoteBranch: string;
+  /** Suggested local branch name (the source branch). */
   branch: string;
+  /** The source repository route, when the PR ref can't be fetched. */
+  fallback?: { remote: string; addRemote?: { name: string; url: string } | null; remoteBranch: string } | null;
 }
 
 export interface NewPr {

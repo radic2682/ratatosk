@@ -38,3 +38,26 @@ describe("format and t", () => {
     expect(t("사전에 없는 문장")).toBe("사전에 없는 문장");
   });
 });
+
+describe("acronyms read letter by letter", () => {
+  it("has a final sound for every letter A-Z and digit", () => {
+    const names: Record<string, string> = { A: "none", B: "none", C: "none", D: "none", E: "none", F: "none", G: "none", H: "none", I: "none", J: "none", K: "none", L: "rieul", M: "other", N: "other", O: "none", P: "none", Q: "none", R: "rieul", S: "none", T: "none", U: "none", V: "none", W: "none", X: "none", Y: "none", Z: "none" };
+    for (const [c, f] of Object.entries(names)) expect(finalSound(`X${c}`), c).toBe(f);
+    // 영 일 이 삼 사 오 육 칠 팔 구
+    expect([..."0123456789"].map((d) => finalSound(d))).toEqual(["other", "rieul", "none", "other", "none", "none", "other", "rieul", "rieul", "none"]);
+  });
+
+  it("picks natural particles after PR, MR, API, CI and friends", () => {
+    expect(josa("PR", "을")).toBe("PR을");
+    expect(josa("PR", "이")).toBe("PR이");
+    expect(josa("PR", "으로")).toBe("PR로");
+    expect(josa("MR", "을")).toBe("MR을");
+    expect(josa("API", "을")).toBe("API를");
+    expect(josa("CI", "을")).toBe("CI를");
+    expect(josa("URL", "을")).toBe("URL을");
+    expect(josa("HEAD", "으로")).toBe("HEAD로");
+    expect(josa("PR #12", "을")).toBe("PR #12를");
+    expect(josa("Git", "을")).toBe("Git을");
+    expect(josa("GitHub", "으로")).toBe("GitHub으로");
+  });
+});

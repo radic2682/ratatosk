@@ -1,7 +1,7 @@
 // 설정 → 계정: connect and remove forge accounts. Tokens go straight to the backend, which keeps
 // them in the OS credential store; this screen never shows or keeps one after submitting.
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, KeyRound, Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, KeyRound, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { openExternal } from "../app/AppMenu";
 import { t } from "../i18n";
 import { notify } from "../ui/notify";
@@ -28,6 +28,7 @@ function AddAccount({ onDone, onCancel, onOpenUrl }: { onDone: (a: Account) => v
   const base = serverUrl(kind, server);
   const tokenUrl = tokenPageUrl(kind, server);
   const serverBad = server.trim() !== "" && !base;
+  const plainHttp = !!base && base.startsWith("http://");
   const ready = !!base && !!token.trim() && !busy;
 
   const submit = async () => {
@@ -83,8 +84,14 @@ function AddAccount({ onDone, onCancel, onOpenUrl }: { onDone: (a: Account) => v
             onChange={(e) => setServer(e.target.value)}
           />
           <p className={serverBad ? "field-hint bad" : "field-hint"}>
-            {serverBad ? t("https://로 시작하는 주소를 넣으세요.") : kind === "gitea" ? t("직접 운영하는 서버의 주소를 넣으세요.") : t("비워 두면 {host}에 연결합니다. 직접 운영하는 서버라면 주소를 넣으세요.", { host: hostOf(PLACEHOLDER[kind]) })}
+            {serverBad ? t("https://로 시작하는 주소를 넣으세요. 내부망 서버라면 http://도 됩니다.") : kind === "gitea" ? t("직접 운영하는 서버의 주소를 넣으세요.") : t("비워 두면 {host}에 연결합니다. 직접 운영하는 서버라면 주소를 넣으세요.", { host: hostOf(PLACEHOLDER[kind]) })}
           </p>
+          {plainHttp && (
+            <p className="field-warn" role="note">
+              <TriangleAlert size={13} />
+              {t("http 주소라 토큰이 암호화되지 않은 채 내부망을 지나갑니다. 믿을 수 있는 망에서만 쓰세요.")}
+            </p>
+          )}
         </div>
         <label className="field-label" htmlFor="acct-token">
           {t("토큰")}

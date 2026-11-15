@@ -416,3 +416,16 @@
   min-height: 0;
   padding: 12px 0;
 }
+.field-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -6px 0 12px;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.field-warn svg {
+  flex: none;
+  margin-top: 1.5px;
+}

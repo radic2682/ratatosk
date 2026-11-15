@@ -56,11 +56,13 @@ import { Sidebar } from "./Sidebar";
 import type { Side } from "./SideView";
 import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
+import { agentlessTip, useExtras } from "./extras";
 import { useForge } from "../forge/useForge";
 
 // Loaded on demand; prefetched when the browser is idle after a repo opens.
 const loadPalette = () => import("./Palette");
 const loadSide = () => import("./SideView");
+const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const RebaseDialog = lazy(() => import("./RebaseDialog").then((m) => ({ default: m.RebaseDialog })));
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const ShortcutsDialog = lazy(() => loadPalette().then((m) => ({ default: m.ShortcutsDialog })));
@@ -111,6 +113,7 @@ export function RepoView({
   onReconnect,
   onOpenPicker,
   onDisconnected,
+  onOpenRepoTab,
 }: {
   tab: Tab;
   info: RepoInfo;
@@ -123,6 +126,8 @@ export function RepoView({
   onReconnect: () => void;
   onOpenPicker: () => void;
   onDisconnected: (detail: string) => void;
+  /** Opens another repository on this host in a new tab (submodule, worktree). */
+  onOpenRepoTab: (path: string) => void;
 }) {
   const sessionId = tab.sessionId!;
   const target = tab.target ?? "";
@@ -143,7 +148,15 @@ export function RepoView({
   const pullMode: PullMode = ownPull ?? prefs.defaultPull;
   /** The built-in example repo: no server, so nothing that would leave the app. */
   const isExample = !!tab.demo;
+  /** Connected without the server program (sh + git only): some features answer BadRequest. */
+  const agentless = tab.hello?.serverVersion === "agentless";
   const [prune, setPrune] = useState(() => readJson<boolean>(`strata.prune:${repoKey}`, false));
+  // Built-in terminal under the graph: mounted on first open, then only hidden so shells survive.
+  const [term, setTerm] = useState<{ open: boolean; mounted: boolean; nonce: number }>({ open: false, mounted: false, nonce: 0 });
+  const [termH, setTermH] = useState(() => readJson<number>("strata.termH", 240));
+  const toggleTerm = useStable(() => setTerm((s) => ({ open: !s.open, mounted: true, nonce: s.nonce + 1 })));
+  /** Asks the changes panel to open the merge editor on a path (conflict banner). */
+  const [mergeReq, setMergeReq] = useState<{ path: string; nonce: number } | null>(null);
   /** A message for the commit box after Ctrl+Z undid a commit. */
   const [restoreMsg, setRestoreMsg] = useState<{ message: string; nonce: number } | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -154,6 +167,7 @@ export function RepoView({
 
   const changeCount = status ? changedCount(status.staged, status.unstaged) : 0;
   const conflicts = status?.unstaged.filter((f) => f.kind === "conflicted").length ?? 0;
+  const firstTextConflict = status?.unstaged.find((f) => f.kind === "conflicted" && f.added !== null)?.path ?? null;
   const hasWip = changeCount > 0;
   const wipOff = hasWip ? 1 : 0;
   const selectedDisplay = sel.kind === "row" ? sel.index + wipOff : sel.kind === "wip" && hasWip ? 0 : null;
@@ -559,11 +573,26 @@ export function RepoView({
       .then(() => notify(t("{what:을} 복사했습니다", { what })))
       .catch(() => {});
 
+  // Submodules, worktrees and gitflow (sidebar sections and menus).
+  const extras = useExtras({
+    sessionId,
+    api,
+    info,
+    refs,
+    offline,
+    agentless,
+    open,
+    openMenu: (e, items) => menu.open(e, items),
+    openMenuAt: (el, items) => menu.openAt(el, items),
+    copy,
+    onOpenRepoTab,
+  });
+
   // ───────────── interactive rebase ─────────────
 
-  const startRebase = async (onto: string, rows: PlanRow[]): Promise<RpcError | null> => {
+  const startRebase = async (onto: string, rows: PlanRow[], keepMerges = false): Promise<RpcError | null> => {
     let failed: RpcError | null = null;
-    const ok = await run({ type: "rebaseInteractive", onto, steps: planSteps(rows) }, t("커밋 정리를 하지 못했습니다"), {
+    const ok = await run({ type: "rebaseInteractive", onto, steps: planSteps(rows), keepMerges }, t("커밋 정리를 하지 못했습니다"), {
       label: t("커밋 정리"),
       onError: (err) => {
         failed = err;
@@ -663,8 +692,8 @@ export function RepoView({
       {
         label: t("여기서부터 커밋 정리(interactive rebase)…"),
         icon: <ListOrdered size={13} />,
-        disabled: offline || isHead || !headBranch || bare,
-        tip: !headBranch ? t("분리된 HEAD에서는 쓸 수 없습니다") : isHead ? t("HEAD 뒤의 커밋을 고르세요") : undefined,
+        disabled: offline || isHead || !headBranch || bare || agentless,
+        tip: agentless ? agentlessTip() : !headBranch ? t("분리된 HEAD에서는 쓸 수 없습니다") : isHead ? t("HEAD 뒤의 커밋을 고르세요") : undefined,
         onSelect: () => openRebase(row.sha, row.short),
       },
       { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" }) },
@@ -729,7 +758,8 @@ export function RepoView({
           {
             label: t("여기서부터 커밋 정리(interactive rebase)…"),
             icon: <ListOrdered size={13} />,
-            disabled: offline || isCur || !headBranch || bare,
+            disabled: offline || isCur || !headBranch || bare || agentless,
+            tip: agentless ? agentlessTip() : undefined,
             onSelect: () => openRebase(b.name, b.name),
           },
           { kind: "sep" },
@@ -840,6 +870,9 @@ export function RepoView({
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
       { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
       { kind: "sep" },
+      { kind: "header", label: "Gitflow" },
+      ...extras.flowItems(),
+      { kind: "sep" },
       { label: t("명령 찾기"), kbd: "Ctrl P", onSelect: () => open((c) => <CommandPalette actions={actions} onClose={c} />) },
       { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
     ]),
@@ -939,6 +972,13 @@ export function RepoView({
       // Escape honours defaultPrevented (overlays stop their own Esc).
       if (e.isComposing) return;
       const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && e.key === "`") {
+        e.preventDefault();
+        toggleTerm();
+        return;
+      }
+      // Keys typed into the terminal belong to the shell.
+      if (e.target instanceof Element && e.target.closest(".term-panel")) return;
       if ((e.ctrlKey || e.metaKey) && (k === "k" || k === "f")) {
         e.preventDefault();
         searchRef.current?.focus();
@@ -991,6 +1031,8 @@ export function RepoView({
       if (box) rowMenu({ clientX: box.left + 420, clientY: box.top + 160 }, wipOff + 1);
     }
     if (isDemo("stashview") && refs.stashes[0]) setSel({ kind: "stash", stash: refs.stashes[0] });
+    if (isDemo("terminal")) setTerm({ open: true, mounted: true, nonce: 1 });
+    if (isDemo("mergeeditor") && firstTextConflict) setMergeReq({ path: firstTextConflict, nonce: 1 });
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const busyOp = api.busy ? (api.busy.label.toLowerCase() as "fetch" | "pull" | "push") : null;
@@ -1042,6 +1084,7 @@ export function RepoView({
         onClearFilter={clearFilter}
         forgeSection={forgeUi.section}
         offline={offline}
+        extraSections={extras.sections}
       />
       <Splitter
         className="side-split"
@@ -1060,7 +1103,7 @@ export function RepoView({
       <div className="work">
         {titlebar}
         <div className="panes split">
-          <div className="pane graph-pane" ref={paneRef}>
+          <div className="pane graph-pane" ref={paneRef} style={term.open ? { ["--term-h" as string]: `${termH}px` } : undefined}>
             <Toolbar
               width={paneW}
               refs={refs}
@@ -1082,6 +1125,8 @@ export function RepoView({
               onNewBranch={() => newBranch(null)}
               onStash={openStashDialog}
               onPop={() => refs?.stashes[0] && void stashRun("pop", refs.stashes[0])}
+              termOpen={term.open}
+              onTerminal={toggleTerm}
               undo={undoBtn}
               redo={redoBtn}
               search={
@@ -1099,7 +1144,15 @@ export function RepoView({
               }
             />
             {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
-            {status?.operation && <OpBanner operation={status.operation} conflicts={conflicts} busy={offline || !!api.busy} onAction={opAction} />}
+            {status?.operation && (
+              <OpBanner
+                operation={status.operation}
+                conflicts={conflicts}
+                busy={offline || !!api.busy}
+                onAction={opAction}
+                onMergeEditor={firstTextConflict && !agentless && !bare ? () => { setSel({ kind: "wip" }); setMergeReq({ path: firstTextConflict, nonce: Date.now() }); } : undefined}
+              />
+            )}
             <Graph
               total={api.total ?? 0}
               hasWip={hasWip}
@@ -1133,6 +1186,27 @@ export function RepoView({
               compact={paneW < 640}
               offline={offline}
             />
+            {term.mounted && target && (
+              <div className="term-dock" hidden={!term.open}>
+                <Suspense fallback={null}>
+                  <TerminalPanel
+                    target={target}
+                    cwd={info.root}
+                    hostLabel={isExample ? t("예제") : (tab.hostLabel ?? target)}
+                    theme={theme}
+                    height={termH}
+                    focusNonce={term.nonce}
+                    onHeight={(h) => {
+                      const max = Math.max(160, (paneRef.current?.clientHeight ?? 600) - 160);
+                      const v = Math.round(Math.max(120, Math.min(max, h)));
+                      setTermH(v);
+                      writeJson("strata.termH", v);
+                    }}
+                    onHide={() => setTerm((s) => ({ ...s, open: false }))}
+                  />
+                </Suspense>
+              </div>
+            )}
             <Suspense fallback={null}>
             {side?.kind === "history" && <HistoryView sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "blame" && <BlameView sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
@@ -1192,7 +1266,7 @@ export function RepoView({
                   </div>
                 </div>
               ) : (
-                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} />
+                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} openMerge={mergeReq} />
               )}
             </DiffHost.Provider>
           </div>

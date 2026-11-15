@@ -4,7 +4,7 @@ import { bridge, call, DEMO_REPO, DEMO_TARGET, isDemoTarget, toRpcError, type Ho
 import { onAppRequest, type SettingsSection } from "./app/appEvents";
 import { RestoreScreen } from "./app/RestoreScreen";
 import { TourHost } from "./app/Tour";
-import { usePrefs } from "./core/prefs";
+import { modeFor, usePrefs } from "./core/prefs";
 import { loadSession, saveSession, sessionOf, type SavedSession } from "./core/session";
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
 import { ConnectScreen } from "./app/ConnectScreen";
@@ -131,7 +131,7 @@ export default function App() {
       pendingConnects.current.push(tabId);
       patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
       try {
-        const res = await bridge.connect(target);
+        const res = await bridge.connect(target, isDemoTarget(target) ? undefined : modeFor(target));
         if (!live()) {
           void bridge.disconnect(res.sessionId).catch(() => {});
           return;
@@ -160,7 +160,9 @@ export default function App() {
       } catch (e) {
         if (attempt.current.get(tabId) !== n) return;
         const err = toRpcError(e);
-        patch(tabId, (t) => ({ conn: t.phase === "repo" ? "closed" : "idle", error: err.code === "cancelled" ? undefined : err.message, connDetail: t.phase === "repo" ? err.message : null }));
+        // Cancelling an ssh prompt cancels the connect: no error to show (the backend says so in words).
+        const cancelled = err.code === "cancelled" || /^(연결을 취소했습니다|Connection cancelled)\.?$/.test(err.message.trim()); // i18n-ignore
+        patch(tabId, (t) => ({ conn: t.phase === "repo" ? "closed" : "idle", error: cancelled ? undefined : err.message, connDetail: t.phase === "repo" ? err.message : null }));
       } finally {
         pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
       }
@@ -281,6 +283,8 @@ export default function App() {
         return;
       }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      // Ctrl+W, Ctrl+T … typed into the built-in terminal belong to the shell.
+      if (e.target instanceof Element && e.target.closest(".term-panel") && e.key !== "Tab") return;
       const k = e.key.toLowerCase();
       // 화면 크기: Ctrl + = / - / 0 (also the numpad keys).
       if (k === "=" || k === "+" || k === "-" || k === "_" || k === "0") {
@@ -321,6 +325,7 @@ export default function App() {
     const first = tabsRef.current[0].id;
     const repoDemos: Record<string, string> = {
       merge: "~/projects/firmware",
+      mergeeditor: "~/projects/firmware",
       detached: "/srv/git/infra",
       empty: "~/projects/empty-repo",
       wide: "~/projects/octopus",
@@ -383,6 +388,11 @@ export default function App() {
               onReconnect={() => t.target && connect(t.id, t.target, t.info?.root)}
               onOpenPicker={() => patch(t.id, { phase: "picker", pickerPath: t.info ? parentDir(t.info.root) : undefined })}
               onDisconnected={(detail) => patch(t.id, (x) => (x.conn === "closed" ? {} : { conn: "closed", connDetail: detail }))}
+              onOpenRepoTab={(path) => {
+                if (!t.target) return;
+                const id = addTab();
+                void connect(id, t.target, path);
+              }}
             />
           );
         } else {

@@ -65,7 +65,7 @@ describe("commit box", () => {
     const input = host.querySelector<HTMLInputElement>('input[aria-label="커밋 메시지"]')!;
     type(input, "한글 커밋");
     ctrlEnter(input, false);
-    expect(run).toHaveBeenCalledWith({ type: "commit", message: "한글 커밋", amend: false, signOff: false, noVerify: false }, expect.any(String));
+    expect(run).toHaveBeenCalledWith({ type: "commit", message: "한글 커밋", amend: false, signOff: false, noVerify: false, sign: null }, expect.any(String));
   });
 
   it("keeps the typed message as a draft across remounts", () => {

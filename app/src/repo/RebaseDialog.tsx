@@ -1,13 +1,13 @@
 // 커밋 정리 (interactive rebase): reorder, reword, squash, fixup or drop the commits of
 // RebasePlan, then run RebaseInteractive. Conflicts hand over to the operation banner.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, GripVertical, ListOrdered, RotateCw } from "lucide-react";
+import { CircleAlert, GitMerge, GripVertical, ListOrdered, RotateCw } from "lucide-react";
 import { call, toRpcError } from "../bridge";
-import { planIssues, planResultCount, type PlanRow } from "../core/rebase";
+import { canMove, planIssues, planResultCount, planRows, type PlanRow } from "../core/rebase";
 import { relTime } from "../core/time";
 import { t } from "../i18n";
 import type { RebaseAction, RpcError } from "../protocol";
-import { Button, Details, Modal, Spinner } from "../ui/primitives";
+import { Button, Checkbox, Details, Modal, Spinner } from "../ui/primitives";
 import { Select, type SelectOption } from "../ui/Select";
 import { cx } from "../ui/util";
 
@@ -23,7 +23,7 @@ export function RebaseDialog({
   onto: string;
   ontoLabel: string;
   /** Runs the rebase (RepoView's run with progress); resolves with the error, or null on success. */
-  start: (onto: string, steps: PlanRow[]) => Promise<RpcError | null>;
+  start: (onto: string, steps: PlanRow[], keepMerges: boolean) => Promise<RpcError | null>;
   onClose: () => void;
 }) {
   const [rows, setRows] = useState<PlanRow[] | null>(null);
@@ -33,23 +33,25 @@ export function RebaseDialog({
   const [running, setRunning] = useState(false);
   const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
   const [nonce, setNonce] = useState(0);
+  /** --rebase-merges: merge commits stay as fixed rows; commits move only within their segment. */
+  const [keepMerges, setKeepMerges] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
     setRows(null);
     setLoadError(null);
-    call(sessionId, { type: "rebasePlan", onto }, "rebasePlan")
+    call(sessionId, { type: "rebasePlan", onto, keepMerges }, "rebasePlan")
       .then((p) => {
         if (!alive) return;
         setBranch(p.branch);
-        setRows(p.commits.map((c) => ({ ...c, action: "pick" as RebaseAction, message: "" })));
+        setRows(keepMerges ? planRows(p.commits, p.lines) : p.commits.map((c) => ({ ...c, action: "pick" as RebaseAction, message: "" })));
       })
       .catch((e) => alive && setLoadError(toRpcError(e)));
     return () => {
       alive = false;
     };
-  }, [sessionId, onto, nonce]);
+  }, [sessionId, onto, nonce, keepMerges]);
 
   const actions: SelectOption<RebaseAction>[] = [
     { value: "pick", label: t("그대로 두기"), hint: "pick" },
@@ -64,7 +66,7 @@ export function RebaseDialog({
     setRows((rs) => rs && rs.map((r, k) => (k === i ? { ...r, ...patch, message: patch.action && patch.action !== r.action && patch.action === "reword" && !r.message ? r.summary : patch.message ?? r.message } : r)));
   const move = (from: number, to: number) =>
     setRows((rs) => {
-      if (!rs || to < 0 || to >= rs.length || from === to) return rs;
+      if (!rs || !canMove(rs, from, to)) return rs;
       const next = rs.slice();
       const [it] = next.splice(from, 1);
       next.splice(to, 0, it);
@@ -75,7 +77,7 @@ export function RebaseDialog({
     if (!rows || issues.length || running) return;
     setRunning(true);
     setRunError(null);
-    const err = await start(onto, rows);
+    const err = await start(onto, rows, keepMerges);
     setRunning(false);
     if (!err) onClose();
     else setRunError(err);
@@ -111,6 +113,10 @@ export function RebaseDialog({
       <p className="dialog-text">
         {t("{branch}의 커밋을 {onto} 위에 다시 쌓습니다. 위에서부터 차례로 적용하고, 커밋 SHA가 바뀝니다.", { branch: branch || "HEAD", onto: ontoLabel })}
       </p>
+      <div className="rb-opts">
+        <Checkbox checked={keepMerges} onChange={setKeepMerges} disabled={running} label={t("Merge 커밋 유지")} />
+        <span className="field-hint">{t("Merge 커밋을 그대로 다시 만듭니다. 커밋은 같은 구간 안에서만 옮길 수 있습니다.")}</span>
+      </div>
       {loadError ? (
         <div className="alert error slim" role="alert">
           <CircleAlert size={15} />
@@ -119,8 +125,10 @@ export function RebaseDialog({
             <span className="dim">
               {/detached/i.test(loadError.message)
                 ? t("분리된 HEAD에서는 쓸 수 없습니다. 먼저 브랜치로 전환하세요.")
-                : /merge/i.test(loadError.message)
-                  ? t("범위에 Merge 커밋이 있어 정리할 수 없습니다.")
+                : /merge/i.test(loadError.message) && !keepMerges
+                  ? t("범위에 Merge 커밋이 있습니다. Merge 커밋 유지를 켜고 다시 시도하세요.")
+                  : /clean|work tree|uncommitted|changes/i.test(loadError.message)
+                  ? t("작업 중인 변경이 있으면 Merge 커밋을 유지할 수 없습니다. 먼저 커밋하거나 Stash하세요.")
                   : t("잠시 뒤 다시 시도하세요.")}
             </span>
             <Details text={loadError.message} />
@@ -139,11 +147,29 @@ export function RebaseDialog({
         <div className="rb-list" ref={listRef} role="list" aria-label={t("커밋 순서")}>
           {rows.map((r, i) => {
             const meld = r.action === "squash" || r.action === "fixup";
+            // A new segment starts after a merge or a label/reset line: draw a separator.
+            const newSeg = keepMerges && i > 0 && r.segment !== rows[i - 1].segment;
+            if (r.merge)
+              return (
+                <div key={r.sha} role="listitem" className={cx("rb-row merge", newSeg && "seg")}>
+                  <div className="rb-line">
+                    <span className="rb-grip fixed" aria-hidden="true">
+                      <GitMerge size={13} />
+                    </span>
+                    <span className="rb-fixed">{t("그대로 다시 Merge")}</span>
+                    <span className="rb-sha mono">{r.short}</span>
+                    <span className="rb-sum">{r.summary}</span>
+                    <span className="rb-meta">
+                      {r.author} · {relTime(r.time)}
+                    </span>
+                  </div>
+                </div>
+              );
             return (
               <div
                 key={r.sha}
                 role="listitem"
-                className={cx("rb-row", r.action, drag?.over === i && drag.from !== i && (drag.from < i ? "drop-after" : "drop-before"), drag?.from === i && "dragging")}
+                className={cx("rb-row", r.action, newSeg && "seg", drag?.over === i && drag.from !== i && canMove(rows, drag.from, i) && (drag.from < i ? "drop-after" : "drop-before"), drag?.from === i && "dragging")}
                 draggable={!running}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = "move";

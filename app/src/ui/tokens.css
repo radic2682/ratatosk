@@ -92,6 +92,19 @@
   --del-fg: #a50e0e;
   --flash: #c9f0d8;
   --hunk-bg: #f2f7fd;
+  /* built-in terminal (xterm.js reads these): ANSI 0-7, bright = same hue */
+  --term-bg: #ffffff;
+  --term-fg: #1f1f1f;
+  --term-cursor: #1f7ae0;
+  --term-sel: rgb(31 122 224 / 22%);
+  --term-black: #3f3f3f;
+  --term-red: #c4291c;
+  --term-green: #1d7f45;
+  --term-yellow: #9a6700;
+  --term-blue: #1f6fd1;
+  --term-magenta: #8a3fc7;
+  --term-cyan: #127a87;
+  --term-white: #8a8a8a;
   --toast-bg: rgb(20 20 20 / 90%);
   --toast-fg: #f4f4f4;
   --toast-dim: #c4c4c4;
@@ -197,6 +210,18 @@
   --del-fg: #ffadb3;
   --flash: rgb(95 201 139 / 30%);
   --hunk-bg: #3e4247;
+  --term-bg: #1f2023;
+  --term-fg: #e6e6e6;
+  --term-cursor: #6cb4ff;
+  --term-sel: rgb(108 180 255 / 28%);
+  --term-black: #5c5f66;
+  --term-red: #ff7b72;
+  --term-green: #7ee2a8;
+  --term-yellow: #f2cc60;
+  --term-blue: #79b8ff;
+  --term-magenta: #d2a8ff;
+  --term-cyan: #76e3ea;
+  --term-white: #e6e6e6;
   --toast-bg: rgb(16 16 16 / 94%);
   --tooltip-bg: #f0f0f0;
   --tooltip-fg: #1a1a1a;

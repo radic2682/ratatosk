@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useScrollFade } from "../ui/useScrollFade";
-import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, History, Maximize2, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
+
+const MergeEditor = lazy(() => import("./MergeEditor").then((m) => ({ default: m.MergeEditor })));
+import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, History, Lock, LockOpen, Maximize2, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
-import type { FileChange, FileDiff, Hunk, RpcError } from "../protocol";
+import type { FileChange, FileDiff, Hunk, LfsLockInfo, Request, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
 import { ignoreOptions, parseTemplate, recentAuthors, splitMessage, withCoAuthors, type Person } from "../core/commit";
 import { getPrefs } from "../core/prefs";
 import { coversHunk } from "../core/lines";
-import { readDraft, writeDraft } from "../core/storage";
+import { readDraft, readJson, writeDraft, writeJson } from "../core/storage";
+import { Select } from "../ui/Select";
 import { splitPath } from "../core/text";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
@@ -43,6 +46,7 @@ export function ChangesPanel({
   onHistory,
   onBlame,
   restoreMessage,
+  openMerge,
 }: {
   api: RepoApi;
   sessionId: string;
@@ -52,6 +56,8 @@ export function ChangesPanel({
   onBlame: (path: string) => void;
   /** Set after Ctrl+Z undid a commit: its message goes back into an empty box. */
   restoreMessage?: { message: string; nonce: number } | null;
+  /** Set by the conflict banner: open the merge editor on this path. */
+  openMerge?: { path: string; nonce: number } | null;
 }) {
   const { status, flash } = api;
   const [sel, setSel] = useState<Sel>(null);
@@ -70,6 +76,13 @@ export function ChangesPanel({
   const [amend, setAmend] = useState(false);
   const [signOff, setSignOff] = useState(() => getPrefs().signOff);
   const [noVerify, setNoVerify] = useState(false);
+  // 서명: null = the repo's commit.gpgSign, remembered per repo.
+  const signKey = `strata.sign:${draftKey}`;
+  const [sign, setSignState] = useState<boolean | null>(() => readJson<boolean | null>(signKey, null));
+  const setSign = (v: boolean | null) => {
+    setSignState(v);
+    writeJson(signKey, v);
+  };
   const [coAuthors, setCoAuthors] = useState<Person[]>([]);
   const [showOpts, setShowOpts] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -80,6 +93,21 @@ export function ChangesPanel({
   const diffSeq = useRef(0);
   const menu = useMenu();
   const templateTried = useRef(false);
+  /** Connected without the server program: no merge editor, no LFS commands. */
+  const agentless = api.info.watchMode.includes("agentless");
+  const [mergePath, setMergePath] = useState<string | null>(null);
+  // LFS locks, for the file menu; null when the repo has no LFS server (or LFS at all).
+  const [locks, setLocks] = useState<LfsLockInfo[] | null>(null);
+  const loadLocks = useCallback(() => {
+    if (!api.info.lfs || agentless) return;
+    call(sessionId, { type: "lfsLocks" }, "lfsLocks")
+      .then((r) => setLocks(r.locks))
+      .catch(() => setLocks(null));
+  }, [sessionId, api.info.lfs, agentless]);
+  useEffect(() => loadLocks(), [loadLocks, api.gen]);
+  useEffect(() => {
+    if (openMerge) setMergePath(openMerge.path);
+  }, [openMerge]);
 
   const unstaged = status?.unstaged ?? [];
   const staged = status?.staged ?? [];
@@ -282,7 +310,7 @@ export function ChangesPanel({
     setCommitting(true);
     const base = desc.trim() ? `${summary.trim()}\n\n${desc.trim()}` : summary.trim();
     const message = withCoAuthors(base, coAuthors);
-    const ok = await api.run({ type: "commit", message, amend, signOff, noVerify }, t("커밋하지 못했습니다"));
+    const ok = await api.run({ type: "commit", message, amend, signOff, noVerify, sign }, t("커밋하지 못했습니다"));
     setCommitting(false);
     if (ok) {
       setSummary("");
@@ -333,6 +361,14 @@ export function ChangesPanel({
     }
     if (f.kind === "conflicted") {
       items.push({ kind: "sep" });
+      if (f.added !== null)
+        items.push({
+          label: t("병합 편집기에서 풀기…"),
+          icon: <GitMerge size={13} />,
+          disabled: agentless,
+          tip: agentless ? t("설치 없이 연결한 서버에서는 쓸 수 없습니다") : undefined,
+          onSelect: () => setMergePath(f.path),
+        });
       items.push({ label: t("우리 것으로 해결"), onSelect: () => void resolve(f.path, "ours") });
       items.push({ label: t("상대 것으로 해결"), onSelect: () => void resolve(f.path, "theirs") });
     }
@@ -351,9 +387,27 @@ export function ChangesPanel({
       items.push({ kind: "sep" });
       for (const pat of ignoreOptions(f.path)) items.push({ label: t("{pattern} 무시", { pattern: pat }), icon: <EyeOff size={13} />, onSelect: () => void api.run({ type: "ignore", pattern: pat }, t("무시 목록에 넣지 못했습니다")) });
     }
+    if (f.lfs && locks) {
+      const lock = locks.find((l) => l.path === f.path);
+      items.push({ kind: "sep" });
+      if (!lock) items.push({ label: t("LFS 잠그기"), icon: <Lock size={13} />, tip: t("다른 사람이 이 파일을 Push하지 못하게 잠급니다"), onSelect: () => void lfsRun({ type: "lfsLock", path: f.path }, t("잠그지 못했습니다")) });
+      else if (lock.ours !== false) items.push({ label: t("LFS 잠금 풀기"), icon: <LockOpen size={13} />, onSelect: () => void lfsRun({ type: "lfsUnlock", path: f.path, force: false }, t("잠금을 풀지 못했습니다")) });
+      else
+        items.push({
+          label: t("{owner}의 잠금 강제로 풀기", { owner: lock.owner ?? t("다른 사람") }),
+          icon: <LockOpen size={13} />,
+          danger: true,
+          tip: t("관리자만 할 수 있습니다"),
+          onSelect: () => void lfsRun({ type: "lfsUnlock", path: f.path, force: true }, t("잠금을 풀지 못했습니다")),
+        });
+    }
     items.push({ kind: "sep" });
     items.push({ label: t("경로 복사"), icon: <Copy size={13} />, onSelect: () => void navigator.clipboard.writeText(f.path).catch(() => {}) });
     menu.open(e, items);
+  };
+
+  const lfsRun = async (req: Request, fail: string) => {
+    if (await api.run(req, fail)) loadLocks();
   };
 
   const resolve = (path: string, side: "ours" | "theirs") =>
@@ -389,6 +443,11 @@ export function ChangesPanel({
               </IconButton>
             ) : f.kind === "conflicted" ? (
               <>
+                {f.added !== null && !agentless && (
+                  <IconButton tip={t("병합 편집기에서 풀기")} className="sm" disabled={offline} onClick={() => setMergePath(f.path)}>
+                    <GitMerge size={14} />
+                  </IconButton>
+                )}
                 <button type="button" className="mini-btn" disabled={offline} onClick={() => resolve(f.path, "ours")} data-tip={t("우리 쪽 내용으로 해결하고 스테이징")}>
                   {t("우리 것")}
                 </button>
@@ -542,6 +601,21 @@ export function ChangesPanel({
           <div className="commit-opts">
             <Checkbox checked={signOff} onChange={setSignOff} label={t("Signed-off-by 붙이기")} disabled={offline} />
             <Checkbox checked={noVerify} onChange={setNoVerify} label={t("훅 건너뛰기")} disabled={offline} />
+            <span className="commit-sign">
+              {t("서명")}
+              <Select<"repo" | "on" | "off">
+                label={t("서명")}
+                className="sm"
+                value={sign === null ? "repo" : sign ? "on" : "off"}
+                options={[
+                  { value: "repo", label: t("저장소 설정대로"), hint: t("git 설정 commit.gpgSign을 따릅니다") },
+                  { value: "on", label: t("켜기") },
+                  { value: "off", label: t("끄기") },
+                ]}
+                onChange={(v) => setSign(v === "repo" ? null : v === "on")}
+                disabled={offline}
+              />
+            </span>
           </div>
         )}
         <div className="crow">
@@ -549,7 +623,7 @@ export function ChangesPanel({
           <IconButton tip={t("공동 작성자 추가")} className="sm" disabled={offline} onClick={(e) => pickCoAuthor(e.currentTarget)}>
             <UserPlus size={14} />
           </IconButton>
-          <IconButton tip={t("커밋 옵션")} className="sm" active={showOpts || signOff || noVerify} aria-pressed={showOpts} onClick={() => setShowOpts(!showOpts)}>
+          <IconButton tip={t("커밋 옵션")} className="sm" active={showOpts || signOff || noVerify || sign !== null} aria-pressed={showOpts} onClick={() => setShowOpts(!showOpts)}>
             <Settings2 size={14} />
           </IconButton>
           <span className={cx("cnt mono", len > 72 && "over")} data-tip={t("첫 줄은 72자 안쪽이 읽기 좋습니다")}>
@@ -598,6 +672,11 @@ export function ChangesPanel({
           }
           onClose={() => setConfirmHunk(null)}
         />
+      )}
+      {mergePath && (
+        <Suspense fallback={null}>
+          <MergeEditor sessionId={sessionId} path={mergePath} onSave={(content) => api.run({ type: "writeFile", path: mergePath, contentBase64: content, stage: true }, t("병합 결과를 저장하지 못했습니다"))} onClose={() => setMergePath(null)} />
+        </Suspense>
       )}
       {menu.node}
     </div>

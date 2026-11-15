@@ -1,6 +1,7 @@
 // App preferences that have no home module of their own (theme, language, zoom, profile photos
 // and auto-fetch keep their existing keys). Stored per machine in localStorage, never secrets.
 import { useSyncExternalStore } from "react";
+import type { ConnectMode } from "../bridge/types";
 import type { PullMode } from "../protocol";
 import { readJson, writeJson } from "./storage";
 
@@ -16,6 +17,10 @@ export interface Prefs {
   showSha: boolean;
   /** Commit box starts with Signed-off-by ticked. */
   signOff: boolean;
+  /** How to connect to hosts without a mode of their own (connect screen host menu). */
+  connectMode: ConnectMode;
+  /** Per ssh target: auto (try the agent, fall back), agent, or agentless (never upload). */
+  hostModes: Record<string, ConnectMode>;
 }
 
 export const PREFS_KEY = "strata.prefs";
@@ -26,8 +31,11 @@ export const DEFAULT_PREFS: Prefs = {
   dateFormat: "relative",
   showSha: true,
   signOff: false,
+  connectMode: "auto",
+  hostModes: {},
 };
 
+const MODES: ConnectMode[] = ["auto", "agent", "agentless"];
 const PULL_MODES: PullMode[] = ["default", "fastForwardOnly", "merge", "rebase"];
 
 /** Keeps only known keys with valid values, so a hand-edited or old entry can't break the app. */
@@ -40,6 +48,10 @@ export function sanitizePrefs(raw: unknown): Prefs {
     dateFormat: o.dateFormat === "absolute" ? "absolute" : "relative",
     showSha: bool("showSha"),
     signOff: bool("signOff"),
+    connectMode: MODES.includes(o.connectMode as ConnectMode) ? (o.connectMode as ConnectMode) : "auto",
+    hostModes: Object.fromEntries(
+      Object.entries(o.hostModes && typeof o.hostModes === "object" ? (o.hostModes as Record<string, unknown>) : {}).filter(([, v]) => MODES.includes(v as ConnectMode)),
+    ) as Record<string, ConnectMode>,
   };
 }
 
@@ -64,4 +76,14 @@ export function subscribePrefs(fn: () => void) {
 
 export function usePrefs(): Prefs {
   return useSyncExternalStore(subscribePrefs, getPrefs, getPrefs);
+}
+
+/** Connection mode for an ssh target: its own choice, else the default. */
+export const modeFor = (target: string): ConnectMode => current.hostModes[target] ?? current.connectMode;
+
+export function setHostMode(target: string, mode: ConnectMode | null) {
+  const next = { ...current.hostModes };
+  if (mode === null) delete next[target];
+  else next[target] = mode;
+  setPref("hostModes", next);
 }

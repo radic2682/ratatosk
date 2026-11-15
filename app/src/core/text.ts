@@ -59,3 +59,15 @@ export function reflow(body: string): string {
     })
     .join("\n\n");
 }
+
+/** 1234567 → "1.2 MB" (binary units, one decimal under 10). */
+export function fmtBytes(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}

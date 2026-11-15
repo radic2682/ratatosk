@@ -41,8 +41,8 @@ export interface Busy {
   clientId: string;
 }
 
-const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "rebaseInteractive", "clone", "pushTag", "deleteRemoteBranch"]);
-const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore"]);
+const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "rebaseInteractive", "clone", "pushTag", "deleteRemoteBranch", "submoduleUpdate", "worktreeAdd", "flowFinish"]);
+const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore", "writeFile"]);
 
 /** Wraps an async refresh so calls during a run collapse into one trailing run. */
 function useCoalesced(fn: () => Promise<void>): () => Promise<void> {

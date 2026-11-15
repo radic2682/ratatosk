@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import type { FileChange } from "../protocol";
-import { BADGE, kindLabel } from "../core/changes";
+import { BADGE, kindLabel, submoduleLabel } from "../core/changes";
 import { splitPath } from "../core/text";
 import { t } from "../i18n";
 import { cx } from "../ui/util";
+
 
 export function FileRow({
   f,
@@ -66,6 +67,16 @@ export function FileRow({
         <span className="p">{dir}</span>
         <span className="n">{name}</span>
       </span>
+      {f.submodule && (
+        <span className={cx("ftag", "sm-" + f.submodule)} data-tip={submoduleLabel(f.submodule)}>
+          {t("하위 모듈")}
+        </span>
+      )}
+      {f.lfs && (
+        <span className="ftag" data-tip={t("Git LFS로 관리하는 파일입니다")}>
+          LFS
+        </span>
+      )}
       <span className="pm mono">
         {f.added === null ? (
           <span className="bin">{t("바이너리")}</span>

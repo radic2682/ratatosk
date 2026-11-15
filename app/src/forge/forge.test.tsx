@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown, parseBlocks, parseInline, safeUrl } from "./Markdown";
-import { defaultBase, localBranchName, pickRemote, serverUrl, splitUpstream, tokenPageUrl, unconnected } from "./util";
+import { checkoutStart, defaultBase, localBranchName, pickRemote, serverUrl, splitUpstream, tokenPageUrl, unconnected } from "./util";
 import type { RemoteForge } from "./api";
 
 describe("markdown", () => {
@@ -59,6 +59,9 @@ describe("forge helpers", () => {
     expect(serverUrl("gitlab", "git.example.com/gitlab/")).toBe("https://git.example.com/gitlab");
     expect(serverUrl("gitea", "http://git.example.com")).toBeNull();
     expect(serverUrl("gitea", "http://localhost:3000")).toBe("http://localhost:3000");
+    for (const lan of ["http://10.0.0.5:3000", "http://172.20.1.1", "http://192.168.0.13:30143", "http://forge.local"]) expect(serverUrl("gitea", lan)).toBe(lan);
+    expect(serverUrl("gitea", "http://172.32.0.1")).toBeNull();
+    expect(serverUrl("gitea", "http://192.169.1.1")).toBeNull();
     expect(serverUrl("gitlab", "https://git.example.com/api/v4")).toBe("https://git.example.com");
     expect(tokenPageUrl("github", "")).toBe("https://github.com/settings/tokens/new?description=Strata&scopes=repo");
     expect(tokenPageUrl("gitlab", "https://git.example.com")).toBe("https://git.example.com/-/user_settings/personal_access_tokens?name=Strata&scopes=api");
@@ -77,5 +80,29 @@ describe("forge helpers", () => {
     expect(splitUpstream(null, ["origin"])).toBeNull();
     expect(defaultBase(["dev", "master", "topic"], "topic")).toBe("master");
     expect(defaultBase(["topic"], "topic")).toBeNull();
+  });
+});
+
+describe("PR checkout through the PR refspec", () => {
+  it("starts the local branch from the fetched commit id, not origin/pr/N (no bogus upstream)", async () => {
+    const { createMockForge } = await import("../bridge/mock/forge");
+    const { MockRepo } = await import("../bridge/mock/repo");
+    const forge = createMockForge();
+    await forge.addAccount("gitea", "https://git.example.com", "token", []);
+    const url = "git@git.example.com:team/strata.git";
+    const prs = await forge.listPrs(url, "open");
+    const n = prs.items[0].number;
+    const plan = await forge.checkoutPr(url, n, [{ name: "origin", url }]);
+    expect(plan.fetchRefspecs).toEqual([`+refs/pull/${n}/head:refs/remotes/origin/pr/${n}`]);
+    expect(plan.remoteBranch).toBe(`origin/pr/${n}`);
+    // What the hook does: fetch with the refspecs, read Refs, start from the sha.
+    const repo = new MockRepo("/home/dev/projects/strata", "medium");
+    repo.fetch(plan.remote, false, plan.fetchRefspecs);
+    const start = checkoutStart(plan.remoteBranch, repo.refs().remotes);
+    expect(start).toMatch(/^[0-9a-f]{40}$/);
+    expect(localBranchName(`pr/${n}`, n, ["main"])).toBe(`pr/${n}`);
+  });
+  it("finds no start when the ref wasn't fetched", () => {
+    expect(checkoutStart("origin/pr/9", [{ name: "origin", branches: [{ name: "origin/main", sha: "a".repeat(40) }] }])).toBeNull();
   });
 });

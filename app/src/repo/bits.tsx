@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Timer, X, ZoomIn } from "lucide-react";
+import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Terminal, Timer, X, ZoomIn } from "lucide-react";
 import { splitDetails } from "../core/text";
 import { Button, Checkbox, ErrorDialog, Modal, Spinner } from "../ui/primitives";
 import { fmtNum } from "../core/time";
@@ -84,12 +84,20 @@ export function StatusBar({
   compact: boolean;
 }) {
   const poll = watchMode !== "inotify";
+  const agentless = version === "agentless";
   return (
     <div className="floatbar" role="status">
-      <span className="it ok" data-tip={t("서버에서 도는 strata 버전")}>
-        <ShieldCheck size={14} />
-        {compact ? version : `strata serve ${version}`}
-      </span>
+      {agentless ? (
+        <span className="it" data-tip={t("서버에 아무것도 올리지 않고 sh와 git만으로 연결했습니다. 일부 기능은 쓸 수 없습니다.")}>
+          <Terminal size={14} />
+          {t("설치 없이 연결됨")}
+        </span>
+      ) : (
+        <span className="it ok" data-tip={t("서버에서 도는 strata 버전")}>
+          <ShieldCheck size={14} />
+          {compact ? version : `strata serve ${version}`}
+        </span>
+      )}
       <span className="vsep" />
       {offline ? (
         <span className="it warn">
@@ -97,7 +105,7 @@ export function StatusBar({
           {t("연결 끊김")}
         </span>
       ) : (
-        <span className={cx("it", poll && "warn")} data-tip={poll ? t("inotify를 쓸 수 없어 몇 초마다 확인합니다") : t("inotify로 파일 변경을 바로 받습니다")}>
+        <span className={cx("it", poll && "warn")} data-tip={agentless ? t("설치 없이 연결하면 몇 초마다 확인합니다") : poll ? t("inotify를 쓸 수 없어 몇 초마다 확인합니다") : t("inotify로 파일 변경을 바로 받습니다")}>
           {poll ? <EyeOff size={14} /> : <Eye size={14} />}
           {poll ? t("주기 확인 중") : t("파일 감시 중")}
         </span>

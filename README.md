@@ -91,6 +91,15 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 <p align="center">
   <img src="design/screens/tour-light.png" width="720" alt="The first-run tour pointing at a branch chip in the example repository">
 </p>
+<p align="center">
+  <img src="design/screens/merge-editor-light.png" width="720" alt="The three-way merge editor: base, ours and theirs above, the result with a choice per conflict below">
+</p>
+<p align="center">
+  <img src="design/screens/terminal-light.png" width="720" alt="The built-in terminal docked under the commit graph, in the repository folder on the server">
+</p>
+<p align="center">
+  <img src="design/screens/pr-panel-light.png" width="720" alt="A pull request open over the graph, with checks, review state and its description">
+</p>
 
 ## Keyboard shortcuts
 
@@ -100,6 +109,7 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+,` | Open settings |
+| `` Ctrl+` `` | Show or hide the terminal |
 | `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |

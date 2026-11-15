@@ -89,6 +89,15 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 <p align="center">
   <img src="design/screens/tour-light.png" width="720" alt="예제 저장소에서 브랜치 칩을 가리키는 처음 사용 안내">
 </p>
+<p align="center">
+  <img src="design/screens/merge-editor-light.png" width="720" alt="병합 편집기. 위에 기준, 우리 것, 상대 것이 있고 아래 결과에서 충돌마다 고릅니다">
+</p>
+<p align="center">
+  <img src="design/screens/terminal-light.png" width="720" alt="커밋 그래프 아래에 붙은 터미널. 서버의 저장소 폴더에서 열립니다">
+</p>
+<p align="center">
+  <img src="design/screens/pr-panel-light.png" width="720" alt="그래프 위에 연 Pull Request. 검사, 리뷰 상태와 설명이 보입니다">
+</p>
 - **바로 반영:** Strata 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
 - **한국어와 영어, 밝은 테마와 어두운 테마:** 시스템 언어와 테마를 따르고, 직접 고를 수도 있습니다.
 
@@ -100,6 +109,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 | `Ctrl+K` / `Ctrl+F` | 커밋 검색 |
 | `Ctrl+/` | 단축키 보기 |
 | `Ctrl+,` | 설정 열기 |
+| `` Ctrl+` `` | 터미널 열고 닫기 |
 | `Ctrl+T` | 새 탭 |
 | `Ctrl+W` | 탭 닫기 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 다음 탭 / 이전 탭 |

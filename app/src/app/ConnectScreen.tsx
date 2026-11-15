@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { ArrowRight, BookOpen, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
 import type { SavedSession } from "../core/session";
 import { repoName } from "../core/session";
 import type { HostEntry } from "../bridge";
@@ -11,6 +11,10 @@ import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { Button, Details, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
+import { useMenu } from "../ui/Menu";
+import { setHostMode, usePrefs } from "../core/prefs";
+import type { ConnectMode } from "../bridge";
+import { modeLabel, modeTip } from "./settingsText";
 import { hostAddress, hostLabel, type Tab } from "./tabs";
 
 export function ConnectScreen({
@@ -38,6 +42,8 @@ export function ConnectScreen({
   onRestore: (s: SavedSession) => void;
   onDismissOffer: () => void;
 }) {
+  const prefs = usePrefs();
+  const menu = useMenu();
   const [free, setFree] = useState("");
   const [recentTick, setRecentTick] = useState(0);
   const busy = tab.conn === "connecting" || tab.conn === "uploading" || (tab.conn === "ready" && !!tab.pendingRepo);
@@ -189,22 +195,42 @@ export function ConnectScreen({
             </div>
           ) : (
             <div className="host-list">
-              {hosts.map((h) => (
-                <button
-                  key={h.alias}
-                  type="button"
-                  className={cx("host", tab.target === h.alias && busy && "busy")}
-                  disabled={busy}
-                  onClick={() => onConnect(h.alias)}
-                >
-                  <Server size={16} className="host-ic" />
-                  <span className="host-name">{h.alias}</span>
-                  <span className="host-addr">{hostAddress(h)}</span>
-                  {h.proxyJump && <span className="chip">{t("{via} 거쳐", { via: h.proxyJump })}</span>}
-                  <span className="flex1" />
-                  {status(h.alias) ?? <ArrowRight size={14} className="host-go" />}
-                </button>
-              ))}
+              {hosts.map((h) => {
+                const mode = prefs.hostModes[h.alias];
+                return (
+                  <div key={h.alias} className="host-row">
+                    <button type="button" className={cx("host", tab.target === h.alias && busy && "busy")} disabled={busy} onClick={() => onConnect(h.alias)}>
+                      <Server size={16} className="host-ic" />
+                      <span className="host-name">{h.alias}</span>
+                      <span className="host-addr">{hostAddress(h)}</span>
+                      {h.proxyJump && <span className="chip">{t("{via} 거쳐", { via: h.proxyJump })}</span>}
+                      {mode && mode !== "auto" && <span className="chip">{modeLabel(mode)}</span>}
+                      <span className="flex1" />
+                      {status(h.alias) ?? <ArrowRight size={14} className="host-go" />}
+                    </button>
+                    {!busy && (
+                      <IconButton
+                        tip={t("연결 방식")}
+                        className="host-more"
+                        aria-haspopup="menu"
+                        onClick={(e) =>
+                          menu.openAt(e.currentTarget, [
+                            { kind: "header", label: t("연결 방식") },
+                            ...(["auto", "agent", "agentless"] as ConnectMode[]).map((m) => ({
+                              label: modeLabel(m),
+                              tip: modeTip(m),
+                              checked: (mode ?? prefs.connectMode) === m,
+                              onSelect: () => setHostMode(h.alias, m === prefs.connectMode ? null : m),
+                            })),
+                          ])
+                        }
+                      >
+                        <Ellipsis size={15} />
+                      </IconButton>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
           <p className="connect-note">
@@ -259,6 +285,7 @@ export function ConnectScreen({
           </section>
         )}
       </div>
+      {menu.node}
     </div>
   );
 }

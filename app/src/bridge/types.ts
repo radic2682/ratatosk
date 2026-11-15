@@ -62,6 +62,23 @@ export interface UpdateProgress {
   done?: boolean;
 }
 
+export interface PlatformInfo {
+  os: "windows" | "macos" | "linux";
+  arch: string;
+  /** "overlay": macOS draws traffic lights over the page; keep trafficLightInset px free at the left. */
+  titleBar: "custom" | "overlay";
+  trafficLightInset: number;
+}
+
+/** `strata://terminal`: output (base64 bytes) or the final exit. */
+export interface TerminalPayload {
+  terminalId: string;
+  data?: string;
+  exit?: { code: number | null };
+}
+
+export type ConnectMode = "auto" | "agent" | "agentless";
+
 export type WindowAction = "minimize" | "toggleMaximize" | "close";
 
 export type Unlisten = () => void;
@@ -69,7 +86,8 @@ export type Unlisten = () => void;
 export interface Bridge {
   readonly kind: "tauri" | "mock";
   listHosts(): Promise<HostEntry[]>;
-  connect(target: string): Promise<ConnectResult>;
+  /** `mode`: auto (default) tries the agent and falls back; agent never falls back; agentless never uploads. */
+  connect(target: string, mode?: ConnectMode): Promise<ConnectResult>;
   disconnect(sessionId: string): Promise<void>;
   /** Rejects with an RpcError-shaped value (normalize with `toRpcError`). */
   rpc(sessionId: string, req: Request, clientId?: string): Promise<Response>;
@@ -77,6 +95,7 @@ export interface Bridge {
   cancel(sessionId: string, clientId: string): Promise<void>;
   answerPrompt(promptId: string, answer: string | null): Promise<void>;
   windowControl(action: WindowAction): Promise<void>;
+  platform(): Promise<PlatformInfo>;
   /** Language for backend messages; null follows the OS. */
   setLanguage(lang: "ko" | "en" | null): Promise<void>;
   /** UI zoom (1 = 100%) through the webview, so text and canvases render at the new pixel ratio. */
@@ -96,6 +115,14 @@ export interface Bridge {
   /** The prompt was answered or abandoned elsewhere (ssh gave up, timed out). */
   onPromptClosed(cb: (p: PromptClosedPayload) => void): Unlisten;
   onConnection(cb: (p: ConnectionPayload) => void): Unlisten;
+
+  /** An interactive login shell on `target`, in `cwd` (docs/spec.md, Terminal). */
+  terminalOpen(target: string, cwd: string, cols: number, rows: number): Promise<{ terminalId: string }>;
+  /** `data`: base64 bytes (user input). */
+  terminalWrite(terminalId: string, data: string): Promise<void>;
+  terminalResize(terminalId: string, cols: number, rows: number): Promise<void>;
+  terminalClose(terminalId: string): Promise<void>;
+  onTerminal(cb: (p: TerminalPayload) => void): Unlisten;
 }
 
 const CODES = new Set([

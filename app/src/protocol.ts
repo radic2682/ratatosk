@@ -83,7 +83,7 @@ export type Request =
   /** `rev: null` = work tree. */
   | { type: "blame"; path: string; rev: string | null }
   /** Raw file contents (base64). `rev`: null = work tree, ":" = index. */
-  | { type: "blob"; rev: string | null; path: string; maxBytes: number }
+  | { type: "blob"; rev: string | null; path: string; maxBytes: number; raw?: boolean }
   | { type: "stage"; paths: string[] }
   | { type: "unstage"; paths: string[] }
   /** `hunkId`: Hunk.id the client saw; the server answers Conflict when the diff moved on. */
@@ -94,7 +94,8 @@ export type Request =
   | { type: "discardHunk"; path: string; hunk: number; lines?: number[] | null; hunkId?: string | null }
   /** Appends a pattern to the repo's .gitignore. */
   | { type: "ignore"; pattern: string }
-  | { type: "commit"; message: string; amend: boolean; signOff?: boolean; noVerify?: boolean }
+  /** `sign`: null = repo config, true = `-S`, false = `--no-gpg-sign`. */
+  | { type: "commit"; message: string; amend: boolean; signOff?: boolean; noVerify?: boolean; sign?: boolean | null }
   /** Contents of the file named by commit.template, if any. */
   | { type: "commitTemplate" }
   | { type: "checkout"; branch: string }
@@ -105,9 +106,25 @@ export type Request =
   | { type: "resolveConflict"; path: string; side: ConflictSide }
   | { type: "rebase"; onto: string }
   /** Commits of `onto..HEAD` an interactive rebase would replay, oldest first. */
-  | { type: "rebasePlan"; onto: string }
+  | { type: "rebasePlan"; onto: string; keepMerges?: boolean }
   /** `git rebase -i <onto>` with `steps` as the todo list (every plan commit once). Streams. */
-  | { type: "rebaseInteractive"; onto: string; steps: RebaseStep[] }
+  | { type: "rebaseInteractive"; onto: string; steps: RebaseStep[]; keepMerges?: boolean }
+  /** Empty `paths` = all. Streams (may fetch). */
+  | { type: "submoduleUpdate"; paths: string[]; init: boolean; recursive: boolean }
+  | { type: "submoduleSync"; paths: string[]; recursive: boolean }
+  | { type: "worktrees" }
+  | { type: "worktreeAdd"; path: string; branch: string | null; newBranch: boolean; start: string | null }
+  | { type: "worktreeRemove"; path: string; force: boolean }
+  | { type: "worktreePrune" }
+  | { type: "lfsLocks" }
+  | { type: "lfsLock"; path: string }
+  | { type: "lfsUnlock"; path: string; force: boolean }
+  /** Inside the work tree only; `stage` runs `git add`. */
+  | { type: "writeFile"; path: string; contentBase64: string; stage: boolean }
+  | { type: "flowConfig" }
+  | { type: "flowInit"; main: string; develop: string; prefixes: FlowPrefixes }
+  | { type: "flowStart"; kind: FlowKind; name: string; base?: string | null }
+  | { type: "flowFinish"; kind: FlowKind; name: string; tagMessage?: string | null; deleteBranch: boolean }
   /** `message` set = annotated tag. */
   | { type: "createTag"; name: string; target: string; message: string | null }
   | { type: "deleteTag"; name: string }
@@ -126,7 +143,8 @@ export type Request =
   | { type: "renameBranch"; from: string; to: string }
   | { type: "merge"; branch: string }
   /** `remote: null` with prune fetches all remotes. */
-  | { type: "fetch"; remote: string | null; prune?: boolean }
+  /** `refspecs`: explicit refspecs (forge PR checkout); default = the remote's configured ones. */
+  | { type: "fetch"; remote: string | null; prune?: boolean; refspecs?: string[] }
   | { type: "pull"; mode?: PullMode }
   /** `branch`: push this local branch instead of the current one. */
   | { type: "push"; force: boolean; setUpstream: boolean; tags?: boolean; branch?: string | null }
@@ -163,10 +181,13 @@ export type Response =
   | { type: "history"; entries: HistoryEntry[] }
   | { type: "blame"; lines: BlameLine[]; truncated: boolean }
   /** `data` is base64. */
-  | { type: "blob"; data: string; size: number; truncated: boolean }
+  | { type: "blob"; data: string; size: number; truncated: boolean; lfs?: LfsBlob | null }
   | { type: "template"; text: string | null }
   | { type: "repos"; paths: string[] }
-  | { type: "rebasePlan"; ontoSha: string; headSha: string; branch: string; commits: PlanCommit[] }
+  | { type: "rebasePlan"; ontoSha: string; headSha: string; branch: string; commits: PlanCommit[]; lines?: PlanLine[] }
+  | { type: "worktrees"; worktrees: Worktree[] }
+  | { type: "lfsLocks"; locks: LfsLockInfo[] }
+  | { type: "flowConfig"; config: FlowConfig | null }
   | { type: "undo"; undo: UndoEntry | null; redo: UndoEntry | null }
   | { type: "done"; summary: string | null };
 
@@ -185,6 +206,88 @@ export interface PlanCommit {
   summary: string;
   author: string;
   time: number;
+  /** keepMerges plans: a merge commit, replayed as planned (never in steps). */
+  merge?: boolean;
+}
+
+export type PlanLineKind = "pick" | "label" | "reset" | "merge" | "updateRef" | "other";
+
+/** One line of a keepMerges plan (git's --rebase-merges todo). */
+export interface PlanLine {
+  kind: PlanLineKind;
+  line: string;
+  sha?: string | null;
+  /** Consecutive picks share a segment; a commit may only move within its segment. */
+  segment: number;
+}
+
+export type FlowKind = "feature" | "release" | "hotfix";
+
+export interface FlowPrefixes {
+  feature: string;
+  release: string;
+  hotfix: string;
+  versionTag: string;
+}
+
+export interface FlowConfig {
+  main: string;
+  develop: string;
+  prefixes: FlowPrefixes;
+  /** "strata" or "gitflow". */
+  source: string;
+  merge?: boolean;
+}
+
+export type SubmoduleStatus = "uninitialized" | "clean" | "modified" | "outOfDate";
+
+export interface Submodule {
+  path: string;
+  name: string;
+  url: string | null;
+  recordedSha: string | null;
+  headSha: string | null;
+  status: SubmoduleStatus;
+}
+
+export interface Worktree {
+  path: string;
+  branch: string | null;
+  head: string | null;
+  detached?: boolean;
+  bare?: boolean;
+  locked: boolean;
+  lockReason?: string | null;
+  prunable: boolean;
+  isMain: boolean;
+  isCurrent: boolean;
+}
+
+export interface LfsInfo {
+  installed: boolean;
+  trackedPatterns: string[];
+}
+
+export interface LfsBlob {
+  oid: string;
+  size: number;
+  smudged: boolean;
+}
+
+export interface LfsLockInfo {
+  id: string;
+  path: string;
+  owner: string | null;
+  lockedAt: string | null;
+  ours: boolean | null;
+}
+
+export type SignatureStatus = "good" | "untrusted" | "bad" | "unknownKey" | "expired" | "revoked" | "none";
+
+export interface SignatureInfo {
+  status: SignatureStatus;
+  signer?: string | null;
+  key?: string | null;
 }
 
 export type UndoKind =
@@ -202,7 +305,9 @@ export type UndoKind =
   | "interactiveRebase"
   | "stashDrop"
   | "createTag"
-  | "deleteTag";
+  | "deleteTag"
+  | "flowStart"
+  | "flowFinish";
 
 export interface UndoEntry {
   id: number;
@@ -254,6 +359,9 @@ export interface RepoInfo {
   watchMode: string;
   /** Bare repository: no work tree, so no staging or commits. */
   bare?: boolean;
+  submodules?: Submodule[];
+  /** null when the repo doesn't use LFS. */
+  lfs?: LfsInfo | null;
 }
 
 export interface Refs {
@@ -262,6 +370,7 @@ export interface Refs {
   remotes: Remote[];
   tags: Tag[];
   stashes: Stash[];
+  submodules?: Submodule[];
 }
 
 export interface Branch {
@@ -346,6 +455,7 @@ export interface CommitDetail {
   files: FileChange[];
   /** True when `files` was cut short (commits touching a huge number of files). */
   filesTruncated: boolean;
+  signature?: SignatureInfo | null;
 }
 
 export type ChangeKind =
@@ -365,6 +475,10 @@ export interface FileChange {
   /** null for binary files. */
   added: number | null;
   removed: number | null;
+  /** Tracked by Git LFS. */
+  lfs?: boolean;
+  /** A submodule entry, with its state. */
+  submodule?: SubmoduleStatus | null;
 }
 
 export interface Status {
@@ -384,6 +498,8 @@ export interface FileDiff {
   binary: boolean;
   truncated: boolean;
   hunks: Hunk[];
+  /** The hunks are LFS pointer texts. */
+  lfs?: boolean;
 }
 
 export interface Hunk {

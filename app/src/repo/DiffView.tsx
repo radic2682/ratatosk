@@ -1,13 +1,13 @@
 import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FileDiff as FileDiffIcon, FileWarning, Maximize2, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
+import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Maximize2, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import { emptyDiffMessage } from "../core/changes";
 import { maxLineNo, splitRows } from "../core/diff";
 import { imageMime, languageFor } from "../core/highlight";
 import { clickLine, type LineSel } from "../core/lines";
 import { readJson, writeJson } from "../core/storage";
-import { splitPath } from "../core/text";
+import { fmtBytes, splitPath } from "../core/text";
 import { markRanges, wordDiff, type Range } from "../core/wordDiff";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
@@ -132,6 +132,26 @@ export function DiffBody(p: BodyProps) {
     );
   if (error) return <div className="diff-msg err">{error}</div>;
   if (!diff) return null;
+  if (diff.lfs) {
+    // The diff is of LFS pointer texts: show what the file is, and the image itself when it is one.
+    const size = (sign: "add" | "remove") => {
+      for (const h of diff.hunks) for (const l of h.lines) if (l.kind === sign && /^size \d+$/.test(l.text.trim())) return Number(l.text.trim().slice(5));
+      return null;
+    };
+    const before = size("remove");
+    const after = size("add");
+    return (
+      <>
+        <div className="diff-msg lfs">
+          <HardDrive size={15} />
+          {before !== null && after !== null
+            ? t("Git LFS 파일 {a}에서 {b}로 바뀜", { a: fmtBytes(before), b: fmtBytes(after) })
+            : t("Git LFS 파일 ({size})", { size: fmtBytes(after ?? before ?? 0) })}
+        </div>
+        {imageMime(p.path) && p.sessionId && p.revs && <ImageDiff path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />}
+      </>
+    );
+  }
   if (diff.binary) {
     if (imageMime(p.path) && p.sessionId && p.revs) return <ImageDiff path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />;
     return (
@@ -367,6 +387,16 @@ function Cell({ line, side, lang, ranges }: { line: DiffLine | null; side: "old"
 const IMAGE_MAX = 5 * 1024 * 1024;
 
 /** Before/after images from Blob requests (data: URLs; the CSP allows img-src data:). */
+/** An LFS object the server doesn't have: its size instead of the content. */
+function LfsBox({ size }: { size: number }) {
+  return (
+    <span className="lfs-box" data-tip={t("서버에 LFS 객체가 없어 포인터만 있습니다")}>
+      <HardDrive size={16} />
+      {t("LFS 파일 ({size})", { size: fmtBytes(size) })}
+    </span>
+  );
+}
+
 function ImageDiff({
   path,
   sessionId,
@@ -385,6 +415,8 @@ function ImageDiff({
     const get = async (rev: string | null | undefined) => {
       if (rev === undefined) return null;
       const r = await call(sessionId, { type: "blob", rev, path, maxBytes: IMAGE_MAX }, "blob");
+      // An LFS pointer whose object isn't on the server: say so instead of a broken image.
+      if (r.lfs && !r.lfs.smudged) return `lfs:${r.lfs.size}`;
       if (r.truncated) throw { tooBig: true };
       return `data:${mime};base64,${r.data}`;
     };
@@ -407,11 +439,11 @@ function ImageDiff({
     <div className={cx("imgdiff", big && "big")}>
       <figure>
         <figcaption>{t("이전")}</figcaption>
-        <div className="imgbox">{imgs.before ? <img src={imgs.before} alt={t("이전")} /> : <span className="dim">{t("없음")}</span>}</div>
+        <div className="imgbox">{imgs.before?.startsWith("lfs:") ? <LfsBox size={Number(imgs.before.slice(4))} /> : imgs.before ? <img src={imgs.before} alt={t("이전")} /> : <span className="dim">{t("없음")}</span>}</div>
       </figure>
       <figure>
         <figcaption>{t("이후")}</figcaption>
-        <div className="imgbox">{imgs.after ? <img src={imgs.after} alt={t("이후")} /> : <span className="dim">{t("없음")}</span>}</div>
+        <div className="imgbox">{imgs.after?.startsWith("lfs:") ? <LfsBox size={Number(imgs.after.slice(4))} /> : imgs.after ? <img src={imgs.after} alt={t("이후")} /> : <span className="dim">{t("없음")}</span>}</div>
       </figure>
     </div>
   );

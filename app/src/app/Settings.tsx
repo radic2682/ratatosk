@@ -16,7 +16,8 @@ import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { AccountsSettings } from "../forge/AccountsSettings";
 import { AboutBody } from "./About";
 import type { SettingsSection } from "./appEvents";
-import { pullLabels } from "./settingsText";
+import { modeLabel, modeTip, pullLabels } from "./settingsText";
+import type { ConnectMode } from "../bridge";
 
 
 
@@ -138,6 +139,14 @@ export function SettingsDialog({
             value={prefs.defaultPull}
             options={(["default", "fastForwardOnly", "merge", "rebase"] as PullMode[]).map((m) => ({ value: m, label: pullLabels()[m] }))}
             onChange={(m) => setPref("defaultPull", m)}
+          />
+        </Row>
+        <Row label={t("기본 연결 방식")} desc={t("서버마다 따로 고르지 않았을 때 씁니다. 서버별 방식은 연결 화면의 서버 메뉴에서 바꿉니다.")}>
+          <Select<ConnectMode>
+            label={t("기본 연결 방식")}
+            value={prefs.connectMode}
+            options={(["auto", "agent", "agentless"] as ConnectMode[]).map((m) => ({ value: m, label: modeLabel(m), hint: modeTip(m) }))}
+            onChange={(m) => setPref("connectMode", m)}
           />
         </Row>
       </>

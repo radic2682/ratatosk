@@ -102,6 +102,7 @@ export const SHORTCUTS: { keys: string; what: string }[] = [
   { keys: "Ctrl P / Ctrl Shift P", what: "명령 찾기" }, // i18n-ignore
   { keys: "Ctrl K / Ctrl F", what: "커밋 검색" }, // i18n-ignore
   { keys: "Ctrl /", what: "단축키 보기" }, // i18n-ignore
+  { keys: "Ctrl `", what: "터미널 열고 닫기" }, // i18n-ignore
   { keys: "Ctrl ,", what: "설정 열기" }, // i18n-ignore
   { keys: "Ctrl Z", what: "마지막 작업 되돌리기" }, // i18n-ignore
   { keys: "Ctrl Shift Z / Ctrl Y", what: "되돌린 작업 다시 실행" }, // i18n-ignore

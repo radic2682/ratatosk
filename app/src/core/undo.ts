@@ -20,6 +20,8 @@ export function undoKindName(kind: UndoKind): string {
     stashDrop: t("Stash 삭제"),
     createTag: t("태그 만들기"),
     deleteTag: t("태그 삭제"),
+    flowStart: t("Gitflow 시작"),
+    flowFinish: t("Gitflow 마무리"),
   };
   return names[kind] ?? kind;
 }

@@ -26,7 +26,7 @@ import { cx } from "../ui/util";
 import { AppMenu } from "../app/AppMenu";
 import type { UpdateInfo } from "../bridge";
 
-function Section({ icon, title, count, children, defaultOpen = true, extra }: { icon: ReactNode; title: string; count: number; children: ReactNode; defaultOpen?: boolean; extra?: ReactNode }) {
+export function Section({ icon, title, count, children, defaultOpen = true, extra }: { icon: ReactNode; title: string; count: number; children: ReactNode; defaultOpen?: boolean; extra?: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="sec">
@@ -90,6 +90,8 @@ export interface SidebarProps {
   solo: string[];
   onClearFilter: () => void;
   offline: boolean;
+  /** Submodules, worktrees, gitflow (repo/extras.tsx), after Stash. */
+  extraSections?: ReactNode;
   /** Pull/merge requests (src/forge), after Stash; null when no forge serves the repo. */
   forgeSection?: ReactNode;
 }
@@ -276,6 +278,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                 </div>
               ))}
             </Section>
+            {p.extraSections}
             {p.forgeSection}
           </>
         )}

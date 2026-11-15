@@ -15,6 +15,7 @@ import {
   Undo2,
   Unlink,
   X,
+  SquareTerminal,
 } from "lucide-react";
 import type { Branch, GraphRow, Refs } from "../protocol";
 import { laneVar } from "../core/graph";
@@ -57,10 +58,11 @@ function TB({
   kbd,
   showLabel = true,
   busy,
+  className,
   ...rest
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: React.ReactNode; label?: string; count?: number; tip: string; kbd?: string; showLabel?: boolean; busy?: boolean }) {
   return (
-    <button type="button" className={cx("tb", (!label || !showLabel) && "icon", count ? "has-c" : "")} data-tip={tip} data-tip-kbd={kbd} aria-label={tip} {...rest}>
+    <button type="button" className={cx("tb", (!label || !showLabel) && "icon", count ? "has-c" : "", className)} data-tip={tip} data-tip-kbd={kbd} aria-label={tip} {...rest}>
       {busy ? <Spinner size={15} /> : icon}
       {label && showLabel && <span>{label}</span>}
       {count ? <span className="c">{count > 99 ? "99+" : count}</span> : null}
@@ -89,6 +91,8 @@ export function Toolbar({
   onNewBranch,
   onStash,
   onPop,
+  termOpen,
+  onTerminal,
   undo,
   redo,
   search,
@@ -114,6 +118,9 @@ export function Toolbar({
   onNewBranch: () => void;
   onStash: () => void;
   onPop: () => void;
+  /** Built-in terminal (Ctrl+`). */
+  termOpen: boolean;
+  onTerminal: () => void;
   undo: UndoButton;
   redo: UndoButton;
   search: React.ReactNode;
@@ -262,6 +269,7 @@ export function Toolbar({
         <TB icon={<GitBranchPlus size={15} />} tip={t("새 브랜치")} disabled={offline || !headSha} onClick={onNewBranch} />
         <TB icon={<Archive size={15} />} tip={canStash ? t("Stash: 작업 중인 변경을 치워 두기") : t("치워 둘 변경이 없습니다")} disabled={offline || !canStash} onClick={onStash} />
         <TB icon={<ArchiveRestore size={15} />} tip={hasStash ? t("Pop: 마지막 Stash 되살리기") : t("Stash가 없습니다")} disabled={offline || !hasStash} onClick={onPop} />
+        <TB icon={<SquareTerminal size={15} />} tip={termOpen ? t("터미널 숨기기") : t("터미널")} kbd="Ctrl `" aria-pressed={termOpen} className={termOpen ? "on" : undefined} onClick={onTerminal} />
       </div>
 
       <span className="flex1" />

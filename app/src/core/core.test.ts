@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { changedCount } from "./changes";
 import { chipsOf, columnsFor, graphWidth } from "./graph";
-import { initials, isSshTarget, parentDir, splitPath } from "./text";
+import { fmtBytes, initials, isSshTarget, parentDir, splitPath } from "./text";
 import { relTime } from "./time";
 
 describe("relTime", () => {
@@ -131,5 +131,13 @@ describe("emptyDiffMessage", () => {
     expect(emptyDiffMessage("untracked", false)).toBe("빈 파일입니다.");
     expect(emptyDiffMessage("modified", false)).toContain("권한");
     expect(emptyDiffMessage("modified", true)).toContain("공백");
+  });
+});
+
+describe("fmtBytes", () => {
+  it("formats sizes", () => {
+    expect(fmtBytes(512)).toBe("512 B");
+    expect(fmtBytes(1536)).toBe("1.5 KB");
+    expect(fmtBytes(104857600)).toBe("100 MB");
   });
 });

@@ -1,9 +1,9 @@
 import { Avatar } from "../ui/Avatar";
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, FileClock, History, Maximize2 } from "lucide-react";
+import { Check, Copy, FileClock, History, Maximize2, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
-import type { CommitDetail, DiffTarget, FileChange, FileDiff, GraphRow } from "../protocol";
+import type { CommitDetail, DiffTarget, FileChange, FileDiff, GraphRow, SignatureInfo } from "../protocol";
 import { reflow } from "../core/text";
 import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
@@ -16,6 +16,28 @@ import { RefChip } from "./Graph";
 
 /** git's empty tree: the base for listing and diffing a stash's untracked files. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/** Signature status from `%G?`: good is a check, problems are warnings, a bad signature is red. */
+function SignatureBadge({ sig }: { sig: SignatureInfo }) {
+  const label: Record<SignatureInfo["status"], string> = {
+    good: t("확인된 서명"),
+    untrusted: t("신뢰하지 않는 키의 서명"),
+    bad: t("잘못된 서명"),
+    unknownKey: t("모르는 키의 서명"),
+    expired: t("만료된 키의 서명"),
+    revoked: t("폐기된 키의 서명"),
+    none: "",
+  };
+  const tone = sig.status === "good" ? "good" : sig.status === "bad" ? "bad" : "warn";
+  const Icon = tone === "good" ? ShieldCheck : tone === "bad" ? ShieldX : ShieldAlert;
+  const tip = [sig.signer, sig.key ? t("키 {key}", { key: sig.key }) : null].filter(Boolean).join(" · ") || undefined;
+  return (
+    <span className={cx("sig", tone)} data-tip={tip}>
+      <Icon size={13} />
+      {label[sig.status]}
+    </span>
+  );
+}
 
 export function CommitInfo({
   sessionId,
@@ -190,6 +212,14 @@ export function CommitInfo({
                 )
               )}
             </dd>
+            {detail?.signature && detail.signature.status !== "none" && (
+              <>
+                <dt>{t("서명")}</dt>
+                <dd>
+                  <SignatureBadge sig={detail.signature} />
+                </dd>
+              </>
+            )}
             {detail && detail.committer !== detail.author && (
               <>
                 <dt>{t("커미터")}</dt>

@@ -18,7 +18,7 @@ import { forge, onAccountsChanged, toForgeError, type ForgeError, type Issue, ty
 import { CreatePrDialog, type PrTarget } from "./CreatePrDialog";
 import { ForgeSection, type Loadable } from "./ForgeSection";
 import { PrDetailView } from "./PrDetailView";
-import { defaultBase, errorLine, localBranchName, pickRemote, prRef, prWord, rememberRepo, splitUpstream, unconnected } from "./util";
+import { checkoutStart, defaultBase, errorLine, localBranchName, pickRemote, prRef, prWord, rememberRepo, splitUpstream, unconnected } from "./util";
 import "./forge.css";
 
 export interface ForgeHost {
@@ -151,10 +151,14 @@ export function useForge(h: ForgeHost) {
       let plan;
       try {
         plan = await forge.checkoutPr(targetUrl, n, remotesIn);
+        // Older backends answer without refspecs.
+        plan = { ...plan, fetchRefspecs: plan.fetchRefspecs ?? [] };
       } catch (e) {
         return showError(t("{pr:을} 받지 못했습니다", { pr: prRef(kind, n) }), toForgeError(e));
       }
-      const name = localBranchName(plan.branch, n, host.local.map((b) => b.name));
+      // The PR head comes in through its own refspec (refs/remotes/<base>/pr/N): the local branch
+      // is pr/N too, so its name doesn't pretend to be the author's branch.
+      const name = localBranchName(plan.fetchRefspecs.length ? `pr/${n}` : plan.branch, n, host.local.map((b) => b.name));
       const p = plan;
       host.open((c) => (
         <ConfirmDialog
@@ -170,8 +174,31 @@ export function useForge(h: ForgeHost) {
             void (async () => {
               const run = hRef.current.run;
               if (p.addRemote && !(await run({ type: "addRemote", name: p.addRemote.name, url: p.addRemote.url }, t("원격을 추가하지 못했습니다")))) return;
-              if (!(await run({ type: "fetch", remote: p.remote, prune: false }, t("Fetch하지 못했습니다"), { label: "Fetch" }))) return;
-              if (!(await run({ type: "createBranch", name, start: p.remoteBranch, checkout: true }, t("브랜치를 만들지 못했습니다")))) return;
+              let start = p.remoteBranch;
+              // The forge's PR ref first; if the server refuses it, the source repository's branch.
+              const fetched = await run({ type: "fetch", remote: p.remote, prune: false, refspecs: p.fetchRefspecs.length ? p.fetchRefspecs : undefined }, t("Fetch하지 못했습니다"), {
+                label: "Fetch",
+                onError: () => !!p.fallback,
+              });
+              if (!fetched) {
+                const fb = p.fallback;
+                if (!fb) return;
+                if (fb.addRemote && !(await run({ type: "addRemote", name: fb.addRemote.name, url: fb.addRemote.url }, t("원격을 추가하지 못했습니다")))) return;
+                if (!(await run({ type: "fetch", remote: fb.remote, prune: false }, t("Fetch하지 못했습니다"), { label: "Fetch" }))) return;
+                // A real branch of the source repository: tracking it is right.
+                start = fb.remoteBranch;
+              } else if (p.fetchRefspecs.length) {
+                // Start from the fetched commit itself: from `origin/pr/N` git would set an upstream
+                // that doesn't exist on the remote (pull fails, push creates pr/N there).
+                try {
+                  const r = await call(hRef.current.sessionId, { type: "refs" }, "refs");
+                  const sha = checkoutStart(p.remoteBranch, r.refs.remotes);
+                  if (sha) start = sha;
+                } catch {
+                  /* keep the remote branch name */
+                }
+              }
+              if (!(await run({ type: "createBranch", name, start, checkout: true }, t("브랜치를 만들지 못했습니다")))) return;
               setDetail(null);
               hRef.current.toast({ kind: "info", text: t("{name:으로} 전환했습니다", { name }), sub: prRef(kind, n) }, 4000);
             })()

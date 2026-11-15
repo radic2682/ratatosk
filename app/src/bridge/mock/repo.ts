@@ -1,6 +1,6 @@
 // In-memory fake repository for the mock bridge. Mutations change state and
 // return the events the real server's watcher would send.
-import type { PlanCommit, RebaseStep, UndoEntry, UndoKind } from "../../protocol";
+import type { FlowConfig, FlowKind, FlowPrefixes, PlanCommit, RebaseStep, UndoEntry, UndoKind, Worktree } from "../../protocol";
 import type {
   Branch,
   ChangeKind,
@@ -279,6 +279,77 @@ export class MockRepo {
   }
 
   // ───────────── reads ─────────────
+
+  // ───────────── v0.2: worktrees, merge editor, gitflow ─────────────
+
+  extraWorktrees: { path: string; branch: string }[] = [{ path: "/home/dev/projects/strata-hotfix", branch: "hotfix/1.2.1" }];
+  flow: FlowConfig | null = null;
+
+  worktrees(): Worktree[] {
+    return [
+      { path: this.root, branch: this.headBranch, head: this.headSha, locked: false, prunable: false, isMain: true, isCurrent: true },
+      ...this.extraWorktrees.map((w) => ({ path: w.path, branch: w.branch, head: this.headSha, locked: false, prunable: false, isMain: false, isCurrent: false })),
+    ];
+  }
+
+  worktreeAdd(path: string, branch: string | null, newBranch: boolean): Event[] {
+    const abs = path.startsWith("/") ? path : `${this.root}/${path}`;
+    const b = branch ?? abs.split("/").pop()!;
+    if (newBranch && this.headSha) this.branches.set(b, this.headSha);
+    this.extraWorktrees.push({ path: abs, branch: b });
+    this.rows = null;
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  worktreeRemove(path: string): Event[] {
+    this.extraWorktrees = this.extraWorktrees.filter((w) => w.path !== path);
+    return [];
+  }
+
+  /** Index stages of a conflicted file for the merge editor (made-up C source with two conflicts). */
+  conflictStage(path: string, rev: ":1" | ":2" | ":3"): string | null {
+    if (!this.files.some((f) => f.path === path && f.kind === "conflicted")) return null;
+    const head = ["#include <stdint.h>", '#include "uart.h"', "", "/* Board bring-up: clocks, then the console. */", "int boot(void)", "{"];
+    const tail = ["", "    console_init();", "    return 0;", "}", ""];
+    const mid: Record<string, string[]> = {
+      ":1": ["    clock_init(48000000);", "    uart_init(UART0, 9600);"],
+      ":2": ["    clock_init(64000000);", "    uart_init(UART0, 115200);", "    uart_set_fifo(UART0, true);"],
+      ":3": ["    clock_init(48000000);", "    pll_lock_wait();", "    uart_init(UART1, 9600);"],
+    };
+    const note: Record<string, string> = { ":1": "    /* TODO: watchdog */", ":2": "    watchdog_start(2000);", ":3": "    watchdog_disable();" };
+    return [...head, ...mid[rev], "", note[rev], ...tail].join("\n");
+  }
+
+  /** Merge editor save: the conflicted file is resolved and staged. */
+  writeFile(path: string, stage: boolean): Event[] {
+    const f = this.files.find((x) => x.path === path);
+    if (f && f.kind === "conflicted") f.kind = "modified";
+    if (f && stage) f.parts.forEach((p) => (p.staged = true));
+    return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [path] }];
+  }
+
+  flowInit(main: string, develop: string, prefixes: FlowPrefixes): Event[] {
+    this.flow = { main, develop, prefixes, source: "strata" };
+    if (!this.branches.has(develop) && this.branches.get(main)) this.branches.set(develop, this.branches.get(main)!);
+    this.rows = null;
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  flowStart(kind: FlowKind, name: string): Event[] {
+    const f = this.flow;
+    if (!f) fail("badRequest", "gitflow is not set up");
+    return this.createBranch(`${f!.prefixes[kind]}${name}`, kind === "hotfix" ? f!.main : f!.develop, true);
+  }
+
+  flowFinish(kind: FlowKind, name: string): Event[] {
+    const f = this.flow;
+    if (!f) fail("badRequest", "gitflow is not set up");
+    const branch = `${f!.prefixes[kind]}${name}`;
+    this.checkout(f!.develop);
+    this.branches.delete(branch);
+    this.rows = null;
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
 
   /** What git leaves in .git/MERGE_MSG during a merge, cherry-pick or revert; null when idle. */
   mergeMessage(): string | null {
@@ -694,8 +765,15 @@ export class MockRepo {
     ];
   }
 
-  fetch(remote: string | null = null, prune = false): Event[] {
+  fetch(remote: string | null = null, prune = false, refspecs: string[] = []): Event[] {
     void remote;
+    // Forge PR checkout: +refs/pull/N/head:refs/remotes/origin/pr/N lands on a recent commit.
+    const pr = refspecs.map((r) => r.split(":refs/remotes/")[1]).filter((x): x is string => !!x);
+    if (pr.length) {
+      for (const name of pr) this.remote.set(name, this.commits[Math.min(3, this.commits.length - 1)].sha);
+      this.dirty();
+      return [{ type: "refsChanged", total: this.commits.length }];
+    }
     if (prune) for (const k of [...this.remote.keys()]) if (k.includes("stale")) this.remote.delete(k);
     if (!this.remote.has("origin/main")) return [];
     if (!this.fetchedOnce) {

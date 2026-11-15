@@ -1,6 +1,6 @@
 import type { Request, Response, ResponseOf } from "../protocol";
 import { createTauriBridge } from "./tauri";
-import type { Bridge, ConnectionPayload, ProgressPayload, RepoEventPayload, Unlisten } from "./types";
+import type { Bridge, ConnectionPayload, ProgressPayload, RepoEventPayload, TerminalPayload, Unlisten } from "./types";
 import { toRpcError } from "./types";
 
 export * from "./types";
@@ -28,6 +28,7 @@ const demoL = {
   repo: new Set<(p: RepoEventPayload) => void>(),
   progress: new Set<(p: ProgressPayload) => void>(),
   connection: new Set<(p: ConnectionPayload) => void>(),
+  terminal: new Set<(p: TerminalPayload) => void>(),
 };
 let demoBridge: Promise<Bridge> | null = null;
 
@@ -38,6 +39,7 @@ function loadDemo(): Promise<Bridge> {
     b.onRepoEvent((p) => demoL.repo.forEach((f) => f({ ...p, sessionId: out(p.sessionId) })));
     b.onProgress((p) => demoL.progress.forEach((f) => f({ ...p, sessionId: out(p.sessionId) })));
     b.onConnection((p) => demoL.connection.forEach((f) => f({ ...p, sessionId: out(p.sessionId) })));
+    b.onTerminal((p) => demoL.terminal.forEach((f) => f({ ...p, terminalId: out(p.terminalId) })));
     return b;
   });
   return demoBridge;
@@ -58,12 +60,12 @@ function both<T>(set: Set<(p: T) => void>, rawOn: (cb: (p: T) => void) => Unlist
 export const bridge: Bridge = {
   ...raw,
   kind: raw.kind,
-  async connect(target) {
+  async connect(target, mode) {
     if (isDemoTarget(target)) {
       const r = await (await loadDemo()).connect(target);
       return { ...r, sessionId: DEMO_PREFIX + r.sessionId };
     }
-    const r = await raw.connect(target);
+    const r = await raw.connect(target, mode);
     live.add(r.sessionId);
     return r;
   },
@@ -83,6 +85,24 @@ export const bridge: Bridge = {
   onRepoEvent: both(demoL.repo, raw.onRepoEvent),
   onProgress: both(demoL.progress, raw.onProgress),
   onConnection: both(demoL.connection, raw.onConnection),
+  // The example repo's terminal is the mock's pretend shell: never ssh.
+  async terminalOpen(target, cwd, cols, rows) {
+    if (isDemoTarget(target)) return { terminalId: DEMO_PREFIX + (await (await loadDemo()).terminalOpen(target, cwd, cols, rows)).terminalId };
+    return raw.terminalOpen(target, cwd, cols, rows);
+  },
+  async terminalWrite(id, data) {
+    if (isDemoSession(id)) return (await loadDemo()).terminalWrite(inner(id), data);
+    return raw.terminalWrite(id, data);
+  },
+  async terminalResize(id, cols, rows) {
+    if (isDemoSession(id)) return (await loadDemo()).terminalResize(inner(id), cols, rows);
+    return raw.terminalResize(id, cols, rows);
+  },
+  async terminalClose(id) {
+    if (isDemoSession(id)) return (await loadDemo()).terminalClose(inner(id));
+    return raw.terminalClose(id);
+  },
+  onTerminal: both(demoL.terminal, raw.onTerminal),
 };
 
 /** Disconnects every session this page opened (before reloading after a crash). */

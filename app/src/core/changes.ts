@@ -1,4 +1,4 @@
-import type { ChangeKind, ErrorCode, FileChange } from "../protocol";
+import type { ChangeKind, ErrorCode, FileChange, SubmoduleStatus } from "../protocol";
 import { t } from "../i18n";
 
 export const BADGE: Record<ChangeKind, { letter: string; cls: string }> = {
@@ -60,6 +60,9 @@ export function errorHint(code: ErrorCode, message = ""): string {
   if (/would be overwritten by|untracked working tree files would be/.test(message)) return t("바뀐 파일을 덮어쓰게 되어 멈췄습니다. 먼저 커밋하거나 Stash하세요.");
   if (/[Cc]annot (pull with rebase|rebase): You have unstaged changes|Please commit or stash them/.test(message)) return t("작업 중인 변경이 있어 멈췄습니다. 먼저 커밋하거나 Stash하세요.");
   if (/Not possible to fast-forward|fatal: Not possible to fast-forward/.test(message)) return t("Fast-forward할 수 없습니다. Merge나 Rebase 방식으로 Pull하세요.");
+  if (/cannot remove a locked working tree/.test(message)) return t("잠긴 작업 트리입니다. 지우려면 바뀐 파일이 있어도 지우기를 켜고 다시 지우세요.");
+  if (/transport .file. not allowed/.test(message)) return t("git이 서버 안의 경로에서 하위 모듈을 받지 못하게 막았습니다. 하위 모듈 주소를 원격 주소로 바꾸거나 서버의 protocol.file.allow 설정을 확인하세요.");
+  if (/^signing failed/i.test(message.trim())) return t("커밋에 서명하지 못했습니다. 암호를 묻는 키는 쓸 수 없으니 gpg-agent나 ssh-agent에 키를 올려 두거나 서명을 끄세요.");
   if (/could not read Username|Authentication failed|Permission denied \(publickey/.test(message)) return t("서버에서 원격 저장소 인증에 실패했습니다. 서버의 git 인증 설정을 확인하세요.");
   switch (code) {
     case "conflict":
@@ -80,5 +83,19 @@ export function errorHint(code: ErrorCode, message = ""): string {
       return t("서버 연결이 끊겼습니다.");
     default:
       return t("연결을 확인하고 다시 시도하세요.");
+  }
+}
+
+/** Words for a submodule's state (sidebar dot tooltip, file row tag). */
+export function submoduleLabel(s: SubmoduleStatus): string {
+  switch (s) {
+    case "uninitialized":
+      return t("초기화하지 않은 하위 모듈");
+    case "clean":
+      return t("기록된 커밋 그대로인 하위 모듈");
+    case "modified":
+      return t("안에서 바뀐 파일이 있는 하위 모듈");
+    case "outOfDate":
+      return t("기록된 커밋과 다른 커밋에 있는 하위 모듈");
   }
 }

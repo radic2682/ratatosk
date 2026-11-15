@@ -10,8 +10,10 @@ import type {
   PromptClosedPayload,
   PromptPayload,
   RepoEventPayload,
+  TerminalPayload,
   UpdateProgress,
 } from "../types";
+import { createMockTerminals } from "./terminal";
 import { PNG_AFTER, PNG_BEFORE } from "./images";
 import { MockRepo, type RepoKind } from "./repo";
 
@@ -120,6 +122,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
   const connL = new Set<Listener<ConnectionPayload>>();
   const updL = new Set<Listener<UpdateProgress>>();
   const closedL = new Set<Listener<PromptClosedPayload>>();
+  const termL = new Set<Listener<TerminalPayload>>();
+  const terminals = createMockTerminals((p) => termL.forEach((l) => l(p)));
   const sessions = new Map<string, Session>();
   const prompts = new Map<string, (answer: string | null) => void>();
   const uploaded = new Set<string>();
@@ -289,6 +293,12 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       case "blame":
         return { type: "blame", ...repo().blame(req.path) };
       case "blob": {
+        if (req.rev === ":1" || req.rev === ":2" || req.rev === ":3") {
+          const text = repo().conflictStage(req.path, req.rev);
+          if (text === null) throw err("notFound", `no stage ${req.rev} for ${req.path}`);
+          const data = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+          return { type: "blob", data, size: text.length, truncated: false };
+        }
         if (req.path === ".git/MERGE_MSG") {
           const msg = repo().mergeMessage();
           if (msg === null) throw err("notFound", "cannot read file\n.git/MERGE_MSG: No such file or directory");
@@ -381,7 +391,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return done(repo().merge(req.branch));
       case "fetch":
         await stream(s, cid, repo().fetchLines());
-        return done(repo().fetch(req.remote, !!req.prune));
+        return done(repo().fetch(req.remote, !!req.prune, req.refspecs ?? []));
       case "pull":
         await stream(s, cid, [...repo().fetchLines(), "Updating 3f2a1b9..8c7d6e5"]);
         return done(repo().pull(req.mode ?? "default"));
@@ -405,6 +415,33 @@ hint: its remote counterpart. Pull first, then push again.`);
         return done(repo().stashSave(req.message, req.includeUntracked, req.paths ?? null));
       case "stashClear":
         return done(repo().stashClear());
+      case "submoduleUpdate":
+        await stream(s, cid, ["Submodule path 'vendor/lib': checked out '3f2a1b9'"]);
+        return done([{ type: "workTreeChanged", paths: [] }]);
+      case "submoduleSync":
+        return done([]);
+      case "worktrees":
+        return { type: "worktrees", worktrees: repo().worktrees() };
+      case "worktreeAdd":
+        return done(repo().worktreeAdd(req.path, req.branch, req.newBranch));
+      case "worktreeRemove":
+        return done(repo().worktreeRemove(req.path));
+      case "worktreePrune":
+        return done([]);
+      case "lfsLocks":
+      case "lfsLock":
+      case "lfsUnlock":
+        throw err("notFound", "no LFS server for this repository");
+      case "writeFile":
+        return done(repo().writeFile(req.path, req.stage));
+      case "flowConfig":
+        return { type: "flowConfig", config: repo().flow };
+      case "flowInit":
+        return done(repo().flowInit(req.main, req.develop, req.prefixes));
+      case "flowStart":
+        return done(repo().flowStart(req.kind, req.name));
+      case "flowFinish":
+        return done(repo().flowFinish(req.kind, req.name));
       case "stashApply":
       case "stashPop":
       case "stashDrop": {
@@ -534,6 +571,11 @@ hint: its remote counterpart. Pull first, then push again.`);
       res?.(answer);
     },
 
+    async platform() {
+      // #mac in the URL previews the macOS chrome (traffic lights over the top-left corner).
+      return location.hash.includes("mac") ? { os: "macos" as const, arch: "aarch64", titleBar: "overlay" as const, trafficLightInset: 78 } : { os: "windows" as const, arch: "x86_64", titleBar: "custom" as const, trafficLightInset: 0 };
+    },
+
     async windowControl() {
       /* no window in the browser */
     },
@@ -580,6 +622,8 @@ sessions: ${sessions.size}`;
     onPrompt: (cb) => (promptL.add(cb), () => promptL.delete(cb)),
     onPromptClosed: (cb) => (closedL.add(cb), () => closedL.delete(cb)),
     onConnection: (cb) => (connL.add(cb), () => connL.delete(cb)),
+    ...terminals,
+    onTerminal: (cb) => (termL.add(cb), () => termL.delete(cb)),
   };
   if (!demoMode) (window as unknown as { __strataMock?: MockControls }).__strataMock = bridge.controls;
   return bridge;

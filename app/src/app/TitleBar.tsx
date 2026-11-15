@@ -6,6 +6,7 @@ import { IconButton } from "../ui/primitives";
 import type { ThemePref } from "../ui/theme";
 import { AppMenu } from "./AppMenu";
 import { cx } from "../ui/util";
+import { usePlatform } from "../ui/platform";
 import type { Tab } from "./tabs";
 import { repoName } from "../core/session";
 
@@ -19,6 +20,8 @@ export function tabTitle(tab: Tab): { name: string; host?: string } {
 
 /** Minimize / maximize / close. Also used by the crash screen. */
 export function WindowButtons() {
+  // macOS draws its own traffic lights.
+  if (usePlatform().titleBar === "overlay") return null;
   return (
     <div className="wc" data-tauri-drag-region="false">
       <button type="button" aria-label={t("최소화")} data-tip={t("최소화")} data-tip-pos="below" onClick={() => void bridge.windowControl("minimize").catch(() => {})}>

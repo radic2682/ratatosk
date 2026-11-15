@@ -171,9 +171,18 @@ export function createMockForge(): ForgeApi {
         const name = p.headRepo.split("/")[0];
         const exists = remotes.some((r) => r.name === name);
         // The mock repo has no fork branches; start from main so the flow completes.
-        return { number, refspec: `pull/${number}/head`, remote: exists ? name : origin, addRemote: exists ? null : { name, url: `git@git.example.com:${p.headRepo}.git` }, remoteBranch: `${origin}/main`, branch: p.head };
+        return {
+          number,
+          refspec: `pull/${number}/head`,
+          remote: origin,
+          addRemote: null,
+          fetchRefspecs: [`+refs/pull/${number}/head:refs/remotes/${origin}/pr/${number}`],
+          remoteBranch: `${origin}/pr/${number}`,
+          branch: p.head,
+          fallback: { remote: exists ? name : name, addRemote: exists ? null : { name, url: `git@git.example.com:${p.headRepo}.git` }, remoteBranch: `${origin}/main` },
+        };
       }
-      return { number, refspec: `pull/${number}/head`, remote: origin, addRemote: null, remoteBranch: `${origin}/main`, branch: p.head };
+      return { number, refspec: `pull/${number}/head`, remote: origin, addRemote: null, fetchRefspecs: [`+refs/pull/${number}/head:refs/remotes/${origin}/pr/${number}`], remoteBranch: `${origin}/pr/${number}`, branch: p.head };
     },
   };
 }
