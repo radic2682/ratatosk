@@ -145,6 +145,31 @@ pub enum Request {
     Diff {
         target: DiffTarget,
         path: String,
+        /// `git diff -w`. Hunk staging is refused while this is on.
+        #[serde(default)]
+        ignore_whitespace: bool,
+    },
+    /// Files changed between two revisions; `to: None` means the work tree.
+    Compare {
+        from: String,
+        to: Option<String>,
+    },
+    /// Commits that touched one path (follows renames), newest first.
+    FileHistory {
+        path: String,
+        limit: u32,
+    },
+    Blame {
+        path: String,
+        /// None = work tree.
+        rev: Option<String>,
+    },
+    /// Raw file contents, for image diffs. `rev`: None = work tree,
+    /// ":" = index, otherwise any revision. Capped at `max_bytes`.
+    Blob {
+        rev: Option<String>,
+        path: String,
+        max_bytes: u32,
     },
     Stage {
         paths: Vec<String>,
@@ -157,17 +182,129 @@ pub enum Request {
         path: String,
         hunk: u32,
         reverse: bool,
+        /// `Hunk.id` the client saw; the server refuses with Conflict when the
+        /// current hunk at that index has a different id (the diff moved on).
+        #[serde(default)]
+        hunk_id: Option<String>,
+    },
+    /// Stages (or unstages when `reverse`) selected lines of one hunk.
+    /// `lines` index into `Hunk.lines` of the matching Unstaged/Staged diff.
+    StageLines {
+        path: String,
+        hunk: u32,
+        lines: Vec<u32>,
+        reverse: bool,
+        /// `Hunk.id` the client saw; the server refuses with Conflict when the
+        /// current hunk at that index has a different id (the diff moved on).
+        #[serde(default)]
+        hunk_id: Option<String>,
     },
     /// Throws away work-tree changes (and deletes untracked files) for paths.
     Discard {
         paths: Vec<String>,
     },
+    /// Throws away one hunk, or only `lines` of it, from the work tree.
+    DiscardHunk {
+        path: String,
+        hunk: u32,
+        #[serde(default)]
+        lines: Option<Vec<u32>>,
+        /// `Hunk.id` the client saw; the server refuses with Conflict when the
+        /// current hunk at that index has a different id (the diff moved on).
+        #[serde(default)]
+        hunk_id: Option<String>,
+    },
+    /// Appends a pattern to the repo's .gitignore.
+    Ignore {
+        pattern: String,
+    },
     Commit {
         message: String,
         amend: bool,
+        #[serde(default)]
+        sign_off: bool,
+        /// `--no-verify`: skip pre-commit and commit-msg hooks.
+        #[serde(default)]
+        no_verify: bool,
     },
+    /// Contents of the file named by `commit.template`, if any.
+    CommitTemplate,
+    /// Checks out a branch, a tag or a commit (detached for tags/commits).
     Checkout {
         branch: String,
+    },
+    CherryPick {
+        sha: String,
+    },
+    Revert {
+        sha: String,
+    },
+    Reset {
+        target: String,
+        mode: ResetMode,
+    },
+    /// Abort / continue / skip the merge, rebase, cherry-pick or revert in progress.
+    Operation {
+        action: OperationAction,
+    },
+    /// Resolves a conflicted file by taking one side, then stages it.
+    ResolveConflict {
+        path: String,
+        side: ConflictSide,
+    },
+    Rebase {
+        onto: String,
+    },
+    CreateTag {
+        name: String,
+        target: String,
+        /// Some = annotated tag with this message.
+        message: Option<String>,
+    },
+    DeleteTag {
+        name: String,
+    },
+    /// Pushes a tag, or deletes it on the remote when `delete`.
+    PushTag {
+        name: String,
+        remote: Option<String>,
+        #[serde(default)]
+        delete: bool,
+    },
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    RemoveRemote {
+        name: String,
+    },
+    RenameRemote {
+        from: String,
+        to: String,
+    },
+    SetRemoteUrl {
+        name: String,
+        url: String,
+    },
+    /// Hides branches from the graph or shows only some (solo). Empty lists
+    /// reset. The server rebuilds and sends RefsChanged.
+    SetGraphFilter {
+        hidden: Vec<String>,
+        solo: Vec<String>,
+    },
+    /// Finds git repos under `path`, at most `depth` levels down.
+    ScanRepos {
+        path: String,
+        depth: u32,
+    },
+    /// `git clone <url> <dir>` on the server (streams progress).
+    Clone {
+        url: String,
+        dir: String,
+    },
+    /// `git init <path>`.
+    Init {
+        path: String,
     },
     CreateBranch {
         name: String,
@@ -187,16 +324,29 @@ pub enum Request {
     },
     Fetch {
         remote: Option<String>,
+        /// `--prune`. With `remote: None`, fetches all remotes.
+        #[serde(default)]
+        prune: bool,
     },
-    Pull,
+    Pull {
+        #[serde(default)]
+        mode: PullMode,
+    },
     Push {
         force: bool,
         set_upstream: bool,
+        /// Also push tags (`--follow-tags`).
+        #[serde(default)]
+        tags: bool,
     },
     StashSave {
         message: Option<String>,
         include_untracked: bool,
+        /// Stash only these paths.
+        #[serde(default)]
+        paths: Option<Vec<String>>,
     },
+    StashClear,
     StashApply {
         index: u32,
     },
@@ -221,6 +371,65 @@ pub enum DiffTarget {
     Staged,
     /// Commit vs its first parent (or empty tree for root commits).
     Commit { sha: String },
+    /// Between two revisions; `to: None` = work tree.
+    Range { from: String, to: Option<String> },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PullMode {
+    /// Whatever the repo's git config says.
+    #[default]
+    Default,
+    FastForwardOnly,
+    Merge,
+    Rebase,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ResetMode {
+    Soft,
+    Mixed,
+    Hard,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum OperationAction {
+    Abort,
+    Continue,
+    Skip,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictSide {
+    Ours,
+    Theirs,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub sha: String,
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    pub time: i64,
+    /// Path at that commit (differs after renames).
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameLine {
+    pub sha: String,
+    pub author: String,
+    pub time: i64,
+    pub summary: String,
+    pub line_no: u32,
+    pub text: String,
 }
 
 // ───────────────────────── responses ─────────────────────────
@@ -266,6 +475,29 @@ pub enum Response {
     },
     Diff {
         diff: FileDiff,
+    },
+    Compare {
+        files: Vec<FileChange>,
+        truncated: bool,
+    },
+    History {
+        entries: Vec<HistoryEntry>,
+    },
+    Blame {
+        lines: Vec<BlameLine>,
+        truncated: bool,
+    },
+    Blob {
+        /// Base64.
+        data: String,
+        size: u64,
+        truncated: bool,
+    },
+    Template {
+        text: Option<String>,
+    },
+    Repos {
+        paths: Vec<String>,
     },
     /// Mutations answer with this; the frontend refreshes from events.
     Done {
@@ -469,6 +701,13 @@ pub struct FileDiff {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Hunk {
+    /// Short hash of the hunk's header and lines; echo it back in
+    /// StageHunk/StageLines/DiscardHunk so a stale click can't hit the wrong hunk.
+    #[serde(default)]
+    pub id: String,
+    /// False when the hunk was cut by truncation: it must not be staged.
+    #[serde(default = "yes")]
+    pub complete: bool,
     /// The "@@ -a,b +c,d @@ context" line.
     pub header: String,
     pub old_start: u32,
@@ -496,6 +735,10 @@ pub enum LineKind {
     Remove,
     /// "\ No newline at end of file"
     NoNewline,
+}
+
+fn yes() -> bool {
+    true
 }
 
 // ───────────────────────── events ─────────────────────────
