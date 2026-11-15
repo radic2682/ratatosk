@@ -2,16 +2,20 @@
 //! they can be tested without a repository.
 
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 use strata_protocol::Segment;
 
 /// Number of palette entries the app knows about (`color` is always `< PALETTE`).
 pub const PALETTE: u16 = 8;
 
-/// Orders `nodes` so every commit comes before all of its parents, preferring
-/// the newest commit time whenever several commits are ready (like
-/// `git log --date-order`).
+/// Orders `nodes` so every commit comes before all of its parents and branch
+/// lines stay together (like `git log --graph --topo-order`): each branch's
+/// first-parent chain is emitted in one run instead of interleaving with
+/// other branches by date, and a merged-in branch comes right under its merge
+/// commit, so its lane closes quickly. Tips start newest commit time first.
+/// Emitting the main line first instead leaves every merged topic's lane open
+/// until the main line reaches its fork point: on git.git that measured 382
+/// lanes wide against 157 this way.
 ///
 /// `parents[i]` holds the parent indices of node `i`; parents outside `nodes`
 /// are ignored. `nodes` must not contain duplicates. Indices refer to a shared
@@ -19,7 +23,7 @@ pub const PALETTE: u16 = 8;
 pub fn topo_order(nodes: &[u32], parents: &[impl AsRef<[u32]>], time: &[i64]) -> Vec<u32> {
     const ABSENT: u32 = u32::MAX;
     let n = parents.len();
-    // children count per node; ABSENT marks nodes that are not part of the set
+    // children not yet emitted, per node; ABSENT marks nodes outside the set
     let mut pending = vec![ABSENT; n];
     for &c in nodes {
         pending[c as usize] = 0;
@@ -31,23 +35,27 @@ pub fn topo_order(nodes: &[u32], parents: &[impl AsRef<[u32]>], time: &[i64]) ->
             }
         }
     }
-    let mut heap: BinaryHeap<(i64, Reverse<u32>)> = BinaryHeap::new();
-    for &c in nodes {
-        if pending[c as usize] == 0 {
-            heap.push((time[c as usize], Reverse(c)));
-        }
-    }
+    let mut tips: Vec<u32> = nodes
+        .iter()
+        .copied()
+        .filter(|&c| pending[c as usize] == 0)
+        .collect();
+    // oldest first, so the newest tip is on top of the stack
+    tips.sort_by_key(|&c| (time[c as usize], Reverse(c)));
+    let mut stack = tips;
     let mut out = Vec::with_capacity(nodes.len());
-    while let Some((_, Reverse(c))) = heap.pop() {
+    while let Some(c) = stack.pop() {
         out.push(c);
-        for &p in parents[c as usize].as_ref() {
+        // the last parent ends up on top: a merged branch is emitted right
+        // under its merge, before the main line resumes (as `git log --graph`)
+        for &p in parents[c as usize].as_ref().iter() {
             let slot = &mut pending[p as usize];
             if *slot == ABSENT {
                 continue;
             }
             *slot -= 1;
             if *slot == 0 {
-                heap.push((time[p as usize], Reverse(p)));
+                stack.push(p);
             }
         }
     }
@@ -137,16 +145,25 @@ fn dot_lane(lanes: &Lanes, r: u32) -> (usize, bool) {
     }
 }
 
-/// Moves the lane state past `row` and returns its (lane, color).
+/// A lane that ends early by bending into another column: (from, to, color).
+type Redirect = (u16, u16, u16);
+
+/// Moves the lane state past `row` and returns its (lane, color). Lanes that
+/// bend into the commit's lane during this row are added to `redirects`.
 ///
-/// Rules: the first parent continues the commit's lane; further parents join
-/// a lane already heading for them, or open a new one; every lane heading for
-/// this commit ends here; freed lanes are reused from the left.
+/// Rules: one lane per target commit, so lines heading for the same commit
+/// join as early as possible (this is what keeps wide histories narrow).
+/// The first parent continues the commit's lane; if another lane already
+/// heads for it, the leftmost of the two survives (a lane to the right bends
+/// into the commit's lane, or the commit's edge joins a lane to the left).
+/// Further parents join a lane already heading for them, or open a new one.
+/// Freed lanes are reused from the left.
 fn step(
     lanes: &mut Lanes,
     row: usize,
     parents: &[u32],
     seed: &impl Fn(usize) -> u64,
+    redirects: &mut Vec<Redirect>,
 ) -> (u16, u16) {
     let r = row as u32;
     let (cl, existing) = dot_lane(lanes, r);
@@ -162,26 +179,40 @@ fn step(
             *l = None;
         }
     }
+    let heading = |lanes: &Lanes, p: u32| {
+        lanes
+            .iter()
+            .position(|l| matches!(l, Some(x) if x.target == p))
+    };
     for (i, &p) in parents.iter().enumerate() {
         if parents[..i].contains(&p) {
             continue;
         }
-        if i == 0 {
-            lanes[cl] = Some(Lane {
-                target: p,
-                born: r,
-                color,
-                first_parent: true,
-            });
-        } else if !lanes.iter().any(|l| matches!(l, Some(x) if x.target == p)) {
-            let k = free_slot(lanes);
-            let c = pick_color(seed(p as usize), lanes, k, Some(color));
-            lanes[k] = Some(Lane {
-                target: p,
-                born: r,
-                color: c,
-                first_parent: false,
-            });
+        let fresh = Lane {
+            target: p,
+            born: r,
+            color,
+            first_parent: true,
+        };
+        match (i, heading(lanes, p)) {
+            (0, None) => lanes[cl] = Some(fresh),
+            (0, Some(k)) if k > cl => {
+                let old = lanes[k].take().expect("lane heading for p");
+                redirects.push((k as u16, cl as u16, old.color));
+                lanes[cl] = Some(fresh);
+            }
+            // joins the lane already heading there (drawn by `down_of`)
+            (_, Some(_)) => {}
+            (_, None) => {
+                let k = free_slot(lanes);
+                let c = pick_color(seed(p as usize), lanes, k, Some(color));
+                lanes[k] = Some(Lane {
+                    target: p,
+                    born: r,
+                    color: c,
+                    first_parent: false,
+                });
+            }
         }
     }
     while matches!(lanes.last(), Some(None)) {
@@ -191,8 +222,16 @@ fn step(
 }
 
 /// Segments between row `r` and the next, from the lane state right after `r`.
-fn down_of(lanes: &Lanes, r: u32, cl: u16, parents: &[u32], next_dot: Option<u16>) -> Vec<Segment> {
-    let mut segs: Vec<(u16, u16, u16)> = Vec::with_capacity(lanes.len() + parents.len());
+fn down_of(
+    lanes: &Lanes,
+    r: u32,
+    cl: u16,
+    parents: &[u32],
+    redirects: &[Redirect],
+    next_dot: Option<u16>,
+) -> Vec<Segment> {
+    let mut segs: Vec<Redirect> = Vec::with_capacity(lanes.len() + parents.len() + redirects.len());
+    segs.extend_from_slice(redirects);
     for (k, l) in lanes.iter().enumerate() {
         let Some(l) = l else { continue };
         if l.born < r {
@@ -202,8 +241,8 @@ fn down_of(lanes: &Lanes, r: u32, cl: u16, parents: &[u32], next_dot: Option<u16
             segs.push((cl, k as u16, l.color));
         }
     }
-    // merge edges that join a lane already heading for that parent
-    for (i, &p) in parents.iter().enumerate().skip(1) {
+    // edges that join a lane already heading for that parent
+    for (i, &p) in parents.iter().enumerate() {
         if parents[..i].contains(&p) {
             continue;
         }
@@ -249,11 +288,13 @@ where
         width: 0,
     };
     let mut lanes: Lanes = Vec::new();
+    let mut redirects = Vec::new();
     for row in 0..rows {
         if row % CHECKPOINT == 0 {
             out.checkpoints.push(lanes.clone());
         }
-        let (cl, color) = step(&mut lanes, row, parents(row), &seed);
+        let (cl, color) = step(&mut lanes, row, parents(row), &seed, &mut redirects);
+        redirects.clear();
         out.width = out.width.max(lanes.len() as u16).max(cl + 1);
         out.lane.push(cl);
         out.color.push(color);
@@ -285,15 +326,25 @@ impl Layout {
         }
         let cp = start / CHECKPOINT;
         let mut lanes = self.checkpoints[cp].clone();
+        let mut redirects = Vec::new();
         for row in cp * CHECKPOINT..start {
-            step(&mut lanes, row, parents(row), &seed);
+            step(&mut lanes, row, parents(row), &seed, &mut redirects);
+            redirects.clear();
         }
         let mut out = Vec::with_capacity(end - start);
         for row in start..end {
-            let (cl, _) = step(&mut lanes, row, parents(row), &seed);
+            let (cl, _) = step(&mut lanes, row, parents(row), &seed, &mut redirects);
             debug_assert_eq!(cl, self.lane[row], "replay diverged at row {row}");
             let next = (row + 1 < self.len()).then(|| dot_lane(&lanes, row as u32 + 1).0 as u16);
-            out.push(down_of(&lanes, row as u32, cl, parents(row), next));
+            out.push(down_of(
+                &lanes,
+                row as u32,
+                cl,
+                parents(row),
+                &redirects,
+                next,
+            ));
+            redirects.clear();
         }
         out
     }
@@ -708,14 +759,31 @@ mod tests {
     }
 
     #[test]
-    fn topo_prefers_newer_and_keeps_children_first() {
-        // 0 has parent 2 (old), 1 is unrelated and newer than 2
+    fn topo_keeps_lines_together_and_children_first() {
+        // 0 has parent 2 (old), 1 is an unrelated tip, newer than 2: 0's line
+        // finishes before the next tip starts
         let parents = vec![vec![2u32], vec![], vec![]];
         let time = vec![30, 20, 10];
-        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![0, 1, 2]);
-        // a child with an older timestamp (clock skew) still precedes its parent
+        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![0, 2, 1]);
+        // tips go newest first
         let time = vec![5, 20, 10];
         assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![1, 0, 2]);
+
+        // m3 merges t2 into m2; by date the topic would interleave with main.
+        // The merged branch comes right under its merge, then the main line.
+        let (m3, t2, m2, t1, m1) = (0u32, 1, 2, 3, 4);
+        let parents = vec![vec![m2, t2], vec![t1], vec![m1], vec![m1], vec![]];
+        let time = vec![10, 9, 8, 7, 1];
+        assert_eq!(
+            topo_order(&[0, 1, 2, 3, 4], &parents, &time),
+            vec![m3, t2, t1, m2, m1]
+        );
+
+        // a parent waits for all of its children even when its line is next
+        let (a, b, base) = (0u32, 1, 2);
+        let parents = vec![vec![base], vec![base], vec![]];
+        let time = vec![10, 5, 1];
+        assert_eq!(topo_order(&[0, 1, 2], &parents, &time), vec![a, b, base]);
     }
 
     #[test]

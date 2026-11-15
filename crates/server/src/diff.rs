@@ -8,6 +8,10 @@ use crate::git;
 
 /// Diffs longer than this many lines are cut off (`truncated = true`).
 pub const MAX_LINES: usize = 5000;
+/// A single line longer than this (minified code, data files) is cut for display.
+pub const MAX_LINE_BYTES: usize = 4000;
+/// Total text kept for display, far below the frame limit.
+pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// The empty tree, for diffing a root commit (SHA-1 repositories).
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -71,6 +75,8 @@ pub fn parse(data: &[u8], max_lines: Option<usize>) -> Parsed {
     }
 
     let mut total = 0usize;
+    let mut bytes = 0usize;
+    let mut cut_line = false;
     while let Some(line) = lines.next() {
         let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
         if !trimmed.starts_with(b"@@ ") {
@@ -135,15 +141,27 @@ pub fn parse(data: &[u8], max_lines: Option<usize>) -> Parsed {
             };
             raw.extend_from_slice(l);
             total += 1;
-            if max_lines.is_some_and(|m| total > m) {
+            let display = max_lines.is_some();
+            if max_lines.is_some_and(|m| total > m) || (display && bytes > MAX_BYTES) {
                 p.truncated = true;
                 continue;
             }
+            let mut text = text_of(text);
+            if display && text.len() > MAX_LINE_BYTES {
+                let mut end = MAX_LINE_BYTES;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push('…');
+                cut_line = true;
+            }
+            bytes += text.len();
             hunk.lines.push(DiffLine {
                 kind,
                 old_no: o,
                 new_no: n,
-                text: text_of(text),
+                text,
             });
         }
         if p.truncated {
@@ -161,6 +179,8 @@ pub fn parse(data: &[u8], max_lines: Option<usize>) -> Parsed {
             break;
         }
     }
+    // Hunks with cut lines stay stageable: staging re-parses without caps.
+    p.truncated |= cut_line;
     p
 }
 
@@ -464,6 +484,45 @@ index 1111111..2222222 100644
         let p = parse(data, None);
         assert!(p.binary);
         assert!(p.hunks.is_empty());
+    }
+
+    #[test]
+    fn cuts_huge_lines_and_huge_totals() {
+        // one minified line far over the per-line cap
+        let long = "x".repeat(MAX_LINE_BYTES * 3);
+        let data = format!("diff --git a/m b/m\n--- a/m\n+++ b/m\n@@ -1 +1 @@\n-old\n+{long}\n");
+        let p = parse(data.as_bytes(), Some(MAX_LINES));
+        assert!(p.truncated);
+        let text = &p.hunks[0].lines[1].text;
+        assert!(text.len() <= MAX_LINE_BYTES + 3 && text.ends_with('…'));
+        assert_eq!(
+            p.raw_hunks.len(),
+            1,
+            "a hunk with a cut line can still be staged"
+        );
+        let full = parse(data.as_bytes(), None);
+        assert!(!full.truncated);
+        assert_eq!(full.hunks[0].lines[1].text.len(), long.len());
+
+        // multi-byte text is cut on a character boundary
+        let wide = "한".repeat(MAX_LINE_BYTES);
+        let data = format!("diff --git a/m b/m\n--- a/m\n+++ b/m\n@@ -0,0 +1 @@\n+{wide}\n");
+        let p = parse(data.as_bytes(), Some(MAX_LINES));
+        assert!(p.hunks[0].lines[0].text.ends_with('…'));
+
+        // under the line cap but over the byte cap
+        let line = "y".repeat(MAX_LINE_BYTES - 10);
+        let n = MAX_BYTES / line.len() + 50;
+        assert!(n < MAX_LINES);
+        let mut data =
+            format!("diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -0,0 +1,{n} @@\n").into_bytes();
+        for _ in 0..n {
+            data.extend_from_slice(format!("+{line}\n").as_bytes());
+        }
+        let p = parse(&data, Some(MAX_LINES));
+        assert!(p.truncated);
+        let kept: usize = p.hunks[0].lines.iter().map(|l| l.text.len()).sum();
+        assert!(kept <= MAX_BYTES + MAX_LINE_BYTES, "{kept}");
     }
 
     #[test]

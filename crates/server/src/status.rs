@@ -204,6 +204,9 @@ pub fn operation(git_dir: &Path) -> Option<String> {
     Some(op.to_string())
 }
 
+/// Entries per status list sent at most.
+pub const MAX_ENTRIES: usize = 100_000;
+
 /// How many untracked files get their lines counted; beyond this the UI just
 /// shows them without numbers.
 const MAX_COUNTED_UNTRACKED: usize = 500;
@@ -274,6 +277,17 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
         }
     }
 
+    // No protocol flag for a cut list; this only keeps a pathological tree
+    // (a million untracked files) from producing an unsendable frame.
+    for list in [&mut p.staged, &mut p.unstaged] {
+        if list.len() > MAX_ENTRIES {
+            crate::log!(
+                "status list cut from {} to {MAX_ENTRIES} entries",
+                list.len()
+            );
+            list.truncate(MAX_ENTRIES);
+        }
+    }
     Ok(Status {
         branch: p.branch,
         upstream: p.upstream,

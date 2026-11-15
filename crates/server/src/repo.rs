@@ -155,7 +155,15 @@ impl Store {
             Err(_) => (String::new(), String::new(), 0),
         };
         let commit_time = c.committer().map(|s| s.seconds()).unwrap_or(author_time);
-        let summary = c.message().summary().to_str_lossy().into_owned();
+        let mut summary = c.message().summary().to_str_lossy().into_owned();
+        if summary.len() > MAX_SUMMARY {
+            let mut end = MAX_SUMMARY;
+            while !summary.is_char_boundary(end) {
+                end -= 1;
+            }
+            summary.truncate(end);
+            summary.push('…');
+        }
         CommitInfo {
             id,
             parents,
@@ -285,6 +293,12 @@ fn short_name(full: &str) -> &str {
 
 // ───────────────────────── graph ─────────────────────────
 
+/// Rough JSON budget of one Log page; well under the frame limit.
+const PAGE_BUDGET: usize = 16 * 1024 * 1024;
+/// Summaries are one line in the UI; a message without a blank line can make
+/// the "summary" arbitrarily long.
+const MAX_SUMMARY: usize = 1000;
+
 pub struct Graph {
     pub rows: Vec<Arc<CommitInfo>>,
     row_of: gix::hashtable::HashMap<ObjectId, u32>,
@@ -318,25 +332,38 @@ impl Graph {
             .layout
             .downs(start, end, |r| self.row_parents(r), |r| self.seeds[r])
             .into_iter();
-        (start..end)
-            .map(|r| {
-                let c = &self.rows[r];
-                let sha = c.id.to_string();
-                GraphRow {
-                    short: sha[..7.min(sha.len())].to_string(),
-                    sha,
-                    parents: c.parent_ids.iter().map(|p| p.to_string()).collect(),
-                    summary: c.summary.to_string(),
-                    author: c.author.to_string(),
-                    email: c.email.to_string(),
-                    time: c.author_time,
-                    lane: self.layout.lane[r],
-                    color: self.layout.color[r],
-                    down: downs.next().unwrap_or_default(),
-                    refs: self.labels.get(&(r as u32)).cloned().unwrap_or_default(),
-                }
-            })
-            .collect()
+        let mut size = 0usize;
+        let mut rows = Vec::with_capacity(end - start);
+        for r in start..end {
+            let c = &self.rows[r];
+            let sha = c.id.to_string();
+            let row = GraphRow {
+                short: sha[..7.min(sha.len())].to_string(),
+                sha,
+                parents: c.parent_ids.iter().map(|p| p.to_string()).collect(),
+                summary: c.summary.to_string(),
+                author: c.author.to_string(),
+                email: c.email.to_string(),
+                time: c.author_time,
+                lane: self.layout.lane[r],
+                color: self.layout.color[r],
+                down: downs.next().unwrap_or_default(),
+                refs: self.labels.get(&(r as u32)).cloned().unwrap_or_default(),
+            };
+            // rough JSON size; a short page is valid (the client pages by row count)
+            size += 400
+                + row.summary.len()
+                + row.author.len()
+                + row.email.len()
+                + 45 * row.parents.len()
+                + 40 * row.down.len()
+                + row.refs.iter().map(|l| 60 + l.name.len()).sum::<usize>();
+            if size > PAGE_BUDGET && !rows.is_empty() {
+                break;
+            }
+            rows.push(row);
+        }
+        rows
     }
 
     /// Full id, or a unique-enough hex prefix (first match, newest first).
@@ -803,7 +830,19 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
         None => cmd.arg("--root").arg(sha),
     };
     let out = git::run_ok(&mut cmd, "diff-tree")?;
+    let mut files = parse_raw_numstat(&out.stdout);
+    let files_truncated = files.len() > MAX_DETAIL_FILES;
+    files.truncate(MAX_DETAIL_FILES);
+    if message.len() > MAX_MESSAGE {
+        let mut cut = MAX_MESSAGE;
+        while !message.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        message.truncate(cut);
+        message.push('…');
+    }
     Ok(CommitDetail {
+        files_truncated,
         sha: id.to_string(),
         parents,
         author: author.name.trim().to_str_lossy().into_owned(),
@@ -812,9 +851,15 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
         committer: committer.name.trim().to_str_lossy().into_owned(),
         commit_time: committer.seconds(),
         message,
-        files: parse_raw_numstat(&out.stdout),
+        files,
     })
 }
+
+/// Files listed in a commit detail; imports and vendoring commits can touch
+/// far more, and the list is only for browsing.
+pub const MAX_DETAIL_FILES: usize = 3000;
+/// Bytes of commit message sent; keeps the response well inside one frame.
+const MAX_MESSAGE: usize = 256 * 1024;
 
 // ───────────────────────── repository location ─────────────────────────
 

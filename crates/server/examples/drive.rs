@@ -102,7 +102,12 @@ fn main() {
                             serde_json::to_string_pretty(&result).unwrap()
                         );
                     } else {
-                        println!("{took:>9.1?}  {step}: {}", summarize(&result));
+                        let bytes = serde_json::to_vec(&result).map(|v| v.len()).unwrap_or(0);
+                        println!(
+                            "{took:>9.1?}  {step} ({} KB): {}",
+                            bytes / 1024,
+                            summarize(&result)
+                        );
                     }
                     if let RpcResult::Ok {
                         value: Response::Log { rows, .. },

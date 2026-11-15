@@ -583,6 +583,56 @@ fn poll_snapshot(cfg: &Config) -> HashMap<PathBuf, Stamp> {
         .collect()
 }
 
+/// How often polling asks git about the work tree, and how often once a
+/// probe turns out slow (huge trees).
+const PROBE_EVERY: Duration = Duration::from_secs(3);
+const PROBE_SLOW_EVERY: Duration = Duration::from_secs(10);
+const PROBE_SLOW: Duration = Duration::from_secs(1);
+
+/// Work-tree fingerprint for polling: every path git reports as changed,
+/// keyed to its status record plus the file's stat, so editing a file that
+/// is already modified still registers.
+fn probe_worktree(root: &Path) -> Option<HashMap<String, u64>> {
+    let out = git::run(git::read_cmd(root).args([
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--untracked-files=normal",
+    ]))
+    .ok()?;
+    if !out.ok() {
+        return None;
+    }
+    let p = crate::status::parse_porcelain(&out.stdout);
+    let mut map: HashMap<String, u64> = HashMap::new();
+    for (side, f) in p
+        .staged
+        .iter()
+        .map(|f| (b'S', f))
+        .chain(p.unstaged.iter().map(|f| (b'W', f)))
+    {
+        let st = stamp(&root.join(&f.path));
+        let key = format!("{}{:?}{:?}{:?}", side as char, f.kind, f.old_path, st);
+        let h = crate::graph::stable_hash(key.as_bytes());
+        let e = map.entry(f.path.clone()).or_insert(0);
+        *e = e.wrapping_mul(31).wrapping_add(h);
+    }
+    Some(map)
+}
+
+/// Paths whose fingerprint differs, sorted, at most [`SAMPLE`].
+fn probe_diff(a: &HashMap<String, u64>, b: &HashMap<String, u64>) -> Vec<String> {
+    let mut paths: Vec<String> = a
+        .iter()
+        .filter(|(k, v)| b.get(*k) != Some(v))
+        .map(|(k, _)| k.clone())
+        .chain(b.keys().filter(|k| !a.contains_key(*k)).cloned())
+        .collect();
+    paths.sort();
+    paths.truncate(SAMPLE);
+    paths
+}
+
 fn poll_loop(
     cfg: Config,
     stop: Arc<AtomicBool>,
@@ -591,6 +641,22 @@ fn poll_loop(
 ) {
     polling.store(true, Ordering::SeqCst);
     let mut prev = poll_snapshot(&cfg);
+    let probe = |root: &Path| {
+        let t = Instant::now();
+        let r = probe_worktree(root);
+        let every = if t.elapsed() > PROBE_SLOW {
+            PROBE_SLOW_EVERY
+        } else {
+            PROBE_EVERY
+        };
+        (r, every)
+    };
+    let (mut tree, mut probe_every) = if cfg.bare {
+        (None, PROBE_EVERY)
+    } else {
+        probe(&cfg.root)
+    };
+    let mut next_probe = Instant::now() + probe_every;
     loop {
         let until = Instant::now() + POLL_EVERY;
         while Instant::now() < until {
@@ -614,15 +680,29 @@ fn poll_loop(
             }
         }
         prev = cur;
-        if p.refs || p.index {
+
+        let mut paths = Vec::new();
+        if !cfg.bare && Instant::now() >= next_probe {
+            let (now, every) = probe(&cfg.root);
+            probe_every = every;
+            next_probe = Instant::now() + probe_every;
+            if let (Some(before), Some(after)) = (&tree, &now) {
+                paths = probe_diff(before, after);
+            }
+            if now.is_some() {
+                tree = now;
+            }
+        }
+        let worktree = !paths.is_empty();
+        if p.refs || p.index || worktree {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
             on_change(Change::Batch {
                 refs: p.refs,
                 index: p.index,
-                worktree: false,
-                paths: Vec::new(),
+                worktree,
+                paths,
             });
         }
     }
@@ -872,6 +952,20 @@ mod tests {
         expect(&rx, "polled refs change", |c| {
             matches!(c, Change::Batch { refs: true, .. })
         });
+
+        // work-tree edits are found by the periodic probe, including a second
+        // edit to a file that is already modified, and new untracked files
+        let has = |c: &Change, p: &str| matches!(c, Change::Batch { worktree: true, paths, .. } if paths.iter().any(|x| x == p));
+        std::fs::write(root.join("a.txt"), "edited again\n").unwrap();
+        expect(&rx, "probe sees a.txt", |c| has(c, "a.txt"));
+        std::fs::write(root.join("a.txt"), "and once more, longer\n").unwrap();
+        expect(&rx, "probe sees the second edit", |c| has(c, "a.txt"));
+        std::fs::write(root.join("fresh.txt"), "new\n").unwrap();
+        std::fs::write(root.join("ignored.o"), "obj\n").unwrap();
+        let c = expect(&rx, "probe sees fresh.txt", |c| has(c, "fresh.txt"));
+        assert!(
+            !matches!(c, Change::Batch { paths, .. } if paths.iter().any(|p| p == "ignored.o"))
+        );
         drop(w);
     }
 }

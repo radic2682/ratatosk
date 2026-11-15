@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use strata_protocol::{DirEntry, ErrorCode, RpcError};
 
+/// Entries listed per directory at most.
+const MAX_ENTRIES: usize = 100_000;
+
 pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var)
@@ -90,6 +93,8 @@ pub fn list_dir(path: &str) -> Result<(String, Vec<DirEntry>), RpcError> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.name.cmp(&b.name))
     });
+    // Keeps a directory with millions of entries inside one frame.
+    entries.truncate(MAX_ENTRIES);
     Ok((display(strip_verbatim(&p)), entries))
 }
 

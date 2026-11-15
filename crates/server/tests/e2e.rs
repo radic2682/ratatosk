@@ -1293,4 +1293,58 @@ fn watcher_falls_back_to_polling() {
     c.event("IndexChanged via polling", |e| {
         matches!(e, Event::IndexChanged)
     });
+    env.write(
+        &r.join("b.txt"),
+        "edited in poll mode
+",
+    );
+    c.event(
+        "WorkTreeChanged via probe",
+        |e| matches!(e, Event::WorkTreeChanged { paths } if paths.iter().any(|p| p == "b.txt")),
+    );
+}
+
+#[test]
+fn commit_detail_caps_file_list() {
+    let env = Env::new();
+    let r = env.base.join("wide");
+    std::fs::create_dir_all(r.join("d")).unwrap();
+    env.git(&r, &["init", "-q"]);
+    for i in 0..3005 {
+        std::fs::write(
+            r.join(format!("d/f{i}.txt")),
+            "x
+",
+        )
+        .unwrap();
+    }
+    env.git(&r, &["add", "."]);
+    env.git(&r, &["commit", "-q", "-m", "many files"]);
+    env.write(
+        &r.join("d/f0.txt"),
+        "y
+",
+    );
+    env.git(&r, &["commit", "-q", "-am", "one file"]);
+    let mut c = env.serve(&[]);
+    c.open(&r);
+    let rows = c.log();
+    match c.ok(Request::CommitDetail {
+        sha: rows[1].sha.clone(),
+    }) {
+        Response::CommitDetail { detail } => {
+            assert_eq!(detail.files.len(), 3000);
+            assert!(detail.files_truncated);
+        }
+        other => panic!("{other:?}"),
+    }
+    match c.ok(Request::CommitDetail {
+        sha: rows[0].sha.clone(),
+    }) {
+        Response::CommitDetail { detail } => {
+            assert_eq!(detail.files.len(), 1);
+            assert!(!detail.files_truncated);
+        }
+        other => panic!("{other:?}"),
+    }
 }
