@@ -349,12 +349,21 @@ pub enum Request {
     StashClear,
     StashApply {
         index: u32,
+        /// Stash commit the client saw; refused with Conflict if stash@{index} moved.
+        #[serde(default)]
+        sha: Option<String>,
     },
     StashPop {
         index: u32,
+        /// Stash commit the client saw; refused with Conflict if stash@{index} moved.
+        #[serde(default)]
+        sha: Option<String>,
     },
     StashDrop {
         index: u32,
+        /// Stash commit the client saw; refused with Conflict if stash@{index} moved.
+        #[serde(default)]
+        sha: Option<String>,
     },
 }
 
