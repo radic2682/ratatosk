@@ -7,9 +7,11 @@ import type { ThemePref } from "../ui/theme";
 import { AppMenu } from "./AppMenu";
 import { cx } from "../ui/util";
 import type { Tab } from "./tabs";
+import { repoName } from "../core/session";
 
 export function tabTitle(tab: Tab): { name: string; host?: string } {
-  if (tab.phase === "repo" && tab.info) return { name: tab.info.name, host: tab.hostLabel };
+  if (tab.phase === "repo" && tab.info) return { name: tab.info.name, host: tab.demo ? undefined : tab.hostLabel };
+  if (tab.restore && tab.target) return { name: tab.restorePath ? repoName(tab.restorePath) : tab.hostLabel ?? tab.target, host: tab.restorePath ? tab.hostLabel : undefined };
   if (tab.phase === "picker") return { name: t("저장소 고르기"), host: tab.hostLabel };
   if (tab.conn === "connecting" || tab.conn === "uploading") return { name: t("연결 중"), host: tab.hostLabel };
   return { name: t("새 연결") };
@@ -65,7 +67,17 @@ export function TitleBar({
         {tabs.map((tab) => {
           const { name, host } = tabTitle(tab);
           const dot = tab.conn === "ready" ? "ok" : tab.conn === "connecting" || tab.conn === "uploading" ? "wait" : "off";
-          const stateText = dot === "ok" ? t("연결됨") : dot === "wait" ? t("연결 중") : tab.conn === "closed" ? t("연결 끊김") : t("연결 안 됨");
+          const stateText = tab.demo
+            ? t("예제 저장소, 서버 없음")
+            : dot === "ok"
+              ? t("연결됨")
+              : dot === "wait"
+                ? t("연결 중")
+                : tab.restore
+                  ? t("누르면 다시 연결합니다")
+                  : tab.conn === "closed"
+                    ? t("연결 끊김")
+                    : t("연결 안 됨");
           return (
             <div
               key={tab.id}
@@ -92,6 +104,7 @@ export function TitleBar({
             >
               <span className={cx("st", dot)} />
               <span className="tab-name">{name}</span>
+              {tab.demo && <span className="tab-badge">{t("예제")}</span>}
               {host && <span className="tab-host">{host}</span>}
               <button
                 type="button"

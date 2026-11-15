@@ -82,7 +82,12 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 - **충돌:** Merge, Rebase, Cherry-pick, Revert가 진행 중이면 계속, 건너뛰기, 중단 버튼이 있는 알림 줄이 뜹니다. 파일마다 우리 것이나 상대 것을 고를 수 있습니다.
 - **동기화:** Fetch(모든 원격, prune), Pull(기본, Fast-forward만, Merge, Rebase), 진행 상황과 취소가 되는 Push, Push가 거부되면 강제 Push(lease)를 고를 수 있습니다. 자동 Fetch는 설정에서 켭니다. 원격과 태그(주석 태그, Push, 원격에서 지우기)도 관리합니다.
 - **Stash:** 메시지를 붙이거나 고른 파일만 Stash합니다. 보기, 적용, Pop, 지우기, 모두 지우기를 합니다.
-- **어디서나:** 우클릭 메뉴, 명령 팔레트(`Ctrl+P`), 단축키, Remote-SSH로 VS Code에서 열기, 저장소의 ssh 명령 복사를 지원합니다.
+- **어디서나:** 우클릭 메뉴, 명령 팔레트(`Ctrl+P`), 단축키, Remote-SSH로 VS Code에서 열기, 저장소의 ssh 명령 복사를 지원합니다. 설정은 `Ctrl+,`로 엽니다.
+- **처음 쓸 때:** 화면을 짧게 안내하고, 서버 없이 둘러볼 수 있는 예제 저장소가 들어 있습니다(네트워크를 쓰지 않습니다). 앱을 다시 열면 지난번 탭을 다시 열지 묻고, 각 탭은 누를 때 다시 연결합니다.
+
+<p align="center">
+  <img src="design/screens/tour-light.png" width="720" alt="예제 저장소에서 브랜치 칩을 가리키는 처음 사용 안내">
+</p>
 - **바로 반영:** Strata 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
 - **한국어와 영어, 밝은 테마와 어두운 테마:** 시스템 언어와 테마를 따르고, 직접 고를 수도 있습니다.
 
@@ -93,6 +98,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 | `Ctrl+P` / `Ctrl+Shift+P` | 명령 팔레트: 모든 동작을 찾아 실행 |
 | `Ctrl+K` / `Ctrl+F` | 커밋 검색 |
 | `Ctrl+/` | 단축키 보기 |
+| `Ctrl+,` | 설정 열기 |
 | `Ctrl+T` | 새 탭 |
 | `Ctrl+W` | 탭 닫기 |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 다음 탭 / 이전 탭 |

@@ -49,6 +49,15 @@ export function Checkbox({ checked, onChange, label, disabled }: { checked: bool
   );
 }
 
+/** On/off switch for settings rows; `label` is its accessible name (the row shows the text). */
+export function Switch({ checked, onChange, label, disabled, id }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; id?: string }) {
+  return (
+    <button type="button" role="switch" id={id} aria-checked={checked} aria-label={label} className={cx("switch", checked && "on")} disabled={disabled} onClick={() => onChange(!checked)}>
+      <span className="switch-knob" aria-hidden="true" />
+    </button>
+  );
+}
+
 export function Modal({
   title,
   onClose,
@@ -78,6 +87,8 @@ export function Modal({
     const onKey = (e: KeyboardEvent) => {
       if (e.isComposing || modalStack[modalStack.length - 1] !== me) return;
       if (e.key === "Escape") {
+        // A menu opened from inside the dialog (our Select) closes first.
+        if (document.querySelector(".ctx-menu")) return;
         e.stopPropagation();
         e.preventDefault();
         closeRef.current();

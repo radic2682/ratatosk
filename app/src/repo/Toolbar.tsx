@@ -223,7 +223,7 @@ export function Toolbar({
         />
       </div>
 
-      <div className="grpb">
+      <div className="grpb" data-tour="sync">
         <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다")} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />
         <button type="button" className="tb split" aria-label={t("Fetch 옵션")} data-tip={t("Fetch 옵션")} aria-haspopup="menu" disabled={offline || busy || !hasRemote} onClick={(e) => onFetchMenu(e.currentTarget)}>
           <ChevronDown size={12} />

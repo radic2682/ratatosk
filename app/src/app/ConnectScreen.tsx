@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, CircleAlert, FileCode2, FolderGit2, GitBranch, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { ArrowRight, BookOpen, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import type { SavedSession } from "../core/session";
+import { repoName } from "../core/session";
 import type { HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
 import { forgetRepo, recentRepos } from "../core/storage";
 import { isSshTarget, splitDetails } from "../core/text";
-import { relTime } from "../core/time";
+import { agoTime } from "../core/time";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { Button, Details, IconButton, Spinner } from "../ui/primitives";
@@ -18,6 +20,10 @@ export function ConnectScreen({
   onConnect,
   onCancel,
   onRetryHosts,
+  onDemo,
+  offer,
+  onRestore,
+  onDismissOffer,
 }: {
   tab: Tab;
   hosts: HostEntry[] | null;
@@ -25,6 +31,12 @@ export function ConnectScreen({
   onConnect: (target: string, repoPath?: string) => void;
   onCancel: () => void;
   onRetryHosts: () => void;
+  /** Opens the built-in example repo (no server). */
+  onDemo: () => void;
+  /** Last session's tabs, offered until taken or dismissed. */
+  offer: SavedSession | null;
+  onRestore: (s: SavedSession) => void;
+  onDismissOffer: () => void;
 }) {
   const [free, setFree] = useState("");
   const [recentTick, setRecentTick] = useState(0);
@@ -54,6 +66,22 @@ export function ConnectScreen({
             <p>{t("~/.ssh/config의 서버를 고르거나 주소를 입력하세요.")}</p>
           </div>
         </div>
+
+        {offer && !busy && (
+          <div className="restore-offer" role="region" aria-label={t("지난 탭")}>
+            <History size={16} className="accent-ic" />
+            <div className="restore-offer-text">
+              <b>{t("지난번에 열어 둔 탭 {n}개", { n: offer.tabs.length })}</b>
+              <span className="ellipsis">{offer.tabs.map((x) => (x.path ? repoName(x.path) : hosts ? hostLabel(x.target, hosts) : x.target)).join(", ")}</span>
+            </div>
+            <Button variant="ghost" onClick={onDismissOffer}>
+              {t("닫기")}
+            </Button>
+            <Button variant="primary" onClick={() => onRestore(offer)}>
+              {t("다시 열기")}
+            </Button>
+          </div>
+        )}
 
         <form
           className="free"
@@ -127,7 +155,7 @@ export function ConnectScreen({
           </div>
         )}
 
-        <section>
+        <section data-tour="hosts">
           <h3>
             {t("ssh 설정의 서버")}
             {hosts && hosts.length > 0 && <span className="count">{hosts.length}</span>}
@@ -185,6 +213,15 @@ export function ConnectScreen({
           </p>
         </section>
 
+        <button type="button" className="demo-row" onClick={onDemo} disabled={busy}>
+          <BookOpen size={16} className="host-ic accent-ic" />
+          <span className="demo-text">
+            <b>{t("예제 저장소로 둘러보기")}</b>
+            <span>{t("서버 없이 예제 저장소를 엽니다. 네트워크를 쓰지 않습니다.")}</span>
+          </span>
+          <ArrowRight size={14} className="host-go" />
+        </button>
+
         {recents.length > 0 && (
           <section>
             <h3>{t("최근 저장소")}</h3>
@@ -204,7 +241,7 @@ export function ConnectScreen({
                       {hosts ? hostLabel(r.target, hosts) : r.target} · {r.path}
                     </span>
                     <span className="flex1" />
-                    {status(r.target) ?? <span className="host-when">{relTime(r.at / 1000)}</span>}
+                    {status(r.target) ?? <span className="host-when">{agoTime(r.at / 1000)}</span>}
                   </button>
                   <IconButton
                     tip={t("목록에서 빼기")}

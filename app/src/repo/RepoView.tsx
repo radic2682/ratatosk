@@ -32,6 +32,9 @@ import type { Branch, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, 
 import { changedCount, errorHint, isDivergentPull } from "../core/changes";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
 import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
+import { usePrefs } from "../core/prefs";
+import { openDemo, openSettings, startTour } from "../app/appEvents";
+import { pullLabels } from "../app/settingsText";
 import { demo, isDemo } from "../demo";
 import { t } from "../i18n";
 import type { Tab } from "../app/tabs";
@@ -93,12 +96,7 @@ function useStable<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
   return useCallback((...a: A) => ref.current(...a), []);
 }
 
-const PULL_LABEL = (): Record<PullMode, string> => ({
-  default: t("저장소 설정대로"),
-  fastForwardOnly: t("Fast-forward만"),
-  merge: "Merge",
-  rebase: "Rebase",
-});
+const PULL_LABEL = pullLabels;
 
 export function RepoView({
   tab,
@@ -138,7 +136,12 @@ export function RepoView({
   const [dialog, setDialog] = useState<Dialog | null>(() => (isDemo("branch") ? (close: () => void) => <BranchDialog from="HEAD" onCreate={async () => true} onClose={close} /> : null));
   const [side, setSide] = useState<Side | null>(null);
   const [filter, setFilter] = useState<{ hidden: string[]; solo: string[] }>(() => readJson(`strata.filter:${repoKey}`, { hidden: [], solo: [] }));
-  const [pullMode, setPullMode] = useState<PullMode>(() => readJson<PullMode>(`strata.pull:${repoKey}`, "default"));
+  // A repo's own Pull mode (toolbar menu) wins; otherwise 설정 → 기본 Pull 방식.
+  const prefs = usePrefs();
+  const [ownPull, setPullMode] = useState<PullMode | null>(() => readJson<PullMode | null>(`strata.pull:${repoKey}`, null));
+  const pullMode: PullMode = ownPull ?? prefs.defaultPull;
+  /** The built-in example repo: no server, so nothing that would leave the app. */
+  const isExample = !!tab.demo;
   const [prune, setPrune] = useState(() => readJson<boolean>(`strata.prune:${repoKey}`, false));
   const paneRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -369,7 +372,7 @@ export function RepoView({
     const what: Record<ResetMode, string> = {
       soft: t("그 뒤 커밋의 변경은 스테이징된 채로 남습니다."),
       mixed: t("그 뒤 커밋의 변경은 스테이징 안 된 채로 남습니다."),
-      hard: t("그 뒤 커밋과 작업 중인 변경을 모두 버립니다. 되돌릴 수 없습니다."),
+      hard: t("그 뒤 커밋과 추적하는 파일의 변경을 모두 버립니다. 스테이징하지 않은 새 파일은 남습니다. 되돌릴 수 없습니다."),
     };
     open((c) => (
       <ConfirmDialog
@@ -736,7 +739,24 @@ export function RepoView({
       { label: t("이 태그로 전환 (분리된 HEAD)"), icon: <ArrowRightLeft size={13} />, disabled: bare || offline, onSelect: () => checkoutDetached(tag.name, tag.name) },
       { label: t("Push"), icon: <ArrowUpFromLine size={13} />, disabled: offline, onSelect: () => void run({ type: "pushTag", name: tag.name, remote: null }, t("태그를 Push하지 못했습니다"), { label: "Push" }) },
       { kind: "sep" },
-      { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline, onSelect: () => askConfirm(t("태그 지우기"), t("{name} 태그를 이 저장소에서 지웁니다. 원격에는 남습니다.", { name: tag.name }), t("지우기"), { type: "deleteTag", name: tag.name }, t("태그를 지우지 못했습니다"), true) },
+      {
+        label: t("지우기…"),
+        icon: <Trash2 size={13} />,
+        danger: true,
+        disabled: offline,
+        onSelect: () =>
+          askConfirm(
+            t("태그 지우기"),
+            <>
+              {t("{name} 태그를 이 저장소에서 지웁니다.", { name: tag.name })}
+              {(refs?.remotes.length ?? 0) > 0 && <span className="dialog-note">{t("이미 Push한 태그라면 원격에는 남습니다. 원격에서도 지우려면 원격에서 지우기를 쓰세요.")}</span>}
+            </>,
+            t("지우기"),
+            { type: "deleteTag", name: tag.name },
+            t("태그를 지우지 못했습니다"),
+            true,
+          ),
+      },
       {
         label: t("원격에서 지우기…"),
         icon: <Trash2 size={13} />,
@@ -780,8 +800,8 @@ export function RepoView({
   const repoMenu = useStable((el: HTMLElement) =>
     menu.openAt(el, [
       { label: t("다른 저장소 열기"), icon: <FolderOpen size={13} />, disabled: offline, onSelect: onOpenPicker },
-      { label: t("VS Code로 열기"), icon: <Terminal size={13} />, onSelect: openVscode },
-      { label: t("ssh 명령 복사"), icon: <Copy size={13} />, onSelect: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { label: t("VS Code로 열기"), icon: <Terminal size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: openVscode },
+      { label: t("ssh 명령 복사"), icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
       { kind: "sep" },
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
       { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
@@ -849,13 +869,13 @@ export function RepoView({
   // ───────────── command palette ─────────────
 
   const actions: Action[] = useMemo(() => {
-    const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기") };
+    const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기"), app: "Strata" };
     return [
       { id: "fetch", group: g.repo, label: t("Fetch"), disabled: offline, run: () => void fetchNow() },
       { id: "pull", group: g.repo, label: t("Pull ({mode})", { mode: PULL_LABEL()[pullMode] }), disabled: offline || !status?.upstream, run: () => void pullNow() },
       { id: "push", group: g.repo, label: t("Push"), disabled: offline || !headBranch, run: () => void pushNow() },
-      { id: "vscode", group: g.repo, label: t("VS Code로 열기"), run: openVscode },
-      { id: "ssh", group: g.repo, label: t("ssh 명령 복사"), run: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { id: "vscode", group: g.repo, label: t("VS Code로 열기"), disabled: isExample, run: openVscode },
+      { id: "ssh", group: g.repo, label: t("ssh 명령 복사"), disabled: isExample, run: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
       { id: "picker", group: g.repo, label: t("다른 저장소 열기"), disabled: offline, run: onOpenPicker },
       { id: "remote", group: g.repo, label: t("원격 추가…"), disabled: offline, run: () => remoteForm("add") },
       { id: "branch", group: g.branch, label: t("새 브랜치…"), disabled: offline, run: () => newBranch(null) },
@@ -871,8 +891,11 @@ export function RepoView({
       { id: "undo", group: g.repo, label: api.undo.undo ? undoLabel(api.undo.undo) : t("되돌릴 작업이 없습니다"), kbd: "Ctrl Z", disabled: offline || !api.undo.undo || !!api.undo.undo.blocked, run: () => void doUndo(false) },
       { id: "redo", group: g.repo, label: api.undo.redo ? redoLabel(api.undo.redo) : t("다시 실행할 작업이 없습니다"), kbd: "Ctrl Shift Z", disabled: offline || !api.undo.redo || !!api.undo.redo.blocked, run: () => void doUndo(true) },
       ...ZOOMS.map((z) => ({ id: `zoom:${z}`, group: g.view, label: t("화면 크기 {z}", { z: zoomLabel(z) }), run: () => setZoom(z) })),
+      { id: "settings", group: g.app, label: t("설정…"), kbd: "Ctrl ,", run: () => openSettings() },
+      { id: "tour", group: g.app, label: t("화면 안내 다시 보기"), run: startTour },
+      { id: "example", group: g.app, label: t("예제 저장소로 둘러보기"), run: openDemo },
     ];
-  }, [offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global keys while this tab is visible.
   useEffect(() => {
@@ -962,7 +985,7 @@ export function RepoView({
     <div className="main" ref={mainRef} style={{ ["--side-w" as string]: `${sideNow}px`, ["--panel-w" as string]: `${panelNow}px` }}>
       <Sidebar
         refs={refs}
-        hostLabel={tab.hostLabel ?? tab.target ?? ""}
+        hostLabel={isExample ? t("예제 저장소, 서버 없음") : (tab.hostLabel ?? tab.target ?? "")}
         conn={conn}
         latency={api.latency ?? tab.latencyMs ?? null}
         themePref={themePref}

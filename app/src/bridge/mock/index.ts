@@ -104,7 +104,16 @@ export interface MockControls {
   setSlow(on: boolean): void;
 }
 
-export function createMockBridge(): Bridge & { controls: MockControls } {
+export interface MockOptions {
+  /**
+   * The built-in example repo (예제 저장소로 둘러보기): connects at once with no prompts or
+   * upload, sends no fake server-side changes, and leaves the dev controls alone.
+   */
+  demo?: boolean;
+}
+
+export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: MockControls } {
+  const demoMode = !!opts.demo;
   const repoL = new Set<Listener<RepoEventPayload>>();
   const progL = new Set<Listener<ProgressPayload>>();
   const promptL = new Set<Listener<PromptPayload>>();
@@ -157,6 +166,7 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
 
   function startWatcher(s: Session) {
     if (s.timer) clearInterval(s.timer);
+    if (demoMode) return;
     const demo = location.hash.includes("demo=");
     const tick = () => {
       if (!s.repo || s.closed) return;
@@ -279,6 +289,12 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
       case "blame":
         return { type: "blame", ...repo().blame(req.path) };
       case "blob": {
+        if (req.path === ".git/MERGE_MSG") {
+          const msg = repo().mergeMessage();
+          if (msg === null) throw err("notFound", "cannot read file\n.git/MERGE_MSG: No such file or directory");
+          const data = btoa(String.fromCharCode(...new TextEncoder().encode(msg)));
+          return { type: "blob", data, size: msg.length, truncated: false };
+        }
         // Before (any revision) and after (work tree / index) differ, so the image diff shows a change.
         const data = req.rev && req.rev !== ":" ? PNG_BEFORE : PNG_AFTER;
         return { type: "blob", data, size: Math.floor((data.length * 3) / 4), truncated: false };
@@ -445,6 +461,14 @@ hint: its remote counterpart. Pull first, then push again.`);
       const id = `s${++seq}`;
       const alias = target.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
       const host = HOSTS.find((h) => h.alias === target || h.alias === alias);
+      if (demoMode) {
+        emitConn({ sessionId: id, state: "connecting", detail: null });
+        await sleep(200);
+        const s: Session = { id, target, home: "/home/dev", repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
+        sessions.set(id, s);
+        emitConn({ sessionId: id, state: "ready", latencyMs: null });
+        return { sessionId: id, hello: { type: "hello", serverVersion: "0.1.0", protocol: 1, pid: 0, arch: "x86_64" } };
+      }
       emitConn({ sessionId: id, state: "connecting", detail: host?.proxyJump ? `${host.proxyJump} 거쳐 연결하는 중` : null });
       await sleep(location.hash.includes("demo=connecting") ? 600000 : slow ? 2000 : 500);
 
@@ -557,6 +581,6 @@ sessions: ${sessions.size}`;
     onPromptClosed: (cb) => (closedL.add(cb), () => closedL.delete(cb)),
     onConnection: (cb) => (connL.add(cb), () => connL.delete(cb)),
   };
-  (window as unknown as { __strataMock?: MockControls }).__strataMock = bridge.controls;
+  if (!demoMode) (window as unknown as { __strataMock?: MockControls }).__strataMock = bridge.controls;
   return bridge;
 }

@@ -280,6 +280,14 @@ export class MockRepo {
 
   // ───────────── reads ─────────────
 
+  /** What git leaves in .git/MERGE_MSG during a merge, cherry-pick or revert; null when idle. */
+  mergeMessage(): string | null {
+    if (!this.operation) return null;
+    const from = this.mergeHead ? [...this.branches.entries()].find(([, sha]) => sha === this.mergeHead)?.[0] : undefined;
+    const subject = this.operation === "merge" ? `Merge branch '${from ?? "feature"}'` : `Apply ${this.mergeHead?.slice(0, 7) ?? "change"}`;
+    return `${subject}\n\n# Conflicts:\n#\tsrc/boot.c\n`;
+  }
+
   private graph(): GraphRow[] {
     if (!this.rows) {
       const labels = new Map<string, { name: string; kind: RefLabel["kind"] }[]>();

@@ -83,8 +83,13 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 - **Sync:** Fetch (all remotes, prune), Pull (default, fast-forward only, merge or rebase), Push with progress and cancel, force push with lease after a rejected push, optional auto-fetch. Manage remotes and tags (annotated tags, push, delete on the remote).
 - **Stash:** with a message or only selected files; view, apply, pop, drop, clear.
 - **Everywhere:** right-click menus, a command palette (`Ctrl+P`), keyboard shortcuts, "Open in VS Code" over Remote-SSH, copy the ssh command for a repository.
+- **First run:** a short tour of the screen, and a built-in example repository you can explore without a server (nothing goes over the network). Strata offers to reopen last session's tabs; each reconnects when you click it.
 - **Live updates:** changes made on the server outside Strata show up on their own, with a short notice of what changed.
-- **Korean and English, light and dark:** the interface follows the system language and theme, or the ones you choose.
+- **Korean and English, light and dark:** the interface follows the system language and theme, or the ones you choose in Settings (`Ctrl+,`).
+
+<p align="center">
+  <img src="design/screens/tour-light.png" width="720" alt="The first-run tour pointing at a branch chip in the example repository">
+</p>
 
 ## Keyboard shortcuts
 
@@ -93,6 +98,7 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 | `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable |
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
+| `Ctrl+,` | Open settings |
 | `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |

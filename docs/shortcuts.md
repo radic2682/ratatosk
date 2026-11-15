@@ -8,6 +8,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable |
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
+| `Ctrl+,` | Open settings |
 | `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |

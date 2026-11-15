@@ -174,11 +174,20 @@ export function CommitInfo({
               {(detail?.parents ?? row?.parents ?? []).length === 0 ? (
                 <span className="dim">{t("첫 커밋")}</span>
               ) : (
-                (detail?.parents ?? row?.parents ?? []).map((p) => (
-                  <button key={p} type="button" className="sha-link mono" onClick={() => onJump(p)} data-tip={t("이 커밋으로 이동")}>
-                    {p.slice(0, 7)}
-                  </button>
-                ))
+                (detail?.parents ?? row?.parents ?? []).map((p, i) =>
+                  // A stash's second and third parents (its index and untracked files) are
+                  // internal commits that never show in the graph: label them, don't link them.
+                  stash && i > 0 ? (
+                    <span key={p} className="sha-plain mono" data-tip={i === 1 ? t("Stash가 스테이징 내용을 담아 둔 커밋입니다. 그래프에는 없습니다.") : t("Stash가 새 파일을 담아 둔 커밋입니다. 그래프에는 없습니다.")}>
+                      {p.slice(0, 7)}
+                      <span className="sha-role">{i === 1 ? t("스테이징") : t("새 파일")}</span>
+                    </span>
+                  ) : (
+                    <button key={p} type="button" className="sha-link mono" onClick={() => onJump(p)} data-tip={stash ? t("Stash를 만든 커밋으로 이동") : t("이 커밋으로 이동")}>
+                      {p.slice(0, 7)}
+                    </button>
+                  ),
+                )
               )}
             </dd>
             {detail && detail.committer !== detail.author && (

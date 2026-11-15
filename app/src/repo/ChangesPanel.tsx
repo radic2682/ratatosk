@@ -4,7 +4,8 @@ import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, History, Maximi
 import { call, toRpcError } from "../bridge";
 import type { FileChange, FileDiff, Hunk, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
-import { ignoreOptions, parseTemplate, recentAuthors, withCoAuthors, type Person } from "../core/commit";
+import { ignoreOptions, parseTemplate, recentAuthors, splitMessage, withCoAuthors, type Person } from "../core/commit";
+import { getPrefs } from "../core/prefs";
 import { coversHunk } from "../core/lines";
 import { readDraft, writeDraft } from "../core/storage";
 import { splitPath } from "../core/text";
@@ -64,7 +65,7 @@ export function ChangesPanel({
   const [summary, setSummary] = useState(initial.summary);
   const [desc, setDesc] = useState(initial.desc);
   const [amend, setAmend] = useState(false);
-  const [signOff, setSignOff] = useState(false);
+  const [signOff, setSignOff] = useState(() => getPrefs().signOff);
   const [noVerify, setNoVerify] = useState(false);
   const [coAuthors, setCoAuthors] = useState<Person[]>([]);
   const [showOpts, setShowOpts] = useState(false);
@@ -99,6 +100,39 @@ export function ChangesPanel({
       })
       .catch(() => {});
   }, [sessionId, offline]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // During a merge, cherry-pick or revert, start from git's own message (.git/MERGE_MSG), the
+  // one 계속 would use. Once per operation, and only into an empty box.
+  const mergeMsgFor = useRef<string | null>(null);
+  /** What the box was prefilled with, so it can be cleared again when the operation ends untouched. */
+  const prefilled = useRef<{ summary: string; desc: string } | null>(null);
+  const opKey = status?.operation ? `${status.operation}:${api.info.headSha ?? ""}` : null;
+  useEffect(() => {
+    if (!status) return;
+    if (status.operation) return;
+    mergeMsgFor.current = null;
+    const p = prefilled.current;
+    if (!p) return;
+    prefilled.current = null;
+    setSummary((s) => (s === p.summary ? "" : s));
+    setDesc((d) => (d === p.desc ? "" : d));
+  }, [status?.operation]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!opKey || offline || mergeMsgFor.current === opKey) return;
+    mergeMsgFor.current = opKey;
+    if (summary || desc) return;
+    call(sessionId, { type: "blob", rev: null, path: ".git/MERGE_MSG", maxBytes: 64 * 1024 }, "blob")
+      .then((r) => {
+        const text = new TextDecoder().decode(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)));
+        const msg = parseTemplate(text);
+        prefilled.current = { summary: msg.summary, desc: msg.description };
+        setSummary((s) => s || msg.summary);
+        setDesc((d) => d || msg.description);
+      })
+      .catch(() => {
+        /* no MERGE_MSG (a linked worktree keeps it elsewhere): leave the box empty */
+      });
+  }, [opKey, offline, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!status || demoDone.current) return;
@@ -211,9 +245,25 @@ export function ChangesPanel({
   // Undo the last commit: only when it isn't pushed and isn't a merge.
   const headRow = api.headRow !== null ? api.get(api.headRow) : undefined;
   const canUndo = !offline && !status?.operation && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
-  const undoLast = async () => {
+  /** Soft-resets the last commit and puts its message back in an empty commit box. */
+  const undoLast = async (message?: string) => {
+    let msg = message;
+    if (msg === undefined && api.info.headSha) {
+      try {
+        msg = (await call(sessionId, { type: "commitDetail", sha: api.info.headSha }, "commitDetail")).detail.message;
+      } catch {
+        msg = undefined;
+      }
+    }
     const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("되돌리지 못했습니다"));
-    if (ok) api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다. 바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
+    if (!ok) return;
+    if (msg) {
+      const back = splitMessage(msg);
+      setSummary((s) => s || back.summary);
+      setDesc((d) => d || back.description);
+      setCoAuthors((c) => (c.length ? c : back.coAuthors));
+    }
+    api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다"), sub: msg ? t("파일은 스테이징된 채로, 메시지는 커밋 칸에 남겼습니다.") : t("바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
   };
 
   const commit = async () => {
@@ -228,8 +278,8 @@ export function ChangesPanel({
       setDesc("");
       setAmend(false);
       setCoAuthors([]);
-      if (!amend)
-        api.toast({ kind: "info", text: t("커밋했습니다"), sub: summary.trim(), action: { label: t("되돌리기"), run: () => void undoLast() } }, 8000);
+      if (amend) api.toast({ kind: "info", text: t("Amend했습니다"), sub: summary.trim() }, 5000);
+      else api.toast({ kind: "info", text: t("커밋했습니다"), sub: summary.trim(), action: { label: t("되돌리기"), run: () => void undoLast(message) } }, 8000);
     }
   };
 
@@ -403,7 +453,7 @@ export function ChangesPanel({
           </div>
         ) : (
           <>
-            <div className="blk">
+            <div className="blk" data-tour="changes">
               <div className="bh">
                 {t("스테이징 안 됨")} {unstaged.length}
                 {unstaged.length > 0 && (
@@ -437,7 +487,7 @@ export function ChangesPanel({
         )}
       </div>
 
-      <div className="commit">
+      <div className="commit" data-tour="commit">
         {conflicted.length > 0 && (
           <div className="commit-warn">
             <TriangleAlert size={13} />
@@ -502,7 +552,7 @@ export function ChangesPanel({
           </span>
         </div>
         {canUndo && (
-          <button type="button" className="link-btn undo-last" onClick={undoLast} data-tip={t("Push 전인 마지막 커밋을 풀고 바뀐 파일을 스테이징된 채로 둡니다")}>
+          <button type="button" className="link-btn undo-last" onClick={() => void undoLast()} data-tip={t("Push 전인 마지막 커밋을 풉니다. 파일은 스테이징된 채로, 메시지는 커밋 칸에 남깁니다.")}>
             <Undo2 size={12} />
             {t("마지막 커밋 되돌리기")}
           </button>

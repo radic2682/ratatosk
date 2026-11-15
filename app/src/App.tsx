@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { stepZoom } from "./ui/zoom";
-import { bridge, call, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
+import { bridge, call, DEMO_REPO, DEMO_TARGET, isDemoTarget, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
+import { onAppRequest, type SettingsSection } from "./app/appEvents";
+import { RestoreScreen } from "./app/RestoreScreen";
+import { TourHost } from "./app/Tour";
+import { usePrefs } from "./core/prefs";
+import { loadSession, saveSession, sessionOf, type SavedSession } from "./core/session";
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
 import { ConnectScreen } from "./app/ConnectScreen";
 import { PromptDialog } from "./app/PromptDialog";
 import { RepoPicker } from "./app/RepoPicker";
 import { hostLabel, newTab, type Tab } from "./app/tabs";
 import { TitleBar } from "./app/TitleBar";
-import { demo } from "./demo";
+import { demo, isDemo } from "./demo";
 import type { RepoInfo } from "./protocol";
 import { RepoView } from "./repo/RepoView";
 import { rememberRepo } from "./core/storage";
@@ -17,6 +22,17 @@ import { useTheme } from "./ui/theme";
 import { TooltipLayer } from "./ui/Tooltip";
 
 let demoStarted = false;
+
+const SettingsDialog = lazy(() => import("./app/Settings").then((m) => ({ default: m.SettingsDialog })));
+
+/** A wrong answer makes ssh ask the same question again; the dialog says so. */
+const RETRY_WINDOW_MS = 90_000;
+
+/** Dev preset (#demo=restore): a saved session to offer. */
+const SAMPLE_SESSION: SavedSession = {
+  tabs: [{ target: "dev-server", path: "~/projects/strata" }, { target: "build-01", path: "~/projects/ml-pipeline" }, { target: "gpu-box" }],
+  active: 0,
+};
 
 export default function App() {
   const theme = useTheme();
@@ -31,6 +47,13 @@ export default function App() {
   const [hostsError, setHostsError] = useState<string | null>(null);
   const [prompts, setPrompts] = useState<PromptPayload[]>([]);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [settings, setSettings] = useState<SettingsSection | null>(() => (isDemo("about") ? "about" : isDemo("settings") ? "general" : null));
+  const prefs = usePrefs();
+  // Session restore: offered on the connect screen until taken, dismissed, or replaced by new work.
+  const [offer, setOffer] = useState<SavedSession | null>(() => (demo ? (isDemo("restore") ? SAMPLE_SESSION : null) : prefs.restoreSession ? loadSession() : null));
+  /** Last answered prompt per target and kind, to tell a re-ask (wrong password) from a first ask. */
+  const answered = useRef(new Map<string, number>());
+  const [retryPrompts, setRetryPrompts] = useState<Set<string>>(new Set());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const hostsRef = useRef<HostEntry[]>([]);
@@ -71,7 +94,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const offPrompt = bridge.onPrompt((p) => setPrompts((q) => [...q, p]));
+    const offPrompt = bridge.onPrompt((p) => {
+      const at = answered.current.get(`${p.sessionTarget}\n${p.kind}`);
+      if (at && Date.now() - at < RETRY_WINDOW_MS && p.kind !== "hostKey") setRetryPrompts((s) => new Set(s).add(p.promptId));
+      setPrompts((q) => [...q, p]);
+    });
     const offPromptClosed = bridge.onPromptClosed(({ promptId }) => setPrompts((q) => q.filter((x) => x.promptId !== promptId)));
     const offConn = bridge.onConnection((c) => {
       const owner = tabsRef.current.find((t) => t.sessionId === c.sessionId);
@@ -102,7 +129,7 @@ export default function App() {
       attempt.current.set(tabId, n);
       const live = () => attempt.current.get(tabId) === n && tabsRef.current.some((t) => t.id === tabId);
       pendingConnects.current.push(tabId);
-      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
+      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
       try {
         const res = await bridge.connect(target);
         if (!live()) {
@@ -122,7 +149,7 @@ export default function App() {
             void bridge.disconnect(res.sessionId).catch(() => {});
             return;
           }
-          rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
+          if (!isDemoTarget(target)) rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
           patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "repo", info: opened.info, pendingRepo: undefined });
         } catch (e) {
           if (!live()) return;
@@ -185,8 +212,64 @@ export default function App() {
 
   const leaveToConnect = (t: Tab) => {
     if (t.sessionId) void bridge.disconnect(t.sessionId);
-    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined });
+    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined, ...(t.demo ? { demo: false, target: undefined, hostLabel: undefined } : {}) });
   };
+
+  /** Opens the example repo: its existing tab, else this blank tab, else a new one. */
+  const openDemoTab = useCallback(() => {
+    const ts = tabsRef.current;
+    const existing = ts.find((x) => x.demo);
+    if (existing) {
+      setActive(existing.id);
+      return;
+    }
+    const cur = ts.find((x) => x.id === active);
+    const blank = cur && !cur.target && cur.phase === "connect" && cur.conn === "idle" ? cur.id : null;
+    const id = blank ?? addTab();
+    void connect(id, DEMO_TARGET, DEMO_REPO);
+  }, [active, addTab, connect]);
+
+  /** Reopens last session's tabs; the selected one connects now, the rest when clicked. */
+  const restoreSession = useCallback(
+    (s: SavedSession) => {
+      setOffer(null);
+      const fresh: Tab[] = s.tabs.map((x) => ({ ...newTab(), target: x.target, hostLabel: hostLabel(x.target, hostsRef.current), restore: true, restorePath: x.path }));
+      const keep = tabsRef.current.filter((x) => x.target || x.phase !== "connect");
+      setTabs([...keep, ...fresh]);
+      const pick = fresh[s.active] ?? fresh[0];
+      setActive(pick.id);
+      // Reconnecting every host at once could stack several password or OTP prompts the user
+      // didn't ask for; only the selected tab connects, the others wait for a click.
+      void connect(pick.id, pick.target!, pick.restorePath);
+    },
+    [connect],
+  );
+
+  // Remember open tabs (target + repo path only) while the setting is on.
+  useEffect(() => {
+    if (demo) return;
+    if (!prefs.restoreSession) {
+      saveSession(null);
+      return;
+    }
+    const s = sessionOf(
+      tabs.map((x) => ({ id: x.id, target: x.target, path: x.restore ? x.restorePath : (x.info?.root ?? x.pendingRepo), demo: x.demo })),
+      active,
+    );
+    // Keep the last session until it is taken or something new replaces it.
+    if (offer && !s) return;
+    if (offer) setOffer(null);
+    saveSession(s);
+  }, [tabs, active, prefs.restoreSession, offer]);
+
+  useEffect(
+    () =>
+      onAppRequest((r) => {
+        if (r.kind === "settings") setSettings(r.section ?? "general");
+        else if (r.kind === "demo") openDemoTab();
+      }),
+    [openDemoTab],
+  );
 
   // Tab shortcuts; block browser chords that would break the app (reload, print, find).
   // Ctrl+P is blocked here (print) and opens the command palette in RepoView.
@@ -203,6 +286,11 @@ export default function App() {
       if (k === "=" || k === "+" || k === "-" || k === "_" || k === "0") {
         e.preventDefault();
         stepZoom(k === "0" ? 0 : k === "-" || k === "_" ? -1 : 1);
+        return;
+      }
+      if (k === "," && !document.querySelector(".scrim, .tour-layer")) {
+        e.preventDefault();
+        setSettings("general");
         return;
       }
       if (["p", "r", "s", "u", "g", "j", "h", "o", "n"].includes(k) || (e.shiftKey && k === "i" && import.meta.env.PROD)) {
@@ -238,7 +326,8 @@ export default function App() {
       wide: "~/projects/octopus",
     };
     const name = demo.name;
-    if (name === "prompt") void connect(first, "gpu-box");
+    if (name === "example" || name === "tour") void connect(first, DEMO_TARGET, DEMO_REPO);
+    else if (name === "prompt") void connect(first, "gpu-box");
     else if (name === "password") void connect(first, "legacy-nas");
     else if (name === "hostkey") void connect(first, "dev@new-host.example.com");
     else if (name === "upload" || name === "connecting") void connect(first, "build-01");
@@ -247,7 +336,7 @@ export default function App() {
       patch(first, { pickerPath: "/home/dev/projects" });
       void connect(first, "dev-server");
     } else if (repoDemos[name]) void connect(first, "dev-server", repoDemos[name]);
-    else if (name !== "nohosts" && name !== "connect") {
+    else if (!["nohosts", "connect", "restore", "about", "settings", "tour-connect"].includes(name)) {
       void connect(first, "dev-server", "~/projects/strata");
       if (name === "main") {
         const t2 = newTab();
@@ -313,6 +402,8 @@ export default function App() {
                     onLeave={() => leaveToConnect(t)}
                     onReconnect={() => t.target && connect(t.id, t.target)}
                   />
+                ) : t.restore && t.target ? (
+                  <RestoreScreen tab={t} onConnect={() => void connect(t.id, t.target!, t.restorePath)} onForget={() => patch(t.id, { restore: false, target: undefined, hostLabel: undefined, restorePath: undefined })} />
                 ) : (
                   <ConnectScreen
                     tab={t}
@@ -321,6 +412,13 @@ export default function App() {
                     onConnect={(target, repo) => connect(t.id, target, repo)}
                     onCancel={() => cancelConnect(t.id)}
                     onRetryHosts={() => loadHosts()}
+                    onDemo={openDemoTab}
+                    offer={offer}
+                    onRestore={restoreSession}
+                    onDismissOffer={() => {
+                      setOffer(null);
+                      saveSession(null);
+                    }}
                   />
                 )}
               </div>
@@ -337,14 +435,24 @@ export default function App() {
         <PromptDialog
           key={prompts[0].promptId}
           prompt={prompts[0]}
+          retry={retryPrompts.has(prompts[0].promptId)}
           onAnswer={(a) => {
             const id = prompts[0].promptId;
+            const key = `${prompts[0].sessionTarget}\n${prompts[0].kind}`;
+            if (a === null) answered.current.delete(key);
+            else answered.current.set(key, Date.now());
             void bridge.answerPrompt(id, a).catch(() => {});
             setPrompts((q) => q.filter((x) => x.promptId !== id));
           }}
         />
       )}
       {update && <UpdateNotice info={update} onDismiss={() => setUpdate(null)} />}
+      {settings && (
+        <Suspense fallback={null}>
+          <SettingsDialog section={settings} themePref={theme.pref} onTheme={theme.set} onUpdate={setUpdate} onClose={() => setSettings(null)} />
+        </Suspense>
+      )}
+      <TourHost enabled={!demo || isDemo("tour", "tour-connect")} />
       <GlobalNotices />
       <TooltipLayer />
     </div>

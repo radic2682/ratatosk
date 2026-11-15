@@ -4,7 +4,7 @@ import { call, toRpcError } from "../bridge";
 import type { DirEntry, RepoInfo } from "../protocol";
 import { recentRepos } from "../core/storage";
 import { parentDir } from "../core/text";
-import { relTime } from "../core/time";
+import { agoTime } from "../core/time";
 import { t } from "../i18n";
 import { FormDialog } from "../repo/dialogs";
 import { lazy, Suspense } from "react";
@@ -335,7 +335,7 @@ export function RepoPicker({
                     </span>
                   )}
                 </span>
-                <span className="side-when">{relTime(r.at / 1000)}</span>
+                <span className="side-when">{agoTime(r.at / 1000)}</span>
               </button>
             ))
           )}

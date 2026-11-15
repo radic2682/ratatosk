@@ -151,9 +151,18 @@ let size = avatarSize(typeof window === "undefined" ? 1 : window.devicePixelRati
 // Mock screenshots can force photos on with "&photos" in the URL hash (dev only).
 let on = typeof window === "undefined" ? false : getAvatarPref() === "gravatar" || (!isTauri && /[#&]photos\b/.test(location.hash));
 
+/**
+ * Documentation-only domains (RFC 2606 / 6761) can't be real addresses, so there is no photo
+ * to fetch. This also keeps the example repo (fictional @example.com authors) off the network.
+ */
+export function reservedEmail(email: string): boolean {
+  const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
+  return /(^|\.)example\.(com|net|org)$/.test(domain) || /\.(example|invalid|test|localhost)$/.test(domain) || domain === "localhost";
+}
+
 export const avatars = new AvatarStore(
   loadImage,
-  (email) => (isTauri ? gravatarUrl(email, size) : mockAvatarUrl(email)),
+  (email) => (isTauri ? (reservedEmail(email) ? null : gravatarUrl(email, size)) : mockAvatarUrl(email)),
   () => on,
 );
 

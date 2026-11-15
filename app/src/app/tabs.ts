@@ -1,5 +1,6 @@
 import type { HelloMsg, RepoInfo } from "../protocol";
-import type { ConnectionState, HostEntry } from "../bridge";
+import { isDemoTarget, type ConnectionState, type HostEntry } from "../bridge";
+import { t } from "../i18n";
 
 export type Phase = "connect" | "picker" | "repo";
 
@@ -20,12 +21,19 @@ export interface Tab {
   pendingRepo?: string;
   info?: RepoInfo;
   pickerPath?: string;
+  /** The built-in example repo (no server, labelled 예제). */
+  demo?: boolean;
+  /** Restored from the last session and waiting for a click to reconnect. */
+  restore?: boolean;
+  /** Repo a restored tab reopens once it reconnects. */
+  restorePath?: string;
 }
 
 let n = 0;
 export const newTab = (): Tab => ({ id: `t${++n}`, phase: "connect", conn: "idle" });
 
 export function hostLabel(target: string, hosts: HostEntry[]): string {
+  if (isDemoTarget(target)) return t("예제");
   const h = hosts.find((x) => x.alias === target);
   if (h?.proxyJump) return `${h.proxyJump} → ${h.alias}`;
   return target;

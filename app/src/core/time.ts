@@ -1,7 +1,26 @@
 import { getLang, t } from "../i18n";
+import { getPrefs } from "./prefs";
 
-/** "방금", "5분 전", "어제" … from unix seconds. */
+/**
+ * A commit's date in the user's chosen format (설정 → 그래프 → 날짜): relative ("5분 전")
+ * or a short absolute stamp ("14:03" today, "11-15" this year, "2025-03-02" before).
+ */
 export function relTime(unix: number, now = Date.now() / 1000): string {
+  return getPrefs().dateFormat === "absolute" ? shortAbsTime(unix, now) : agoTime(unix, now);
+}
+
+/** Short absolute date that fits the graph's date column. */
+export function shortAbsTime(unix: number, now = Date.now() / 1000): string {
+  const d = new Date(unix * 1000);
+  const n = new Date(now * 1000);
+  const p = (x: number) => String(x).padStart(2, "0");
+  if (d.toDateString() === n.toDateString()) return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (d.getFullYear() === n.getFullYear()) return `${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** "방금", "5분 전", "어제" … from unix seconds, whatever the date setting (recent lists). */
+export function agoTime(unix: number, now = Date.now() / 1000): string {
   const s = Math.max(0, now - unix);
   if (s < 60) return t("방금");
   const m = Math.floor(s / 60);

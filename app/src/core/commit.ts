@@ -20,6 +20,26 @@ export function withCoAuthors(message: string, people: Person[]): string {
   return `${body}${endsWithTrailers ? "\n" : "\n\n"}${add.join("\n")}`;
 }
 
+/**
+ * A commit message back into the commit box's parts (after undoing the commit): summary,
+ * description, and the co-authors from `Co-authored-by:` trailers. `Signed-off-by:` lines are
+ * dropped because the sign-off checkbox adds them again.
+ */
+export function splitMessage(message: string): { summary: string; description: string; coAuthors: Person[] } {
+  const coAuthors: Person[] = [];
+  const kept = message.split("\n").filter((line) => {
+    const co = /^Co-authored-by:\s*(.*?)\s*<([^>]+)>\s*$/i.exec(line);
+    if (co) {
+      coAuthors.push({ name: co[1], email: co[2] });
+      return false;
+    }
+    return !/^Signed-off-by:/i.test(line);
+  });
+  const text = kept.join("\n").replace(/^\s+|\s+$/g, "");
+  const [summary, ...rest] = text.split("\n");
+  return { summary: (summary ?? "").trim(), description: rest.join("\n").trim(), coAuthors };
+}
+
 /** commit.template text with `#` comment lines dropped, split into summary + description. */
 export function parseTemplate(text: string): { summary: string; description: string } {
   const lines = text.split("\n").filter((l) => !l.startsWith("#"));

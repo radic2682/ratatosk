@@ -1,11 +1,12 @@
-// "Strata 정보": version, links and open-source notices (lazy chunk).
+// 설정 → 정보: version, update check, diagnostics, links and open-source notices.
 import { useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ClipboardCopy, Download, ExternalLink } from "lucide-react";
+import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { notify } from "../ui/notify";
-import { Button, ConfirmDialog, Modal } from "../ui/primitives";
-import { APP_VERSION, openExternal, REPO_URL } from "./AppMenu";
+import { Button, ConfirmDialog, Spinner } from "../ui/primitives";
+import { APP_VERSION, copyDiagnostics, openExternal, REPO_URL } from "./AppMenu";
 
 const NOTICES: [string, string][] = [
   ["Tauri", "MIT / Apache-2.0"],
@@ -19,47 +20,67 @@ const NOTICES: [string, string][] = [
   ["lowlight", "MIT"],
 ];
 
-export function AboutDialog({ onClose }: { onClose: () => void }) {
+/** Asks the update server; shows the update card when there is one. */
+export function useUpdateCheck(onUpdate: (info: UpdateInfo) => void) {
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      const info = await bridge.checkUpdate();
+      if (info.available) onUpdate(info);
+      else notify(t("최신 버전입니다"));
+    } catch (e) {
+      notify(t("업데이트를 확인하지 못했습니다"), "error");
+      console.warn(toRpcError(e).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return { checking, check };
+}
+
+export function AboutBody({ onUpdate }: { onUpdate: (info: UpdateInfo) => void }) {
   const [confirm, setConfirm] = useState<string | null>(null);
+  const { checking, check } = useUpdateCheck(onUpdate);
   return (
     <>
-      <Modal
-        title={t("Strata 정보")}
-        onClose={onClose}
-        width={440}
-        footer={
-          <Button variant="primary" data-autofocus onClick={onClose}>
-            {t("확인")}
-          </Button>
-        }
-      >
-        <div className="about-head">
-          <Logo size={48} />
-          <div>
-            <b>Strata</b>
-            <span>{t("버전 {v}", { v: APP_VERSION })}</span>
-          </div>
+      <div className="about-head">
+        <Logo size={48} />
+        <div>
+          <b>Strata</b>
+          <span>{t("버전 {v}", { v: APP_VERSION })}</span>
         </div>
-        <p className="dialog-text">{t("SSH 서버에 있는 저장소를 위한 Git 도구입니다. MIT 라이선스로 공개합니다.")}</p>
-        <button type="button" className="link-btn" onClick={() => setConfirm(REPO_URL)}>
+      </div>
+      <p className="dialog-text">{t("SSH 서버에 있는 저장소를 위한 Git 도구입니다. MIT 라이선스로 공개합니다.")}</p>
+      <div className="about-actions">
+        <Button onClick={() => void check()} disabled={checking}>
+          {checking ? <Spinner size={13} /> : <Download size={13} />}
+          {t("업데이트 확인")}
+        </Button>
+        <Button onClick={() => void copyDiagnostics()}>
+          <ClipboardCopy size={13} />
+          {t("진단 정보 복사")}
+        </Button>
+        <Button onClick={() => setConfirm(REPO_URL)}>
           <ExternalLink size={13} />
           {t("GitHub에서 보기")}
-        </button>
-        <h3 className="about-h">{t("함께 쓰는 오픈 소스")}</h3>
-        <ul className="notices">
-          {NOTICES.map(([name, lic]) => (
-            <li key={name}>
-              <span>{name}</span>
-              <span className="dim">{lic}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="field-hint">{t("전체 목록과 라이선스 원문은 THIRD_PARTY_NOTICES.md에 있습니다.")}</p>
-        <button type="button" className="link-btn" onClick={() => setConfirm(`${REPO_URL}/blob/main/THIRD_PARTY_NOTICES.md`)}>
-          <ExternalLink size={13} />
+        </Button>
+      </div>
+      <h3 className="about-h">{t("함께 쓰는 오픈 소스")}</h3>
+      <ul className="notices">
+        {NOTICES.map(([name, lic]) => (
+          <li key={name}>
+            <span>{name}</span>
+            <span className="dim">{lic}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="field-hint">
+        {t("전체 목록과 라이선스 원문은 THIRD_PARTY_NOTICES.md에 있습니다.")}{" "}
+        <button type="button" className="link-btn inline" onClick={() => setConfirm(`${REPO_URL}/blob/main/THIRD_PARTY_NOTICES.md`)}>
           {t("전체 목록 보기")}
         </button>
-      </Modal>
+      </p>
       {confirm && (
         <ConfirmDialog
           title={t("브라우저에서 열기")}

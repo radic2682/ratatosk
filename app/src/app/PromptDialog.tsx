@@ -30,7 +30,15 @@ export function fingerprint(text: string): string | null {
   return /(SHA256:[A-Za-z0-9+/=]+|MD5:[0-9a-f:]+)/.exec(text)?.[1] ?? null;
 }
 
-export function PromptDialog({ prompt, onAnswer }: { prompt: PromptPayload; onAnswer: (answer: string | null) => void }) {
+/** What to say when ssh asks the same question again right after an answer. */
+function retryText(kind: PromptPayload["kind"]): string {
+  if (kind === "otp") return t("코드가 맞지 않습니다. 새 코드를 입력하세요.");
+  if (kind === "passphrase") return t("키 암호가 맞지 않습니다. 다시 입력하세요.");
+  if (kind === "password") return t("비밀번호가 맞지 않습니다. 다시 입력하세요.");
+  return t("서버가 다시 묻습니다. 앞의 답이 맞지 않았을 수 있습니다.");
+}
+
+export function PromptDialog({ prompt, retry = false, onAnswer }: { prompt: PromptPayload; retry?: boolean; onAnswer: (answer: string | null) => void }) {
   const [value, setValue] = useState("");
   const [reveal, setReveal] = useState(false);
   const cancel = () => onAnswer(null);
@@ -87,6 +95,11 @@ export function PromptDialog({ prompt, onAnswer }: { prompt: PromptPayload; onAn
       }
     >
       <p className="dialog-sub">{prompt.sessionTarget}</p>
+      {retry && (
+        <p className="prompt-retry" role="alert">
+          {retryText(prompt.kind)}
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
