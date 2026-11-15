@@ -91,6 +91,10 @@ Yes, if you connect an account in **Settings > Accounts**: GitHub or GitHub Ente
 
 Only in the system credential store: Windows Credential Manager, the macOS Keychain or Secret Service on Linux. It is never written to a file or a log, and the interface never sees it after you submit it. Nothing is sent anywhere until you connect an account, and only to that account's server over HTTPS. Disconnecting deletes the stored token; revoke it on the server too if you no longer need it.
 
+### What does the AI feature send?
+
+Nothing until you turn it on: pick a provider in **Settings > AI** (Anthropic, or an OpenAI-compatible server such as Ollama, LM Studio or vLLM on your PC or network), then press **Write message** next to the commit box. The first time, Strata shows exactly what goes where and asks. It sends the list of staged files, the staged changes up to 60 KB (never the contents of binary or Git LFS files), the summaries of the last 15 commits on your branch (so the message follows your repository's style) and the branch name, only to the endpoint you set. The key stays in the system credential store and is used only for that endpoint. The draft lands in the commit box for you to edit; nothing is committed for you. With a local server, nothing leaves your network.
+
 ### Is it safe with a huge repository?
 
 Yes, that is what it is built for. History is read on the server and only visible rows are sent. The file watcher skips `.git/objects` and falls back to polling when the system limit on inotify watches is reached.

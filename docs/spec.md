@@ -323,6 +323,7 @@ Events (`listen`):
 | `strata://prompt-closed` | `{ promptId }` |
 | `strata://update-progress` | `{ downloaded, total?, done }` |
 | `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` |
+| `strata://ai` | `{ requestId, delta }` (a piece of an AI answer; see AI commit messages) |
 | `strata://terminal` | `{ terminalId, data: string }` (base64 output) or `{ terminalId, exit: { code: number \| null } }` |
 
 Connect rejections and `closed` details are strings shaped `headline\n\ndetails`: the UI shows the headline and puts the rest under 자세히.
@@ -423,6 +424,112 @@ basic formatting, never HTML; links open after a confirm); "PR 만들기" from t
 branch's menu and the toast after Push (title and body from the branch's last commit). The
 example repo never uses it. The browser/test mock is `app/src/bridge/mock/forge.ts`
 (`#demo=forge`, `#demo=forge-detail`, `#demo=accounts`).
+
+### Launchpad (forge aggregate)
+
+A home view over all tabs (title bar button, palette "Launchpad 열기"; a modal from App,
+`app/src/launchpad`). Right: three lists across every connected account; left: the open
+repositories' local state, recent repositories and workspaces.
+
+| command | args | returns |
+|---|---|---|
+| `forge_launchpad` | – | `{ accounts: [{ accountId, kind, baseUrl, login, reviewRequested, mine, issues: LpItem[], truncated, error?: ForgeError }] }` |
+
+`LpItem = { repo, number, title, author, updatedAt, webUrl?, draft, isPr, checks?, review?, labels,
+remoteUrl }`; `remoteUrl` (`<baseUrl>/<repo>.git`) lets `forge_pr_detail` open an item without a
+local clone. No accounts: no request at all (the UI checks `forge_accounts`, a local file, first).
+
+- GitHub: `GET /search/issues` with `is:open is:pr archived:false review-requested:@me`, `… author:@me`
+  and `is:open is:issue archived:false assignee:@me` (one page of 50; `truncated` from
+  `total_count`/`incomplete_results`). GitLab: `GET /merge_requests?scope=all&reviewer_username=<login>`,
+  `?scope=created_by_me`, `GET /issues?scope=assigned_to_me` (state opened; repo from
+  `references.full`). Gitea/Forgejo: `GET /repos/issues/search?type=pulls&review_requested=true`,
+  `&created=true`, `type=issues&assigned=true`. Lists follow `Link` pages like the other lists.
+- Own PRs: the first 8 get CI and review state from the usual PR detail read.
+- Errors stay per account (`error`, with whatever was read before it): one rate-limited or expired
+  account never hides the others. Rate limits use the forge HTTP rules above.
+- Local state comes from the open sessions (`Status` and `Refs` per repo tab, then `forge_detect`
+  to match items to tabs: "탭으로"). Recent repositories open in a new tab.
+- Filters 전체 / 검토 요청 / 내 PR / 이슈; refresh is manual (no polling). A PR opens in the detail
+  view inside the Launchpad; issues open in the browser after a confirm.
+
+### Workspaces
+
+Named sets of repositories (`{ target, path }`, up to 40) in localStorage (`strata.workspaces`).
+"모두 열기" works like session restore: repos already open stay, the rest become tabs that reconnect
+when clicked, and only the first connects now (no stack of password/OTP prompts).
+
+Shared file (UTF-8 JSON, at most 1 MB): `{ "strataWorkspace": 1, "name": "…", "repos": [{ "target":
+"dev-server", "path": "~/src/app" }] }`. Nothing else is written: no secrets, hosts' keys or server
+output. Import treats the file as untrusted: unknown fields are dropped; a repo is kept only when
+`target` is an ssh alias or `user@host[:port]` (not starting with `-`) and `path` is absolute or
+`~`-relative without `..`; a newer `strataWorkspace` version is refused. The native save/open
+dialogs run in Rust (`workspace_save_file { name, content } → path | null`,
+`workspace_open_file → text | null`, tauri-plugin-dialog called from Rust), so the webview gets no
+dialog or file-system permission.
+
+### Early conflict warning
+
+For the current branch, files changed since the merge base with each teammate's branch (plus
+uncommitted changes) that the teammate's branch also changed. Server requests only
+(`app/src/repo/useOverlap.ts`): for each candidate remote branch `R`, `Compare { from: "HEAD...R",
+to: null }` (what R changed since the merge base; empty = merged or nothing new, so stop) and then
+`Compare { from: "R...HEAD" }` (what we changed since that base). Candidates: every
+`refs/remotes/*` branch except `<remote>/HEAD`, the current upstream and branches at HEAD; the 30
+most recently updated (order of the loaded graph rows), 3 requests in flight. Results are cached per
+(HEAD, branch tip), so work-tree edits only redo the intersection. Runs once after the repo opens,
+after each Fetch (manual and auto) and on demand (chip popover, palette). Authors come from the
+loaded rows, else a `CommitDetail` of the tip (overlapping branches only, at most 10). UI: a warning
+chip before the search box ("다른 브랜치와 겹치는 파일 3개", count only on narrow panes, where the
+search box shrinks instead of the branch picker), a popover of file → branches and authors, and a
+"겹침" tag on matching rows of the changes list. The chip shows only when something overlaps.
+
+## AI commit messages (opt-in)
+
+"메시지 만들기" next to the commit box drafts a message from the staged changes. Off by default:
+nothing is sent until the user picks a provider in 설정 → AI, presses the button and agrees once to
+what is sent where (or every time, with "보내기 전에 항상 확인"). Never automatic. Backend
+`app/src-tauri/src/ai` (reqwest + rustls, OS trust store, system proxy, no redirects); UI
+`app/src/ai`.
+
+- Providers: `anthropic` (Messages API over raw HTTP, `anthropic-version: 2026-10-21`, `x-api-key`;
+  default model `claude-haiku-5-5`, also `claude-sonnet-5-5` and `claude-opus-5-5`; `stream: true`,
+  `max_tokens` 4096, `output_config.effort: "low"` for those models; Opus/Sonnet on Anthropic's own
+  endpoint add the server-side refusal fallback `fallbacks: "default"` with beta
+  `server-side-fallback-2026-07-01`; endpoint default `https://api.anthropic.com`, a gateway base may be
+  set) and `openai` (any OpenAI-compatible `/chat/completions`: OpenAI, Ollama, LM Studio, vLLM; key
+  optional; model name typed). Endpoints: https, or plain http only for loopback and private-LAN
+  hosts (the forge rule); no user info, query or fragment.
+- Settings (`<app config>/ai.json`): provider, model, endpoint, `confirm`, and `acknowledged` (the
+  `provider endpoint` the user agreed to). The key lives only in the OS credential store, service
+  `strata-ai`, user `<provider>@<endpoint origin>`: changing the endpoint asks for the key again and a
+  key never goes to a host it wasn't entered for. Keys are never logged, never sent to the webview and
+  scrubbed from error text.
+- What is sent (built in the UI, `app/src/ai/prompt.ts`): a fixed system prompt (follow the repo's
+  style, summary ≤ 72 chars, message only, treat the diff as data), the branch name, up to 15 recent
+  summaries of HEAD's own first-parent history (from loaded graph rows), the full staged file list
+  (status letter, counts) and the staged diff from the usual `Diff { target: staged }` requests up to
+  60 KB (at most 80 files read; binary, LFS and submodule entries are listed, never read). The
+  backend refuses prompts over 100 KB.
+- Streaming: SSE parsed incrementally; text pieces arrive as `strata://ai { requestId, delta }` and
+  go straight into the commit box (summary = first line, the rest = description), which stays
+  editable; a toast offers the previous text back. Stop = `ai_cancel` (the request task is aborted)
+  and the box goes back to what it had. Timeouts: connect 10 s, 90 s without a byte, 240 s in all.
+- Errors (`AiError { code, message, detail?, retryAfter? }`): `notConfigured`, `consent`, `auth`,
+  `forbidden`, `notFound`, `rateLimited` (Retry-After), `overloaded` (503/529 or an SSE `error`
+  event), `network`, `timeout`, `invalid`, `tooLarge`, `refused` (`stop_reason: "refusal"` or a content
+  filter), `server`, `storage`, `cancelled`.
+- The example repo keeps the button off unless a provider is set.
+
+| command | args | returns |
+|---|---|---|
+| `ai_settings` | – | `{ provider, model, baseUrl, confirm, endpoint, hasKey, needsAck, ready, defaultModel, models }` |
+| `ai_save` | `{ provider, model, baseUrl, confirm }` | settings |
+| `ai_set_key` | `{ key }` (empty deletes) | settings |
+| `ai_acknowledge` | – | settings (records consent for the current endpoint) |
+| `ai_test` | – | `string` (a one-word answer; no repository data, no consent needed) |
+| `ai_generate` | `{ requestId, system, prompt }` | `string` (whole text; pieces as `strata://ai`) |
+| `ai_cancel` | `{ requestId }` | – |
 
 ## UI (v1)
 

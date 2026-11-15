@@ -1,0 +1,120 @@
+/* AI commit messages: the button by the commit box, its consent dialog and 설정 → AI.
+   Colors come from tokens.css only. */
+
+/* ───────────── button ───────────── */
+.ai-busy {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ai-busy .spin {
+  position: absolute;
+  inset: 0;
+}
+/* The stop mark sits in the spinner's middle: the click stops the request. */
+.ai-stop {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+}
+.ai-btn.on {
+  color: var(--accent);
+}
+.ai-tip-wrap {
+  display: inline-flex;
+}
+
+/* ───────────── consent dialog ───────────── */
+.ai-consent-list {
+  margin: 10px 0 2px;
+  padding: 10px 12px 10px 28px;
+  border-radius: var(--r-md);
+  background: var(--chrome);
+  color: var(--text-dim);
+  line-height: 1.7;
+}
+.ai-consent-note {
+  margin-top: 10px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.dialog-foot .ai-consent-set {
+  margin-left: -12px;
+}
+
+/* ───────────── 설정 → AI ───────────── */
+/* Rows with a long hint or a wide field stack: text above, field below at full width. */
+.ai-row.wide {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.ai-row .set-ctl {
+  min-height: 32px;
+}
+.ai-row.wide .set-ctl {
+  width: 100%;
+  align-items: flex-start;
+}
+.ai-row .set-ctl .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.ai-field {
+  width: 260px;
+}
+.ai-row.wide .ai-field {
+  width: 100%;
+}
+.ai-field .field-hint {
+  margin: 6px 0 0;
+}
+.ai-field .field-warn {
+  margin: 6px 0 0;
+}
+.ai-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ai-key .input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.ai-row.wide .ai-key .btn {
+  height: 32px;
+}
+.ai-keyset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.ai-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  color: var(--success);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.ai-ok {
+  color: var(--success);
+}
+.ai-bad {
+  color: var(--danger);
+}
+.ai-detail {
+  margin: -4px 0 8px;
+}
+.ai-err {
+  padding: 8px 0;
+}
+.ai-err .field-hint {
+  margin: 0;
+}

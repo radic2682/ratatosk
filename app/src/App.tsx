@@ -24,6 +24,7 @@ import { TooltipLayer } from "./ui/Tooltip";
 let demoStarted = false;
 
 const SettingsDialog = lazy(() => import("./app/Settings").then((m) => ({ default: m.SettingsDialog })));
+const LaunchpadView = lazy(() => import("./launchpad/Launchpad").then((m) => ({ default: m.Launchpad })));
 
 /** A wrong answer makes ssh ask the same question again; the dialog says so. */
 const RETRY_WINDOW_MS = 90_000;
@@ -49,6 +50,7 @@ export default function App() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [settings, setSettings] = useState<SettingsSection | null>(() => (isDemo("about") ? "about" : isDemo("settings") ? "general" : null));
   const prefs = usePrefs();
+  const [launchpad, setLaunchpad] = useState(() => isDemo("launchpad", "workspaces"));
   // Session restore: offered on the connect screen until taken, dismissed, or replaced by new work.
   const [offer, setOffer] = useState<SavedSession | null>(() => (demo ? (isDemo("restore") ? SAMPLE_SESSION : null) : prefs.restoreSession ? loadSession() : null));
   /** Last answered prompt per target and kind, to tell a re-ask (wrong password) from a first ask. */
@@ -247,6 +249,26 @@ export default function App() {
     [connect],
   );
 
+  /** Opens a workspace: repos already open are kept, the rest become tabs that reconnect when clicked (the first one now). */
+  const openWorkspace = useCallback(
+    (repos: { target: string; path: string }[]) => {
+      const ts = tabsRef.current;
+      const isOpen = (r: { target: string; path: string }) => ts.find((x) => x.target === r.target && (x.info?.root ?? x.restorePath ?? x.pendingRepo) === r.path);
+      const fresh: Tab[] = repos.filter((r) => !isOpen(r)).map((r) => ({ ...newTab(), target: r.target, hostLabel: hostLabel(r.target, hostsRef.current), restore: true, restorePath: r.path }));
+      if (!fresh.length) {
+        const first = repos.map(isOpen).find(Boolean);
+        if (first) setActive(first.id);
+        return;
+      }
+      const keep = ts.filter((x) => x.target || x.phase !== "connect");
+      setTabs([...keep, ...fresh]);
+      setActive(fresh[0].id);
+      // Like session restore: one connect now, the others on click, so no stack of prompts.
+      void connect(fresh[0].id, fresh[0].target!, fresh[0].restorePath);
+    },
+    [connect],
+  );
+
   // Remember open tabs (target + repo path only) while the setting is on.
   useEffect(() => {
     if (demo) return;
@@ -269,6 +291,7 @@ export default function App() {
       onAppRequest((r) => {
         if (r.kind === "settings") setSettings(r.section ?? "general");
         else if (r.kind === "demo") openDemoTab();
+        else if (r.kind === "launchpad") setLaunchpad(true);
       }),
     [openDemoTab],
   );
@@ -457,6 +480,27 @@ export default function App() {
         />
       )}
       {update && <UpdateNotice info={update} onDismiss={() => setUpdate(null)} />}
+      {launchpad && (
+        <Suspense fallback={null}>
+          <LaunchpadView
+            tabs={tabs}
+            onClose={() => setLaunchpad(false)}
+            onJump={(id) => {
+              setActive(id);
+              const x = tabsRef.current.find((t) => t.id === id);
+              if (x?.restore && x.target) void connect(x.id, x.target, x.restorePath);
+            }}
+            onOpenRepo={(target, path) => {
+              const open = tabsRef.current.find((x) => x.target === target && (x.info?.root ?? x.restorePath) === path);
+              if (open) return setActive(open.id);
+              const cur = tabsRef.current.find((x) => x.id === active);
+              const id = cur && !cur.target && cur.phase === "connect" && cur.conn === "idle" ? cur.id : addTab();
+              void connect(id, target, path);
+            }}
+            onOpenWorkspace={openWorkspace}
+          />
+        </Suspense>
+      )}
       {settings && (
         <Suspense fallback={null}>
           <SettingsDialog section={settings} themePref={theme.pref} onTheme={theme.set} onUpdate={setUpdate} onClose={() => setSettings(null)} />

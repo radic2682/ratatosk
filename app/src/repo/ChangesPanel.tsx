@@ -20,6 +20,9 @@ import { cx } from "../ui/util";
 import { DiffView, type HunkAction } from "./DiffView";
 import { FileRow } from "./FileRow";
 import type { RepoApi } from "./useRepo";
+import { AiMessageButton } from "../ai/AiMessageButton";
+import { OverlapTag } from "./OverlapChip";
+import type { Touch } from "./overlap";
 
 type Sel = { path: string; staged: boolean } | null;
 
@@ -47,6 +50,8 @@ export function ChangesPanel({
   onBlame,
   restoreMessage,
   openMerge,
+  example = false,
+  overlaps,
 }: {
   api: RepoApi;
   sessionId: string;
@@ -58,6 +63,10 @@ export function ChangesPanel({
   restoreMessage?: { message: string; nonce: number } | null;
   /** Set by the conflict banner: open the merge editor on this path. */
   openMerge?: { path: string; nonce: number } | null;
+  /** The built-in example repo (메시지 만들기 stays off unless a provider is set). */
+  example?: boolean;
+  /** Early conflict warning: files also changed on other branches. */
+  overlaps?: Map<string, Touch[]>;
 }) {
   const { status, flash } = api;
   const [sel, setSel] = useState<Sel>(null);
@@ -432,6 +441,7 @@ export function ChangesPanel({
           onClick={() => setSel({ path: f.path, staged: isStaged })}
           onDoubleClick={() => (isStaged ? unstage([f.path]) : stage([f.path]))}
           onContextMenu={(e) => fileMenu(e, f, isStaged)}
+          marker={overlaps?.get(f.path) ? <OverlapTag touches={overlaps.get(f.path)!} /> : undefined}
           actions={
             fbusy ? (
               <span className="f-busy">
@@ -620,6 +630,19 @@ export function ChangesPanel({
         )}
         <div className="crow">
           <Checkbox checked={amend} onChange={toggleAmend} label="Amend" disabled={offline || !api.info.headSha} />
+          <AiMessageButton
+            api={api}
+            sessionId={sessionId}
+            staged={staged}
+            branch={status?.branch ?? null}
+            offline={offline}
+            example={example}
+            current={{ summary, desc }}
+            onWrite={(s, d) => {
+              setSummary(s);
+              setDesc(d);
+            }}
+          />
           <IconButton tip={t("공동 작성자 추가")} className="sm" disabled={offline} onClick={(e) => pickCoAuthor(e.currentTarget)}>
             <UserPlus size={14} />
           </IconButton>

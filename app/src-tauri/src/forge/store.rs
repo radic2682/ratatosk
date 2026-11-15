@@ -21,13 +21,28 @@ fn storage_error(e: impl std::fmt::Display) -> ForgeError {
     ForgeError::storage(e.to_string())
 }
 
-/// The OS credential store through the `keyring` crate.
+/// The OS credential store through the `keyring` crate (forge tokens).
 #[derive(Default)]
 pub struct KeyringStore;
 
 impl SecretStore for KeyringStore {
     fn get(&self, id: &str) -> Result<Option<String>, ForgeError> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, id).map_err(storage_error)?;
+        ServiceKeyring(KEYRING_SERVICE).get(id)
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), ForgeError> {
+        ServiceKeyring(KEYRING_SERVICE).set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), ForgeError> {
+        ServiceKeyring(KEYRING_SERVICE).delete(id)
+    }
+}
+
+/// The OS credential store under another service name (AI provider keys use `strata-ai`).
+pub struct ServiceKeyring(pub &'static str);
+
+impl SecretStore for ServiceKeyring {
+    fn get(&self, id: &str) -> Result<Option<String>, ForgeError> {
+        let entry = keyring::Entry::new(self.0, id).map_err(storage_error)?;
         match entry.get_password() {
             Ok(s) => Ok(Some(s)),
             Err(keyring::Error::NoEntry) => Ok(None),
@@ -35,12 +50,12 @@ impl SecretStore for KeyringStore {
         }
     }
     fn set(&self, id: &str, secret: &str) -> Result<(), ForgeError> {
-        keyring::Entry::new(KEYRING_SERVICE, id)
+        keyring::Entry::new(self.0, id)
             .and_then(|e| e.set_password(secret))
             .map_err(storage_error)
     }
     fn delete(&self, id: &str) -> Result<(), ForgeError> {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, id).map_err(storage_error)?;
+        let entry = keyring::Entry::new(self.0, id).map_err(storage_error)?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(storage_error(e)),

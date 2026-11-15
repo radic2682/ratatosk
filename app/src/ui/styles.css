@@ -2806,6 +2806,38 @@ code,
   display: flex;
   align-items: center;
 }
+.ghead-btn {
+  height: 22px;
+  min-width: 0;
+  margin-left: -4px;
+  padding: 0 2px 0 4px;
+  border-radius: var(--r-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: inherit;
+  font: inherit;
+  transition: background-color var(--dur), color var(--dur);
+}
+.ghead-btn-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ghead-btn svg {
+  flex: none;
+}
+.ghead-btn:hover {
+  background: var(--chrome-hover);
+  color: var(--text-strong);
+}
+.ghead-btn:active {
+  background: var(--chrome-active);
+}
+.ghead-btn.on {
+  color: var(--accent);
+}
 .col-resize {
   position: absolute;
   top: 0;
@@ -5064,4 +5096,168 @@ code,
 .wt-branch.plain {
   font-family: var(--font-ui);
   font-size: 11.5px;
+}
+
+/* ───────────── graph drag and drop ───────────── */
+.grow.movable,
+.ref.draggable {
+  cursor: grab;
+}
+body.graph-dragging,
+body.graph-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+body.graph-refuse,
+body.graph-refuse * {
+  cursor: not-allowed !important;
+}
+.grow {
+  transition: background-color var(--dur), opacity var(--dur);
+}
+.grow.drag-src {
+  opacity: 0.45;
+}
+.grow.drop-onto,
+.grow.drop-row,
+.grow.drop-onto.sel,
+.grow.drop-row.sel {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.c-ref:has(.ref.drop) {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.ref.drop {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--accent);
+}
+.drop-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: top var(--dur-slow) var(--ease-out, ease-out), opacity var(--dur);
+}
+.drop-line.on {
+  opacity: 1;
+}
+.drop-line::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 190;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--float-border);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-floating);
+  font-size: 12px;
+  white-space: nowrap;
+  animation: ghost-in var(--dur) ease-out;
+  transition: opacity 120ms ease-out;
+}
+.drag-ghost.chip {
+  height: auto;
+  padding: 2px;
+  border-radius: 999px;
+}
+.drag-ghost > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.drag-ghost-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drag-ghost-sha {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.drag-ghost.return {
+  transition: transform var(--dur-slow) ease-out, opacity var(--dur-slow) ease-out;
+  opacity: 0;
+}
+.drag-ghost.drop {
+  opacity: 0;
+}
+.drag-refuse {
+  word-break: keep-all;
+  animation: ghost-in var(--dur) ease-out;
+}
+@keyframes ghost-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop-line,
+  .drag-ghost,
+  .drag-ghost.return {
+    transition: none;
+  }
+  .drag-ghost,
+  .drag-refuse {
+    animation: none;
+  }
+}
+.reorder-list {
+  margin: 10px 0 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-sm);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.reorder-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.reorder-list li .mono {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.reorder-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reorder-list li.moved {
+  background: var(--accent-soft);
+  color: var(--text-strong);
 }

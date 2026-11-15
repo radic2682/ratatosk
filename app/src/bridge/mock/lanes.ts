@@ -192,3 +192,31 @@ export function compactDowns(laneColors: (number | null)[], lanes: number[], dow
   }
   return out;
 }
+
+/**
+ * `git log --date-order` for the mock: newest first by `key`, but never a parent
+ * above one of its children (Kahn's algorithm, picking the newest ready commit).
+ */
+export function dateOrder(commits: MockCommit[], key: (c: MockCommit) => number): MockCommit[] {
+  const children = new Map<string, number>();
+  const known = new Set(commits.map((c) => c.sha));
+  for (const c of commits) for (const p of c.parents) if (known.has(p)) children.set(p, (children.get(p) ?? 0) + 1);
+  const bySha = new Map(commits.map((c) => [c.sha, c]));
+  const ready = commits.filter((c) => !children.get(c.sha));
+  const out: MockCommit[] = [];
+  while (ready.length) {
+    let best = 0;
+    for (let i = 1; i < ready.length; i++) if (key(ready[i]) > key(ready[best])) best = i;
+    const c = ready.splice(best, 1)[0];
+    out.push(c);
+    for (const p of c.parents) {
+      const n = (children.get(p) ?? 0) - 1;
+      children.set(p, n);
+      if (n === 0 && bySha.has(p)) ready.push(bySha.get(p)!);
+    }
+  }
+  return out;
+}
+
+/** The mock has one timestamp per commit; author dates lag it a little on some commits. */
+export const mockAuthorTime = (c: MockCommit) => c.time - (parseInt(c.sha.slice(0, 2), 16) % 4) * 5400;

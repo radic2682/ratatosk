@@ -1,6 +1,6 @@
 // In-memory fake repository for the mock bridge. Mutations change state and
 // return the events the real server's watcher would send.
-import type { FlowConfig, FlowKind, FlowPrefixes, PlanCommit, RebaseStep, UndoEntry, UndoKind, Worktree } from "../../protocol";
+import type { FlowConfig, FlowKind, FlowPrefixes, GraphOrder, PlanCommit, RebaseStep, UndoEntry, UndoKind, Worktree } from "../../protocol";
 import type {
   Branch,
   ChangeKind,
@@ -24,7 +24,7 @@ import type {
   Status,
 } from "../../protocol";
 import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
-import { compactDowns, layoutRows, type MockCommit } from "./lanes";
+import { compactDowns, dateOrder, layoutRows, mockAuthorTime, type MockCommit } from "./lanes";
 
 interface Snap {
   headBranch: string | null;
@@ -91,6 +91,7 @@ export class MockRepo {
   remoteTags = new Set<string>();
   hidden: string[] = [];
   solo: string[] = [];
+  order: GraphOrder = "topo";
   watchMode = "inotify";
   private rows: GraphRow[] | null = null;
   private r: Rng;
@@ -379,7 +380,7 @@ export class MockRepo {
       }
       for (const [name, sha] of this.branches) seedName.set(sha, name);
       this.rows = layoutRows(
-        this.visibleCommits(),
+        this.orderedCommits(),
         (sha, color) => (labels.get(sha) ?? []).sort((a, b) => order[a.kind] - order[b.kind]).map((l) => ({ ...l, color })),
         (sha) => seedName.get(sha) ?? null,
       );
@@ -387,7 +388,14 @@ export class MockRepo {
     return this.rows;
   }
 
-/** Commits reachable from the refs the hide/solo filter leaves visible. */
+/** Visible commits in the session's graph order. */
+  private orderedCommits(): MockCommit[] {
+    const c = this.visibleCommits();
+    if (this.order === "topo") return c;
+    return dateOrder(c, this.order === "commitDate" ? (x) => x.time : mockAuthorTime);
+  }
+
+  /** Commits reachable from the refs the hide/solo filter leaves visible. */
   private visibleCommits(): MockCommit[] {
     if (!this.hidden.length && !this.solo.length) return this.commits;
     const all: [string, string][] = [...this.branches, ...this.remote];
@@ -422,6 +430,7 @@ export class MockRepo {
       fileCount: this.commits.length ? 1834 : 0,
       watchMode: this.watchMode,
       bare: this.root.endsWith(".git"),
+      order: this.order,
     };
   }
 
@@ -944,6 +953,21 @@ export class MockRepo {
   }
 
   compare(from: string, to: string | null): { files: FileChange[]; truncated: boolean } {
+    // `A...B` (early conflict warning): what B changed since its merge base with A. Teammates'
+    // branches touch a couple of files the work tree also changed, so the warning shows.
+    const range = /^(.+)\.\.\.(.+)$/.exec(from);
+    if (range && to === null) {
+      const [, a, b] = range;
+      const files: FileChange[] = [{ path: `docs/notes-${b.slice(0, 6)}.md`, oldPath: null, kind: "modified", added: 3, removed: 0 }];
+      if (a === this.headSha) {
+        // Some teammates' branches touch a file the work tree also changed.
+        const wt = this.status();
+        const own = [...wt.unstaged, ...wt.staged].filter((f) => f.kind !== "untracked" && f.added !== null);
+        const pick = [...b].reduce((n, c) => n + c.charCodeAt(0), 0) % 3;
+        if (pick !== 2 && own[pick]) files.push({ ...own[pick], added: 4, removed: 1 });
+      }
+      return { files, truncated: false };
+    }
     if (!this.bySha.has(from) && !this.branches.has(from)) fail("notFound", `unknown revision ${from}`);
     return { files: this.compareFiles(from + (to ?? "wt")), truncated: false };
   }
@@ -1217,6 +1241,12 @@ export class MockRepo {
     if (!this.remoteUrls.has(name)) fail("notFound", `error: No such remote '${name}'`);
     this.remoteUrls.set(name, url);
     return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
+  setGraphOrder(order: GraphOrder): Event[] {
+    this.order = order;
+    this.dirty();
+    return [{ type: "refsChanged", total: this.graph().length }];
   }
 
   setGraphFilter(hidden: string[], solo: string[]): Event[] {

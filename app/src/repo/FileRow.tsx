@@ -15,6 +15,7 @@ export function FileRow({
   onDoubleClick,
   onContextMenu,
   actions,
+  marker,
 }: {
   f: FileChange;
   selected: boolean;
@@ -24,6 +25,8 @@ export function FileRow({
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   actions?: ReactNode;
+  /** A tag after the name (the early conflict warning). */
+  marker?: ReactNode;
 }) {
   const b = BADGE[f.kind];
   const { dir, name } = splitPath(f.path);
@@ -77,6 +80,7 @@ export function FileRow({
           LFS
         </span>
       )}
+      {marker}
       <span className="pm mono">
         {f.added === null ? (
           <span className="bin">{t("바이너리")}</span>

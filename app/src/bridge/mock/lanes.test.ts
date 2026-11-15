@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MockRepo } from "./repo";
-import { layoutRows, type MockCommit } from "./lanes";
+import { dateOrder, layoutRows, type MockCommit } from "./lanes";
 
 /** Checks the GraphRow contract: lines between rows connect, nothing dangles. */
 function checkContinuity(rows: ReturnType<typeof layoutRows>) {
@@ -53,5 +53,24 @@ describe("mock lane layout", () => {
     expect(repo.status().staged.some((f) => f.path === path)).toBe(true);
     repo.unstage([path]);
     expect(repo.status().staged.some((f) => f.path === path)).toBe(false);
+  });
+});
+
+describe("mock date order", () => {
+  const c = (sha: string, parents: string[], time: number) => ({ sha, parents, time, summary: sha, body: "", author: "a", email: "a@example.com" });
+  it("sorts newest first but never puts a parent above its child", () => {
+    // b2 is older than a1 by date but its child b3 is the newest commit.
+    const commits = [c("m", ["a1", "b3"], 100), c("a1", ["base"], 50), c("b3", ["b2"], 90), c("b2", ["base"], 10), c("base", [], 5)];
+    expect(dateOrder(commits, (x) => x.time).map((x) => x.sha)).toEqual(["m", "b3", "a1", "b2", "base"]);
+  });
+});
+
+describe("mock graph order", () => {
+  it("keeps the line contract in date order", () => {
+    const repo = new MockRepo("/home/dev/projects/strata", "big");
+    repo.setGraphOrder("commitDate");
+    const rows = repo.log(0, 5000).rows;
+    checkContinuity(rows);
+    expect(repo.info().order).toBe("commitDate");
   });
 });

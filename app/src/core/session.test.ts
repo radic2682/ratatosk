@@ -57,6 +57,8 @@ describe("prefs", () => {
       dateFormat: "absolute",
     });
     expect(sanitizePrefs({ defaultPull: "octopus" }).defaultPull).toBe("default");
+    expect(sanitizePrefs({ graphOrder: "authorDate" }).graphOrder).toBe("authorDate");
+    expect(sanitizePrefs({ graphOrder: "random" }).graphOrder).toBe("topo");
   });
 });
 

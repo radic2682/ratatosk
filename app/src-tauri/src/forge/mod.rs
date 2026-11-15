@@ -14,6 +14,7 @@ mod gitea;
 mod github;
 mod gitlab;
 pub mod http;
+pub mod launchpad;
 pub mod remote;
 pub mod store;
 
@@ -936,6 +937,26 @@ impl ForgeCore {
         }
     }
 
+    /// Launchpad lists for every connected account (none connected: no request at all).
+    pub async fn launchpad(&self) -> launchpad::Launchpad {
+        let mut out = Vec::new();
+        for account in self.accounts() {
+            let api = match self.secrets.get(&account.id) {
+                Ok(Some(token)) => Api::new(account.kind, &account.base_url, token),
+                Ok(None) => Err(ForgeError::new(ErrCode::Auth, "").with_message(tr!(
+                    "저장된 토큰이 없습니다. 계정을 다시 연결하세요.",
+                    "No saved token. Connect the account again."
+                ))),
+                Err(e) => Err(e),
+            };
+            out.push(match api {
+                Ok(api) => launchpad::for_account(&api, &account).await,
+                Err(e) => launchpad::failed(&account, e),
+            });
+        }
+        launchpad::Launchpad { accounts: out }
+    }
+
     pub async fn checkout_pr(
         &self,
         remote_url: &str,
@@ -1119,6 +1140,16 @@ pub async fn forge_list_issues<R: Runtime>(
     let core = state.core(&app);
     core.list_issues(&remote_url, issue_state.unwrap_or_default())
         .await
+}
+
+/// Launchpad: review requests, own PRs and assigned issues across every connected account.
+#[tauri::command]
+pub async fn forge_launchpad<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ForgeState>,
+) -> Res<launchpad::Launchpad> {
+    let core = state.core(&app);
+    Ok(core.launchpad().await)
 }
 
 /// The steps to check out a PR as a local branch with the server's existing requests.

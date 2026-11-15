@@ -111,6 +111,39 @@ export interface NewPr {
   draft: boolean;
 }
 
+/** One Launchpad entry (a PR or an issue) on some repository of an account. */
+export interface LpItem {
+  repo: string;
+  number: number;
+  title: string;
+  author: string;
+  updatedAt: string;
+  webUrl: string | null;
+  draft: boolean;
+  isPr: boolean;
+  checks: CheckState | null;
+  review: ReviewState | null;
+  labels: string[];
+  /** A remote URL on the account's server, for prDetail. */
+  remoteUrl: string;
+}
+
+export interface LpAccount {
+  accountId: string;
+  kind: ForgeKind;
+  baseUrl: string;
+  login: string;
+  reviewRequested: LpItem[];
+  mine: LpItem[];
+  issues: LpItem[];
+  truncated: boolean;
+  error: ForgeError | null;
+}
+
+export interface Launchpad {
+  accounts: LpAccount[];
+}
+
 export type ForgeErrorCode =
   | "noAccount"
   | "auth"
@@ -143,6 +176,8 @@ export interface ForgeApi {
   createPr(pr: NewPr): Promise<PrSummary>;
   listIssues(remoteUrl: string, state?: ListState): Promise<Listed<Issue>>;
   checkoutPr(remoteUrl: string, number: number, remotes: RemoteIn[]): Promise<CheckoutPlan>;
+  /** Review requests, own PRs and assigned issues across every connected account. */
+  launchpad(): Promise<Launchpad>;
 }
 
 async function tauriApi(): Promise<ForgeApi> {
@@ -158,6 +193,7 @@ async function tauriApi(): Promise<ForgeApi> {
     createPr: (pr) => invoke("forge_create_pr", { ...pr }),
     listIssues: (remoteUrl, state = "open") => invoke("forge_list_issues", { remoteUrl, issueState: state }),
     checkoutPr: (remoteUrl, number, remotes) => invoke("forge_checkout_pr", { remoteUrl, number, remotes }),
+    launchpad: () => invoke("forge_launchpad"),
   };
 }
 
@@ -191,6 +227,7 @@ export const forge: ForgeApi = {
   createPr: async (pr) => (await get()).createPr(pr),
   listIssues: async (...a) => (await get()).listIssues(...a),
   checkoutPr: async (...a) => (await get()).checkoutPr(...a),
+  launchpad: async () => (await get()).launchpad(),
 };
 
 /** Whatever a forge call rejected with, as a ForgeError. */

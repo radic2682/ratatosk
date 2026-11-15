@@ -1,7 +1,7 @@
 // Mock forge for the browser and tests: one Gitea-style server at https://git.example.com
 // (the mock repos' origin host) with sample pull requests and issues. No network.
 // Open the app at #demo=forge to start with an account connected.
-import type { Account, CheckoutPlan, ForgeApi, ForgeError, Issue, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
+import type { Account, CheckoutPlan, ForgeApi, ForgeError, Issue, LpItem, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
 
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const fail = (e: ForgeError): never => {
@@ -92,7 +92,7 @@ const ISSUES: Issue[] = [
   { number: 12, title: "Stash list shows the wrong order after pop", author: "sora", state: "open", labels: [], comments: 6, updatedAt: ago(3000), webUrl: "https://git.example.com/team/strata/issues/12" },
 ];
 
-const preset = typeof location !== "undefined" && /demo=(forge|accounts)/.test(location.hash);
+const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad)/.test(location.hash);
 
 export function createMockForge(): ForgeApi {
   let accounts: Account[] = preset ? [{ id: "mock-1", kind: "gitea", baseUrl: "https://git.example.com", login: "dev", hosts: [] }] : [];
@@ -161,6 +161,41 @@ export function createMockForge(): ForgeApi {
       need(url);
       await wait();
       return { items: ISSUES.map((i) => ({ ...i })), truncated: false };
+    },
+    async launchpad() {
+      await wait(450);
+      return {
+        accounts: accounts.map((a) => {
+          const item = (repo: string, p: Partial<LpItem> & { number: number; title: string }): LpItem => ({
+            repo,
+            author: "mina",
+            updatedAt: ago(p.number * 11),
+            webUrl: `${a.baseUrl}/${repo}/pulls/${p.number}`,
+            draft: false,
+            isPr: true,
+            checks: null,
+            review: null,
+            labels: [],
+            remoteUrl: `${a.baseUrl}/${repo}.git`,
+            ...p,
+          });
+          const fromPr = (n: number, extra: Partial<LpItem> = {}) => {
+            const p = prs.find((x) => x.number === n)!;
+            return item("team/strata", { number: n, title: p.title, author: p.author, draft: p.draft, updatedAt: p.updatedAt, ...extra });
+          };
+          return {
+            accountId: a.id,
+            kind: a.kind,
+            baseUrl: a.baseUrl,
+            login: a.login,
+            reviewRequested: [fromPr(42), fromPr(41), item("team/firmware", { number: 18, title: "Raise the watchdog timeout on slow boards", author: "jun" })],
+            mine: [fromPr(39, { author: "dev", checks: "pending", review: "none" }), item("team/strata", { number: 36, title: "Keep the selected row in view after a fetch", author: "dev", checks: "success", review: "approved" }), item("team/ml-pipeline", { number: 7, title: "Cache tokenizer downloads", author: "dev", checks: "failure", review: "changesRequested" })],
+            issues: ISSUES.slice(0, 2).map((i) => item("team/strata", { number: i.number, title: i.title, author: i.author, labels: i.labels, isPr: false, updatedAt: i.updatedAt, webUrl: i.webUrl })),
+            truncated: false,
+            error: null,
+          };
+        }),
+      };
     },
     async checkoutPr(url, number, remotes): Promise<CheckoutPlan> {
       need(url);

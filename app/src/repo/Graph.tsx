@@ -1,6 +1,6 @@
 import { Avatar } from "../ui/Avatar";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, Cloud, Diamond, GitBranch, GitCommitHorizontal } from "lucide-react";
+import { Check, ChevronDown, Cloud, Diamond, GitBranch, GitCommitHorizontal } from "lucide-react";
 import {
   chipsOf,
   clipRadius,
@@ -32,7 +32,9 @@ import { absTime, relTime } from "../core/time";
 import { avatars, updateAvatarDpr, useAvatarVersion } from "../ui/avatars";
 import { useZoom } from "../ui/zoom";
 import { t } from "../i18n";
-import type { GraphRow } from "../protocol";
+import type { GraphOrder, GraphRow } from "../protocol";
+import { useGraphDrag, type GraphDnd, type RowDnd } from "./useGraphDrag";
+import { orderLabels } from "../app/settingsText";
 import { cx } from "../ui/util";
 
 const OVERSCAN = 10;
@@ -80,6 +82,11 @@ export interface GraphProps {
   /** Right-click / menu key on a row (display index). */
   onRowMenu?: (e: { clientX: number; clientY: number; preventDefault?: () => void }, displayIndex: number) => void;
   scrollTo: { index: number; nonce: number } | null;
+  /** Row order the rows arrive in; the header button opens the order menu. */
+  order?: GraphOrder;
+  onOrderMenu?: (anchor: HTMLElement) => void;
+  /** Drag and drop (branch chips, reordering commits); off when absent. */
+  dnd?: GraphDnd;
   headSha: string | null;
   headRow: number | null;
   theme: string;
@@ -542,6 +549,23 @@ export function Graph(p: GraphProps) {
     keepVisible(next);
   };
 
+  const dragUi = useGraphDrag({
+    scrollRef,
+    dnd: p.dnd,
+    rowAt: (d) => (d < wipOff ? undefined : p.get(d - wipOff)),
+    chipOf: (d) => {
+      const r = d < wipOff ? undefined : p.get(d - wipOff);
+      const c = r ? chipsOf(r.refs)[0] : undefined;
+      return c && chipDraggable(c) ? c : undefined;
+    },
+    rowH: GEO.row,
+    renderChip: (c) => <RefChip r={c} max={240} />,
+  });
+  const dragging = dragUi.drag && dragUi.drag.src.kind === "commit" && !dragUi.drag.refuse && dragUi.drag.phase === "drag";
+  const lastLine = useRef<number | null>(null);
+  if (dragUi.lineD !== null) lastLine.current = dragUi.lineD;
+  else if (!dragging) lastLine.current = null;
+
   const rows: React.ReactNode[] = [];
   for (let d = start; d < end; d++) {
     if (d < wipOff) {
@@ -569,7 +593,14 @@ export function Graph(p: GraphProps) {
       continue;
     }
     rows.push(
-      <Row key={d} d={d} y={d * GEO.row + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
+      <Row
+        key={d}
+        d={d}
+        dnd={dragUi.rowDnd(d)}
+        movable={!!p.dnd && !dragUi.drag && p.dnd.refuse(d) === null}
+        dragChips={!!p.dnd}
+        y={d * GEO.row + offset}
+        onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
     );
   }
 
@@ -580,7 +611,20 @@ export function Graph(p: GraphProps) {
           {refW > 64 ? t("브랜치") : ""}
         </div>
         <div className="ghead-graph" style={{ width: graphW }}>
-          {t("그래프")}
+          {p.onOrderMenu ? (
+            <button
+              type="button"
+              className={cx("ghead-btn", p.order && p.order !== "topo" && "on")}
+              aria-haspopup="menu"
+              data-tip={t("그래프 순서: {order}", { order: orderLabels()[p.order ?? "topo"] })}
+              onClick={(e) => p.onOrderMenu!(e.currentTarget)}
+            >
+              <span className="ghead-btn-t">{t("그래프")}</span>
+              <ChevronDown size={12} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          ) : (
+            t("그래프")
+          )}
           <div
             className="col-resize"
             role="separator"
@@ -598,10 +642,11 @@ export function Graph(p: GraphProps) {
         <div style={{ width: cols.date }}>{t("날짜")}</div>
         {cols.sha > 0 && <div style={{ width: cols.sha }}>SHA</div>}
       </div>
-      <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
+      <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onPointerDown={dragUi.onPointerDown} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
           <canvas ref={canvasRef} className="gcanvas" style={{ top: start * GEO.row + offset, left: refW }} aria-hidden="true" />
+          {dragging && lastLine.current !== null && <div className={cx("drop-line", dragUi.lineD !== null && "on")} style={{ top: lastLine.current * GEO.row + offset }} aria-hidden="true" />}
         </div>
         {p.total === 0 && !p.loading && (
           <div className="graph-empty" style={{ top: wipOff * GEO.row }}>
@@ -609,9 +654,13 @@ export function Graph(p: GraphProps) {
           </div>
         )}
       </div>
+      {dragUi.overlay}
     </div>
   );
 }
+
+/** Local branches and the checked-out one can be dragged (not a detached HEAD, remotes or tags). */
+const chipDraggable = (c: Chip) => c.kind === "local" || (c.kind === "head" && c.name !== "HEAD");
 
 // ───────────── one row ─────────────
 
@@ -622,11 +671,17 @@ const CHIP_IC = {
   tag: Diamond,
 } as const;
 
-export function RefChip({ r, max }: { r: Chip; max?: number }) {
+export function RefChip({ r, max, hit, drop }: { r: Chip; max?: number; hit?: "drag" | "target"; drop?: boolean }) {
   const Icon = CHIP_IC[r.kind];
   const color = laneVar(r.color);
   return (
-    <span className={cx("ref", r.kind === "head" && "head")} style={{ ["--c" as string]: color, maxWidth: max }}>
+    <span
+      className={cx("ref", r.kind === "head" && "head", hit === "drag" && "draggable", drop && "drop")}
+      style={{ ["--c" as string]: color, maxWidth: max }}
+      data-ref={hit ? r.name : undefined}
+      data-kind={hit ? r.kind : undefined}
+      data-drag={hit === "drag" ? "" : undefined}
+    >
       {Icon && <Icon size={r.kind === "tag" ? 10 : 12} strokeWidth={r.kind === "head" ? 3 : 2.2} fill={r.kind === "tag" ? "currentColor" : "none"} />}
       <span className="ref-t">{r.name}</span>
       {r.synced && <Cloud size={11} strokeWidth={2.2} className="ref-sync" />}
@@ -651,7 +706,15 @@ const Row = memo(function Row({
   onSelect,
   y,
   onMenu,
+  dnd,
+  movable,
+  dragChips,
 }: {
+  dnd?: RowDnd;
+  /** Can be dragged to reorder (grab cursor). */
+  movable?: boolean;
+  /** Branch chips take part in drag and drop. */
+  dragChips?: boolean;
   /** Only here so a date-format change re-renders the memoized row (relTime reads the setting). */
   dateFormat: DateFormat;
   d: number;
@@ -686,10 +749,12 @@ const Row = memo(function Row({
   const more = chips.length - 1;
   const countOnly = chips.length > 0 && refW < CHIP_COUNT_ONLY;
   const merge = row.parents.length > 1;
+  const hit = !dragChips || !chips.length ? undefined : chipDraggable(chips[0]) ? "drag" : "target";
   return (
     <div
-      className={cx("grow", sel && "sel", !sel && alt && "alt")}
+      className={cx("grow", sel && "sel", !sel && alt && "alt", movable && "movable", dnd === "src" && "drag-src", dnd === "onto" && "drop-onto", dnd === "row" && "drop-row")}
       style={{ top: y }}
+      data-d={d}
       onClick={() => onSelect(d)}
       onContextMenu={onMenu ? (e) => (onSelect(d), onMenu(e, d)) : undefined}
       role="row"
@@ -699,12 +764,19 @@ const Row = memo(function Row({
       <div className="c-ref" style={{ width: refW }}>
         {chips.length === 0 ? null : countOnly ? (
           // Too narrow for a name: one pill with how many refs point here.
-          <span className="ref more count" style={{ ["--c" as string]: laneVar(chips[0].color) }} data-tip={chips.map((c) => c.name).join(", ")}>
+          <span
+            className={cx("ref more count", hit === "drag" && "draggable", dnd === "chip" && "drop")}
+            style={{ ["--c" as string]: laneVar(chips[0].color) }}
+            data-tip={chips.map((c) => c.name).join(", ")}
+            data-ref={hit ? chips[0].name : undefined}
+            data-kind={hit ? chips[0].kind : undefined}
+            data-drag={hit === "drag" ? "" : undefined}
+          >
             <CountIcon kind={chips[0].kind} />
             {chips.length > 1 && chips.length}
           </span>
         ) : (
-          <RefChip r={chips[0]} max={refW - LEFT_INSET - 16 - (more > 0 ? 38 : 0)} />
+          <RefChip r={chips[0]} max={refW - LEFT_INSET - 16 - (more > 0 ? 38 : 0)} hit={hit} drop={dnd === "chip"} />
         )}
         {!countOnly && more > 0 && (
           <span

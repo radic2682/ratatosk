@@ -84,7 +84,8 @@ fn find_ascii_ci(s: &str, key: &str, from: usize) -> Option<usize> {
 fn scrub_line(line: &str) -> String {
     let mut s = line.to_string();
 
-    // scheme://user:secret@host → scheme://user:***@host
+    // scheme://user:secret@host → scheme://user:***@host, and a bare token on
+    // http(s) (https://token@host, how forges hand out clone URLs) → https://***@host
     let mut from = 0;
     while let Some(i) = s.get(from..).and_then(|t| t.find("://")) {
         let start = from + i + 3;
@@ -99,6 +100,15 @@ fn scrub_line(line: &str) -> String {
                     s.replace_range(start + colon + 1..start + at, "***");
                 }
                 next = start + colon + 1 + 3;
+            } else {
+                let scheme_start = s[..start - 3]
+                    .rfind(|c: char| !(c.is_ascii_alphanumeric() || "+.-".contains(c)))
+                    .map_or(0, |p| p + 1);
+                let scheme = s[scheme_start..start - 3].to_ascii_lowercase();
+                if (scheme == "http" || scheme == "https") && at > 0 && &rest[..at] != "***" {
+                    s.replace_range(start..start + at, "***");
+                    next = start + 3;
+                }
             }
         }
         from = next.max(start);
@@ -242,6 +252,15 @@ mod tests {
         assert_eq!(
             scrub_line("url ssh://git@host/repo"),
             "url ssh://git@host/repo"
+        );
+        // A bare token as the user of an http(s) URL is a secret too.
+        assert_eq!(
+            scrub_line("fatal: unable to access 'https://ghp_abc@github.com/x.git/'"), // release-scan-allow
+            "fatal: unable to access 'https://***@github.com/x.git/'"
+        );
+        assert_eq!(
+            scrub_line("To http://tok@localhost:3000/a.git and http://***@h/b"),
+            "To http://***@localhost:3000/a.git and http://***@h/b"
         );
         assert_eq!(
             scrub_line("password=abc token: xyz"),

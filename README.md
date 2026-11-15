@@ -83,6 +83,10 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 - **Sync:** Fetch (all remotes, prune), Pull (default, fast-forward only, merge or rebase), Push with progress and cancel, force push with lease after a rejected push, optional auto-fetch. Manage remotes and tags (annotated tags, push, delete on the remote).
 - **Stash:** with a message or only selected files; view, apply, pop, drop, clear.
 - **Pull requests (opt-in):** connect a GitHub (or GitHub Enterprise), GitLab (or self-managed GitLab) or Gitea/Forgejo account in Settings, Accounts to list open pull or merge requests with their CI state, read one, check it out as a local branch, create one from a branch or right after Push, and see open issues. Nothing goes over the network until you connect an account; tokens stay in the system credential store.
+- **Launchpad:** one view across all connected accounts and open tabs: pull requests waiting for your review, your own open pull requests with CI and review state, issues assigned to you, and each open repository's branch, ahead/behind counts and uncommitted files. Filter, refresh, open a pull request or jump to the repository's tab.
+- **Workspaces:** save your open repositories as a named set, open them all at once (each reconnects when you click it), and share the set with your team as a JSON file that holds only server names and paths.
+- **Early conflict warning:** after each Fetch, Strata compares the files you changed with your teammates' remote branches that are not merged into yours (the 30 most recently updated) and shows a chip in the toolbar, a list of file, branch and author, and a tag on each file in the changes list.
+- **AI commit messages (opt-in):** "Write message" drafts a commit message from the staged changes in your repository's style, with Anthropic or any OpenAI-compatible server, including local ones such as Ollama, LM Studio or vLLM. Nothing is sent until you pick a provider in Settings, AI, press the button and confirm once what goes where; keys stay in the system credential store.
 - **Everywhere:** right-click menus, a command palette (`Ctrl+P`), keyboard shortcuts, "Open in VS Code" over Remote-SSH, copy the ssh command for a repository.
 - **First run:** a short tour of the screen, and a built-in example repository you can explore without a server (nothing goes over the network). Strata offers to reopen last session's tabs; each reconnects when you click it.
 - **Live updates:** changes made on the server outside Strata show up on their own, with a short notice of what changed.
@@ -99,6 +103,12 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 </p>
 <p align="center">
   <img src="design/screens/pr-panel-light.png" width="720" alt="A pull request open over the graph, with checks, review state and its description">
+</p>
+<p align="center">
+  <img src="design/screens/launchpad-light.png" width="720" alt="Launchpad: open repositories, recent repositories and workspaces on the left; review requests, your pull requests and assigned issues on the right">
+</p>
+<p align="center">
+  <img src="design/screens/ai-message-light.png" width="720" alt="A commit message drafted from the staged changes, next to the Write message button">
 </p>
 
 ## Keyboard shortcuts

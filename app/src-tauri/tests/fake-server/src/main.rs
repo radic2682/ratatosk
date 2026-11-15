@@ -37,20 +37,35 @@ fn main() {
             }
             ClientMsg::Request { id, req } => (id, req),
         };
-        let ok = move |v: Response| ServerMsg::Response { id, result: RpcResult::Ok { value: v } };
+        let ok = move |v: Response| ServerMsg::Response {
+            id,
+            result: RpcResult::Ok { value: v },
+        };
         let err = move |code, m: &str| ServerMsg::Response {
             id,
-            result: RpcResult::Err { error: RpcError { code, message: m.into() } },
+            result: RpcResult::Err {
+                error: RpcError {
+                    code,
+                    message: m.into(),
+                },
+            },
         };
         match req {
             Request::Ping => send(&ok(Response::Pong)),
             Request::Home => {
                 let home = std::env::var("HOME").unwrap_or_default();
-                send(&ok(Response::Home { home: home.clone(), suggestions: vec![home] }))
+                send(&ok(Response::Home {
+                    home: home.clone(),
+                    suggestions: vec![home],
+                }))
             }
             Request::ListDir { path } => {
                 let home = std::env::var("HOME").unwrap_or_default();
-                let p = if path == "~" { home } else { path.replacen("~/", &format!("{home}/"), 1) };
+                let p = if path == "~" {
+                    home
+                } else {
+                    path.replacen("~/", &format!("{home}/"), 1)
+                };
                 match std::fs::read_dir(&p) {
                     Ok(rd) => {
                         let mut entries: Vec<DirEntry> = rd
@@ -85,6 +100,10 @@ fn main() {
                         commit_count: 1,
                         file_count: 1,
                         watch_mode: "fake".into(),
+                        bare: false,
+                        submodules: vec![],
+                        lfs: None,
+                        order: Default::default(),
                     },
                 }))
             }
@@ -117,7 +136,11 @@ fn main() {
                 }))
             }
             Request::Status => {
-                send(&ServerMsg::Event { event: Event::WorkTreeChanged { paths: vec!["a.txt".into()] } });
+                send(&ServerMsg::Event {
+                    event: Event::WorkTreeChanged {
+                        paths: vec!["a.txt".into()],
+                    },
+                });
                 send(&err(ErrorCode::GitFailed, "fake status failure"))
             }
             // Streaming: progress lines every 200 ms; honours Cancel.
@@ -131,14 +154,19 @@ fn main() {
                             send(&err(ErrorCode::Cancelled, "cancelled"));
                             return;
                         }
-                        send(&ServerMsg::Progress { id, line: format!("Receiving objects: {}%", i * 10) });
+                        send(&ServerMsg::Progress {
+                            id,
+                            line: format!("Receiving objects: {}%", i * 10),
+                        });
                         std::thread::sleep(Duration::from_millis(200));
                     }
-                    send(&ok(Response::Done { summary: Some("fetched".into()) }));
+                    send(&ok(Response::Done {
+                        summary: Some("fetched".into()),
+                    }));
                 });
             }
             // Never answers: lets tests kill the server mid-request.
-            Request::Pull => {}
+            Request::Pull { .. } => {}
             _ => send(&err(ErrorCode::BadRequest, "not in fake server")),
         }
     }

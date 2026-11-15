@@ -135,6 +135,8 @@ export type Request =
   | { type: "setRemoteUrl"; name: string; url: string }
   /** Empty lists reset. The server rebuilds and sends RefsChanged. */
   | { type: "setGraphFilter"; hidden: string[]; solo: string[] }
+  /** Row order of the graph for this session; the server answers with RefsChanged. */
+  | { type: "setGraphOrder"; order: GraphOrder }
   | { type: "scanRepos"; path: string; depth: number }
   | { type: "clone"; url: string; dir: string }
   | { type: "init"; path: string }
@@ -362,7 +364,12 @@ export interface RepoInfo {
   submodules?: Submodule[];
   /** null when the repo doesn't use LFS. */
   lfs?: LfsInfo | null;
+  /** Active graph order (older servers leave it out: topo). */
+  order?: GraphOrder;
 }
+
+/** topo: branches kept together (--topo-order); commitDate / authorDate: newest first, parents still below children. */
+export type GraphOrder = "topo" | "commitDate" | "authorDate";
 
 export interface Refs {
   head: string | null;

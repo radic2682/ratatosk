@@ -345,6 +345,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return done(repo().renameRemote(req.from, req.to));
       case "setRemoteUrl":
         return done(repo().setRemoteUrl(req.name, req.url));
+      case "setGraphOrder":
+        return done(repo().setGraphOrder(req.order));
       case "setGraphFilter":
         return done(repo().setGraphFilter(req.hidden, req.solo));
       case "scanRepos": {

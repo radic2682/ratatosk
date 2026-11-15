@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Terminal, Timer, X, ZoomIn } from "lucide-react";
-import { splitDetails } from "../core/text";
+import { maskUrlsInText, splitDetails } from "../core/text";
 import { Button, Checkbox, ErrorDialog, Modal, Spinner } from "../ui/primitives";
 import { fmtNum } from "../core/time";
 import { t } from "../i18n";
@@ -171,7 +171,7 @@ export function Toasts({ toasts, busy, onDismiss, onCancelBusy }: { toasts: Toas
           <Spinner />
           <div className="toast-main">
             <b>{busy.label}</b>
-            <span className="t mono">{busy.line ?? t("시작하는 중")}</span>
+            <span className="t mono">{busy.line ? maskUrlsInText(busy.line) : t("시작하는 중")}</span>
           </div>
           {busy && (
             <button type="button" className="toast-x" aria-label={t("취소")} data-tip={t("취소")} onClick={onCancelBusy}>

@@ -20,6 +20,7 @@ import type { Branch, Refs, Remote, Stash, Tag } from "../protocol";
 import { Logo } from "../ui/Logo";
 import { IconButton } from "../ui/primitives";
 import { laneVar } from "../core/graph";
+import { maskUrl } from "../core/text";
 import { t } from "../i18n";
 import type { ThemePref } from "../ui/theme";
 import { cx } from "../ui/util";
@@ -199,7 +200,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                       onClick={() => setOpenRemotes((o) => ({ ...o, [r.name]: !open }))}
                       onContextMenu={(e) => p.onRemoteMenu(e, r)}
                       onKeyDown={(e) => keyMenu(e, (ev) => p.onRemoteMenu(ev, r))}
-                      data-tip={r.url ?? undefined}
+                      data-tip={r.url ? maskUrl(r.url) : undefined}
                     >
                       {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       <span className="row-t">{r.name}</span>

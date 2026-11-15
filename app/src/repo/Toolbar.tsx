@@ -96,6 +96,7 @@ export function Toolbar({
   undo,
   redo,
   search,
+  chip,
 }: {
   width: number;
   refs: Refs | null;
@@ -124,6 +125,8 @@ export function Toolbar({
   undo: UndoButton;
   redo: UndoButton;
   search: React.ReactNode;
+  /** Warning chip before the search box (early conflict warning). */
+  chip?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -273,6 +276,7 @@ export function Toolbar({
       </div>
 
       <span className="flex1" />
+      {chip}
       {search}
     </div>
   );

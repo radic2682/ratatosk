@@ -83,6 +83,10 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 - **동기화:** Fetch(모든 원격, prune), Pull(기본, Fast-forward만, Merge, Rebase), 진행 상황과 취소가 되는 Push, Push가 거부되면 강제 Push(lease)를 고를 수 있습니다. 자동 Fetch는 설정에서 켭니다. 원격과 태그(주석 태그, Push, 원격에서 지우기)도 관리합니다.
 - **Stash:** 메시지를 붙이거나 고른 파일만 Stash합니다. 보기, 적용, Pop, 지우기, 모두 지우기를 합니다.
 - **Pull Request (선택):** 설정의 계정에서 GitHub(Enterprise 포함), GitLab(직접 운영하는 서버 포함), Gitea/Forgejo 계정을 연결하면 열린 Pull Request나 Merge Request를 CI 상태와 함께 보고, 내용을 읽고, 로컬 브랜치로 받고, 브랜치나 Push 직후에 새로 만들고, 열린 이슈를 볼 수 있습니다. 계정을 연결하기 전에는 네트워크를 쓰지 않습니다. 토큰은 운영체제의 자격 증명 저장소에만 둡니다.
+- **Launchpad:** 연결한 모든 계정과 열린 탭을 한 화면에 모읍니다. 내 검토를 기다리는 Pull Request, CI와 리뷰 상태가 붙은 내 Pull Request, 나에게 맡겨진 이슈, 열린 저장소마다 브랜치, 올릴 커밋과 받을 커밋, 바뀐 파일 수를 봅니다. 걸러 보고, 새로 고치고, Pull Request를 열거나 저장소 탭으로 갑니다.
+- **작업 공간:** 열린 저장소를 이름 붙인 묶음으로 저장하고 한 번에 엽니다. 각 탭은 누를 때 다시 연결합니다. 서버 이름과 경로만 담은 JSON 파일로 팀과 나눕니다.
+- **충돌 미리 알림:** Fetch할 때마다 내가 바꾼 파일을, 내 브랜치에 Merge되지 않은 다른 사람의 원격 브랜치(최근에 바뀐 30개)와 비교합니다. 겹치면 툴바에 알림이 뜨고, 파일과 브랜치, 작성자 목록과 변경 목록의 파일마다 표시를 보여 줍니다.
+- **AI 커밋 메시지 (선택):** 메시지 만들기를 누르면 스테이징한 변경으로 저장소의 말투에 맞는 커밋 메시지 초안을 씁니다. Anthropic과 OpenAI 호환 서버를 쓰며 Ollama, LM Studio, vLLM 같은 로컬 서버도 됩니다. 설정의 AI에서 제공자를 고르고, 버튼을 누르고, 무엇을 어디로 보내는지 한 번 확인하기 전에는 아무것도 보내지 않습니다. 키는 운영체제의 자격 증명 저장소에만 둡니다.
 - **어디서나:** 우클릭 메뉴, 명령 팔레트(`Ctrl+P`), 단축키, Remote-SSH로 VS Code에서 열기, 저장소의 ssh 명령 복사를 지원합니다. 설정은 `Ctrl+,`로 엽니다.
 - **처음 쓸 때:** 화면을 짧게 안내하고, 서버 없이 둘러볼 수 있는 예제 저장소가 들어 있습니다(네트워크를 쓰지 않습니다). 앱을 다시 열면 지난번 탭을 다시 열지 묻고, 각 탭은 누를 때 다시 연결합니다.
 
@@ -97,6 +101,12 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 </p>
 <p align="center">
   <img src="design/screens/pr-panel-light.png" width="720" alt="그래프 위에 연 Pull Request. 검사, 리뷰 상태와 설명이 보입니다">
+</p>
+<p align="center">
+  <img src="design/screens/launchpad-light.png" width="720" alt="Launchpad. 왼쪽에 열린 저장소, 최근 저장소, 작업 공간이 있고 오른쪽에 검토 요청, 내 PR, 맡은 이슈가 있습니다">
+</p>
+<p align="center">
+  <img src="design/screens/ai-message-light.png" width="720" alt="메시지 만들기 버튼 옆에 스테이징한 변경으로 쓴 커밋 메시지 초안">
 </p>
 - **바로 반영:** Strata 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
 - **한국어와 영어, 밝은 테마와 어두운 테마:** 시스템 언어와 테마를 따르고, 직접 고를 수도 있습니다.

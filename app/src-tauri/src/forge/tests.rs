@@ -939,3 +939,203 @@ fn errors_serialize_for_the_ui() {
     assert_eq!(v["code"], "invalid");
     assert_eq!(v["detail"], "HTTP 422: x");
 }
+
+// ───────────── Launchpad ─────────────
+
+#[tokio::test]
+async fn launchpad_without_accounts_makes_no_request() {
+    let mock = Mock::start(github_router);
+    let (core, _) = core();
+    assert!(core.launchpad().await.accounts.is_empty());
+    assert!(mock.requests().is_empty());
+}
+
+fn gh_hit(n: u64, base: &str, repo: &str, pr: bool, updated: &str) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "number": n, "title": format!("Item {n}"), "user": {"login": "bob"}, "state": "open",
+        "draft": n == 2, "updated_at": updated, "html_url": format!("{base}/{repo}/pull/{n}"),
+        "repository_url": format!("{base}/api/v3/repos/{repo}"), "labels": [{"name": "ui"}]
+    });
+    if pr {
+        v["pull_request"] = serde_json::json!({"url": "x"});
+    }
+    v
+}
+
+#[tokio::test]
+async fn launchpad_github_lists_and_own_pr_state() {
+    let mock = Mock::start(|base| {
+        let inner = github_router(base.clone());
+        Box::new(move |r: &Req| {
+            if r.path != "/api/v3/search/issues" {
+                return inner(r);
+            }
+            assert!(r.has("per_page=50") && r.has("sort=updated"));
+            let q = r
+                .query
+                .replace('+', " ")
+                .replace("%3A", ":")
+                .replace("%40", "@");
+            let items = if q.contains("review-requested:@me") {
+                vec![
+                    gh_hit(7, &base, "octo/other", true, "2026-11-02T00:00:00Z"),
+                    gh_hit(8, &base, "octo/hello", true, "2026-11-05T00:00:00Z"),
+                ]
+            } else if q.contains("author:@me") {
+                vec![gh_hit(1, &base, "octo/hello", true, "2026-11-01T00:00:00Z")]
+            } else {
+                assert!(q.contains("assignee:@me") && q.contains("is:issue"));
+                // A bad repository URL is dropped, a PR in the issue list is filtered out.
+                let mut bad = gh_hit(9, &base, "octo/hello", false, "2026-11-01T00:00:00Z");
+                bad["repository_url"] = "javascript:alert(1)".into();
+                vec![
+                    gh_hit(5, &base, "octo/hello", false, "2026-11-01T00:00:00Z"),
+                    bad,
+                    gh_hit(6, &base, "octo/hello", true, "2026-11-01T00:00:00Z"),
+                ]
+            };
+            json(
+                200,
+                serde_json::json!({"total_count": items.len(), "incomplete_results": false, "items": items}),
+            )
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Github, &mock.base).await;
+    let lp = core.launchpad().await;
+    let a = &lp.accounts[0];
+    assert!(a.error.is_none(), "{:?}", a.error);
+    assert_eq!(a.login, "alice");
+    // Newest first.
+    let numbers: Vec<u64> = a.review_requested.iter().map(|i| i.number).collect();
+    assert_eq!(numbers, [8, 7]);
+    assert_eq!(a.review_requested[1].repo, "octo/other");
+    assert_eq!(
+        a.review_requested[1].remote_url,
+        format!("{}/octo/other.git", mock.base)
+    );
+    let issues: Vec<u64> = a.issues.iter().map(|i| i.number).collect();
+    assert_eq!(issues, [5]);
+    assert_eq!(a.issues[0].labels, ["ui"]);
+    let mine = &a.mine[0];
+    assert_eq!(mine.number, 1);
+    // CI and review from the PR's own detail.
+    assert_eq!(mine.checks, Some(CheckState::Pending));
+    assert_eq!(mine.review, Some(ReviewState::Approved));
+    assert!(!a.truncated);
+    // The detail view can open a Launchpad item through its remote URL.
+    let d = core.pr_detail(&mine.remote_url, 1).await.unwrap();
+    assert_eq!(d.summary.number, 1);
+}
+
+#[tokio::test]
+async fn launchpad_gitlab_uses_reviewer_and_scopes() {
+    let mock = Mock::start(|base| {
+        let inner = gitlab_router(base.clone());
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/gl/api/v4/merge_requests" => {
+                assert!(r.has("state=opened"));
+                let mut m = gl_mr(1, &base, 10);
+                if r.has("scope=created_by_me") {
+                    m["references"] = serde_json::json!({"full": "team/sub/app!1"});
+                } else {
+                    assert!(r.has("scope=all") && r.has("reviewer_username=erin"));
+                    m["iid"] = 2.into();
+                    m["references"] = serde_json::json!({"full": "team/sub/app!2"});
+                }
+                json(200, serde_json::json!([m]))
+            }
+            "/gl/api/v4/issues" => {
+                assert!(r.has("scope=assigned_to_me"));
+                json(
+                    200,
+                    serde_json::json!([
+                        {"iid": 3, "title": "Crash", "author": {"username": "x"}, "updated_at": "2026-11-01T00:00:00Z",
+                         "web_url": format!("{base}/i/3"), "references": {"full": "team/sub/app#3"}, "labels": ["p1"]}
+                    ]),
+                )
+            }
+            _ => inner(r),
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitlab, &format!("{}/gl", mock.base)).await;
+    let a = core.launchpad().await.accounts.remove(0);
+    assert!(a.error.is_none(), "{:?}", a.error);
+    assert_eq!(a.review_requested[0].number, 2);
+    assert_eq!(a.review_requested[0].repo, "team/sub/app");
+    assert_eq!(a.mine[0].checks, Some(CheckState::Success));
+    assert_eq!(a.mine[0].review, Some(ReviewState::Approved));
+    assert_eq!(a.issues[0].number, 3);
+    assert_eq!(a.issues[0].labels, vec!["p1".to_string()]);
+    assert!(!a.issues[0].is_pr);
+}
+
+#[tokio::test]
+async fn launchpad_gitea_reports_rate_limits_per_account_and_keeps_lists() {
+    let mock = Mock::start(|base| {
+        let inner = gitea_router(base.clone());
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/repos/issues/search" => {
+                assert!(r.has("state=open") && r.has("limit=50"));
+                let hit = |n: u64, pr: bool| {
+                    let mut v = serde_json::json!({
+                        "number": n, "title": if n == 2 { "WIP: later" } else { "Ready" },
+                        "user": {"login": "frank"}, "updated_at": "2026-11-04T00:00:00Z",
+                        "html_url": format!("{base}/me/dots/pulls/{n}"),
+                        "repository": {"full_name": "me/dots"}, "labels": []
+                    });
+                    if pr {
+                        v["pull_request"] = serde_json::json!({"merged": false});
+                    }
+                    v
+                };
+                if r.has("review_requested=true") {
+                    json(200, serde_json::json!([hit(2, true)]))
+                } else if r.has("created=true") {
+                    json(200, serde_json::json!([hit(1, true)]))
+                } else {
+                    assert!(r.has("assigned=true") && r.has("type=issues"));
+                    json(200, serde_json::json!([hit(4, false)]))
+                }
+            }
+            // The detail read is rate limited for a long time.
+            "/api/v1/repos/me/dots/pulls/1" => Resp {
+                status: 429,
+                body: "{}".into(),
+                headers: vec![("Retry-After".into(), "120".into())],
+            },
+            _ => inner(r),
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let a = core.launchpad().await.accounts.remove(0);
+    assert_eq!(a.review_requested[0].number, 2);
+    assert!(a.review_requested[0].draft, "WIP: title");
+    assert_eq!(a.mine[0].number, 1);
+    assert_eq!(a.mine[0].checks, None);
+    assert_eq!(a.issues[0].number, 4);
+    let e = a.error.unwrap();
+    assert_eq!((e.code, e.retry_after), (ErrCode::RateLimited, Some(120)));
+}
+
+#[tokio::test]
+async fn launchpad_keeps_going_when_one_account_fails() {
+    let good = Mock::start(gitea_router);
+    let (core, secrets) = core();
+    connect(&core, ForgeKind::Gitea, &good.base).await;
+    let gid = core.accounts()[0].id.clone();
+    // A second account whose token went missing from the store.
+    let bad = Mock::start(github_router);
+    connect(&core, ForgeKind::Github, &bad.base).await;
+    let bid = core.accounts()[1].id.clone();
+    lock(&secrets.0).remove(&bid);
+    let lp = core.launchpad().await;
+    assert_eq!(lp.accounts.len(), 2);
+    let b = lp.accounts.iter().find(|a| a.account_id == bid).unwrap();
+    assert_eq!(b.error.as_ref().unwrap().code, ErrCode::Auth);
+    let g = lp.accounts.iter().find(|a| a.account_id == gid).unwrap();
+    // The Gitea mock has no search route: a 404 shows up on that account only.
+    assert_eq!(g.error.as_ref().unwrap().code, ErrCode::NotFound);
+}

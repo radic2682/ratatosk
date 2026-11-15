@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Copy, Download, ExternalLink, GitPullRequestCreate, PanelRight } from "lucide-react";
 import { call } from "../bridge";
+import { maskUrl } from "../core/text";
 import { openExternal } from "../app/AppMenu";
 import { openSettings } from "../app/appEvents";
 import { isDemo } from "../demo";
@@ -167,7 +168,7 @@ export function useForge(h: ForgeHost) {
           message={
             <>
               {t("{pr:을} 받아 로컬 브랜치 {name:으로} 전환합니다.", { pr: prRef(kind, n), name })}
-              {p.addRemote && <span className="dialog-note">{t("포크 저장소 {url:을} 원격 {remote:으로} 추가합니다.", { remote: p.addRemote.name, url: p.addRemote.url })}</span>}
+              {p.addRemote && <span className="dialog-note">{t("포크 저장소 {url:을} 원격 {remote:으로} 추가합니다.", { remote: p.addRemote.name, url: maskUrl(p.addRemote.url) })}</span>}
             </>
           }
           onConfirm={() =>

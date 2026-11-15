@@ -12,6 +12,7 @@ import { FormDialog, validators } from "./dialogs";
 import { Section } from "./Sidebar";
 import type { RepoApi } from "./useRepo";
 import { submoduleLabel } from "../core/changes";
+import { maskUrl } from "../core/text";
 export { submoduleLabel };
 
 
@@ -269,7 +270,7 @@ export function useExtras(c: ExtrasCtx) {
                   c.openMenu({ clientX: r.left + 24, clientY: r.bottom }, submoduleItems(s));
                 }
               }}
-              data-tip={`${s.path}${s.url ? ` · ${s.url}` : ""}`}
+              data-tip={`${s.path}${s.url ? ` · ${maskUrl(s.url)}` : ""}`}
             >
               <span className={cx("sm-dot", s.status)} aria-label={submoduleLabel(s.status)} />
               <span className="row-t">{s.path}</span>

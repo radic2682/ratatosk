@@ -42,3 +42,18 @@ These are promises. A change that breaks one of them is a security bug.
 - Tokens are stored only in the operating system's credential store (Windows Credential Manager, macOS Keychain, Secret Service on Linux). They are never written to a file, never logged and never handed to the web view; the account list file in the app's config folder holds only the forge type, server address, login name and host aliases. If no credential store is available, connecting fails instead of falling back to a file.
 - Disconnecting an account deletes its token from the credential store. The token stays valid on the server until you revoke it there.
 - Pull request text, comments counts, branch names and CI results from the server are untrusted: descriptions are rendered as plain text with basic formatting, never as HTML, and links open in your browser only after you confirm.
+
+**AI commit messages (opt-in)**
+
+- Off by default. Nothing is sent until you pick a provider in Settings, AI, press **Write message** next to the commit box and confirm once what is sent where (turn on **Always confirm before sending** to be asked every time). It never runs on its own.
+- What is sent, and only to the endpoint you configured: the staged file list, the staged diff up to 60 KB (binary, Git LFS and submodule contents are never read or sent), the summaries of up to 15 recent commits on the current branch, the branch name and a fixed instruction text. No other files, no keys, no server addresses. The request runs in the app's backend (Rust, not the web view).
+- Providers: Anthropic's API, or any OpenAI-compatible server, including one on your own PC or network (Ollama, LM Studio, vLLM), so a closed network can keep everything in-house. What the provider does with the data is governed by that provider's terms.
+- Requests use HTTPS (rustls with the system's trusted certificates). Plain `http://` is refused except for loopback and private-network addresses; the settings warn that a key and the diff then cross the local network unencrypted. Redirects are not followed, so a key never reaches another host.
+- The API key is stored only in the operating system's credential store, bound to the provider and the endpoint's origin: change the endpoint and the key must be entered again. It is never written to a file, never logged, never handed to the web view, and scrubbed from error text. The settings file in the app's config folder holds only the provider, model, endpoint and your consent.
+- The model's answer is untrusted text: it goes into the commit box as plain text for you to edit, and is never run or rendered as HTML.
+
+**Launchpad, workspaces and the early conflict warning**
+
+- Launchpad uses the forge accounts you connected (the same rules as above) and makes no request when none is connected. It shows the local state of repositories you have open from their existing SSH sessions.
+- Workspace files contain only names, ssh targets and repository paths. Imported files are checked field by field; anything else in them is ignored, and options or `..` paths are refused. The file dialogs run in the backend, so the web view has no file-system access.
+- The early conflict warning only compares branches with git on your server through the open SSH session. It makes no network requests.

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { changedCount } from "./changes";
 import { chipsOf, columnsFor, graphWidth } from "./graph";
-import { fmtBytes, initials, isSshTarget, parentDir, splitPath } from "./text";
+import { fmtBytes, initials, isSshTarget, maskUrl, maskUrlsInText, parentDir, splitPath, urlHasSecret } from "./text";
 import { relTime } from "./time";
 
 describe("relTime", () => {
@@ -139,5 +139,22 @@ describe("fmtBytes", () => {
     expect(fmtBytes(512)).toBe("512 B");
     expect(fmtBytes(1536)).toBe("1.5 KB");
     expect(fmtBytes(104857600)).toBe("100 MB");
+  });
+});
+
+describe("masking credentials in URLs", () => {
+  it("hides the secret, keeps the user", () => {
+    expect(maskUrl("https://sam:ghp_abc123@github.com/team/repo.git")).toBe("https://sam:•••@github.com/team/repo.git"); // release-scan-allow
+    expect(maskUrl("https://ghp_abc123@git.example.com/x.git")).toBe("https://•••@git.example.com/x.git");
+    expect(maskUrl("http://u:p@localhost:3000/a")).toBe("http://u:•••@localhost:3000/a");
+    expect(maskUrl("ssh://git@git.example.com/x.git")).toBe("ssh://git@git.example.com/x.git");
+    expect(maskUrl("git@git.example.com:team/x.git")).toBe("git@git.example.com:team/x.git");
+    expect(maskUrl("https://git.example.com/x.git")).toBe("https://git.example.com/x.git");
+    expect(urlHasSecret("https://t@h/x")).toBe(true);
+    expect(urlHasSecret("https://h/x")).toBe(false);
+  });
+  it("masks URLs inside git output", () => {
+    expect(maskUrlsInText("fatal: unable to access 'https://sam:tok@host/r.git/': 403\nTo http://tok@h/x")).toBe("fatal: unable to access 'https://sam:•••@host/r.git/': 403\nTo http://•••@h/x");
+    expect(maskUrlsInText("no urls here")).toBe("no urls here");
   });
 });

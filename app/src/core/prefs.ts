@@ -2,7 +2,7 @@
 // and auto-fetch keep their existing keys). Stored per machine in localStorage, never secrets.
 import { useSyncExternalStore } from "react";
 import type { ConnectMode } from "../bridge/types";
-import type { PullMode } from "../protocol";
+import type { GraphOrder, PullMode } from "../protocol";
 import { readJson, writeJson } from "./storage";
 
 export type DateFormat = "relative" | "absolute";
@@ -13,6 +13,8 @@ export interface Prefs {
   /** Pull mode for repos that have none of their own yet (the toolbar menu sets one per repo). */
   defaultPull: PullMode;
   dateFormat: DateFormat;
+  /** Graph row order for repos without one of their own (the graph header menu sets one per repo). */
+  graphOrder: GraphOrder;
   /** Graph SHA column (when the pane is wide enough). */
   showSha: boolean;
   /** Commit box starts with Signed-off-by ticked. */
@@ -29,6 +31,7 @@ export const DEFAULT_PREFS: Prefs = {
   restoreSession: true,
   defaultPull: "default",
   dateFormat: "relative",
+  graphOrder: "topo",
   showSha: true,
   signOff: false,
   connectMode: "auto",
@@ -37,6 +40,7 @@ export const DEFAULT_PREFS: Prefs = {
 
 const MODES: ConnectMode[] = ["auto", "agent", "agentless"];
 const PULL_MODES: PullMode[] = ["default", "fastForwardOnly", "merge", "rebase"];
+export const GRAPH_ORDERS: GraphOrder[] = ["topo", "commitDate", "authorDate"];
 
 /** Keeps only known keys with valid values, so a hand-edited or old entry can't break the app. */
 export function sanitizePrefs(raw: unknown): Prefs {
@@ -46,6 +50,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
     restoreSession: bool("restoreSession"),
     defaultPull: PULL_MODES.includes(o.defaultPull as PullMode) ? (o.defaultPull as PullMode) : DEFAULT_PREFS.defaultPull,
     dateFormat: o.dateFormat === "absolute" ? "absolute" : "relative",
+    graphOrder: GRAPH_ORDERS.includes(o.graphOrder as GraphOrder) ? (o.graphOrder as GraphOrder) : "topo",
     showSha: bool("showSha"),
     signOff: bool("signOff"),
     connectMode: MODES.includes(o.connectMode as ConnectMode) ? (o.connectMode as ConnectMode) : "auto",

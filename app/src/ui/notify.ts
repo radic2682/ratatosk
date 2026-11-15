@@ -1,4 +1,5 @@
 // App-wide short notices ("진단 정보를 복사했습니다") without prop drilling.
+import { maskUrlsInText } from "../core/text";
 export interface Notice {
   id: number;
   text: string;
@@ -10,7 +11,7 @@ const listeners = new Set<Listener>();
 let seq = 0;
 
 export function notify(text: string, kind: Notice["kind"] = "info") {
-  const n = { id: ++seq, text, kind };
+  const n = { id: ++seq, text: maskUrlsInText(text), kind };
   listeners.forEach((l) => l(n));
 }
 

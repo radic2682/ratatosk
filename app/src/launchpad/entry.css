@@ -1,0 +1,5 @@
+/* Loaded with the title bar (the Launchpad chunk itself is lazy). */
+.tb-home {
+  color: var(--text-muted);
+  margin-right: 2px;
+}

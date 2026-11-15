@@ -32,8 +32,8 @@ export function parentDir(path: string): string {
 /** Backend errors are a headline, a blank line, then details; plain messages have no headline. */
 export function splitDetails(message: string): { summary: string | null; detail: string } {
   const i = message.indexOf("\n\n");
-  if (i < 0) return { summary: null, detail: message };
-  return { summary: message.slice(0, i).trim(), detail: message.slice(i + 2).trim() };
+  if (i < 0) return { summary: null, detail: maskUrlsInText(message) };
+  return { summary: maskUrlsInText(message.slice(0, i).trim()), detail: maskUrlsInText(message.slice(i + 2).trim()) };
 }
 
 /** Accepts `host`, `user@host`, `user@host:port`. */
@@ -70,4 +70,28 @@ export function fmtBytes(n: number): string {
     i++;
   }
   return `${i === 0 ? v : v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+/**
+ * A URL as it may be shown or copied: credentials in the userinfo are hidden
+ * (`https://user:token@host/x` → `https://user:•••@host/x`; a bare token on http(s),
+ * `https://token@host`, → `https://•••@host`). ssh-style users (`ssh://git@host`) stay.
+ */
+export function maskUrl(url: string): string {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^@/\s]*)@/i.exec(url);
+  if (!m) return url;
+  const info = m[2];
+  let masked: string;
+  if (info.includes(":")) masked = `${info.slice(0, info.indexOf(":"))}:•••`;
+  else if (/^https?:\/\/$/i.test(m[1]) && info) masked = "•••";
+  else return url;
+  return `${m[1]}${masked}@${url.slice(m[0].length)}`;
+}
+
+/** True when the URL carries a secret that maskUrl hides. */
+export const urlHasSecret = (url: string | null | undefined) => !!url && maskUrl(url) !== url;
+
+/** Every URL inside free text (git output, error details) masked. */
+export function maskUrlsInText(text: string): string {
+  return text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>`]+/gi, (u) => maskUrl(u));
 }

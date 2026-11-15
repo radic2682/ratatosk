@@ -1,11 +1,11 @@
-// 설정 dialog (lazy chunk): 일반, 그래프, 커밋, 계정, 정보. Opened from the quick menu, the palette
+// 설정 dialog (lazy chunk): 일반, 그래프, 커밋, 계정, AI, 정보. Opened from the quick menu, the palette
 // and Ctrl+,. Every control applies at once; there is no save button.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { GitCommitHorizontal, Info, KeyRound, SlidersHorizontal, Waypoints } from "lucide-react";
+import { GitCommitHorizontal, Info, KeyRound, PenLine, SlidersHorizontal, Waypoints } from "lucide-react";
 import { bridge, type UpdateInfo } from "../bridge";
-import { usePrefs, setPref, type DateFormat } from "../core/prefs";
+import { GRAPH_ORDERS, usePrefs, setPref, type DateFormat } from "../core/prefs";
 import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
-import type { PullMode } from "../protocol";
+import type { GraphOrder, PullMode } from "../protocol";
 import { getAvatarPref, setAvatarPref, type AvatarPref } from "../ui/avatars";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { Modal, Switch } from "../ui/primitives";
@@ -14,9 +14,10 @@ import type { ThemePref } from "../ui/theme";
 import { cx } from "../ui/util";
 import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { AccountsSettings } from "../forge/AccountsSettings";
+import { AiSettingsSection } from "../ai/AiSettingsSection";
 import { AboutBody } from "./About";
 import type { SettingsSection } from "./appEvents";
-import { modeLabel, modeTip, pullLabels } from "./settingsText";
+import { modeLabel, modeTip, orderLabels, orderTip, pullLabels } from "./settingsText";
 import type { ConnectMode } from "../bridge";
 
 
@@ -69,6 +70,7 @@ export function SettingsDialog({
     { id: "graph", label: t("그래프"), icon: <Waypoints size={14} /> },
     { id: "commit", label: t("커밋"), icon: <GitCommitHorizontal size={14} /> },
     { id: "accounts", label: t("계정"), icon: <KeyRound size={14} /> },
+    { id: "ai", label: "AI", icon: <PenLine size={14} /> },
     { id: "about", label: t("정보"), icon: <Info size={14} /> },
   ];
   const sys = t("시스템 설정");
@@ -154,6 +156,14 @@ export function SettingsDialog({
   } else if (section === "graph") {
     body = (
       <>
+        <Row label={t("그래프 순서")} desc={t("순서를 따로 고르지 않은 저장소에 씁니다. 저장소마다 그래프 머리글에서 바꿀 수 있습니다.")}>
+          <Select<GraphOrder>
+            label={t("그래프 순서")}
+            value={prefs.graphOrder}
+            options={GRAPH_ORDERS.map((o) => ({ value: o, label: orderLabels()[o], hint: orderTip(o) }))}
+            onChange={(o) => setPref("graphOrder", o)}
+          />
+        </Row>
         <Row label={t("프로필 사진")} desc={t("켜면 작성자 이메일로 Gravatar에서 사진을 받아 옵니다. 그때마다 gravatar.com에 요청을 보냅니다.")}>
           <Select<AvatarPref>
             label={t("프로필 사진")}
@@ -192,6 +202,8 @@ export function SettingsDialog({
     );
   } else if (section === "accounts") {
     body = <AccountsSettings />;
+  } else if (section === "ai") {
+    body = <AiSettingsSection />;
   } else {
     body = <AboutBody onUpdate={onUpdate} />;
   }

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { planSteps, type PlanRow } from "../core/rebase";
+import { chipDrops, meldPlan, moveRange, refuseReason, reorderPlan, type ChipTarget, type DropPlan, type MoveRange } from "../core/dnd";
 import { redoLabel, undoLabel } from "../core/undo";
 import {
   ArrowDownToLine,
@@ -28,13 +29,14 @@ import {
   Undo2,
 } from "lucide-react";
 import { bridge, call, type UpdateInfo } from "../bridge";
-import type { Branch, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
+import type { Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
 import { changedCount, errorHint, isDivergentPull } from "../core/changes";
+import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
 import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
-import { usePrefs } from "../core/prefs";
+import { GRAPH_ORDERS, usePrefs } from "../core/prefs";
 import { openDemo, openSettings, startTour } from "../app/appEvents";
-import { pullLabels } from "../app/settingsText";
+import { orderLabels, orderTip, pullLabels } from "../app/settingsText";
 import { demo, isDemo } from "../demo";
 import { t } from "../i18n";
 import type { Tab } from "../app/tabs";
@@ -50,6 +52,7 @@ import { CommitInfo } from "./CommitInfo";
 import { ForcePushDialog, FormDialog, StashDialog, validators } from "./dialogs";
 import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
+import type { GraphDnd } from "./useGraphDrag";
 import { OpBanner } from "./OpBanner";
 import type { Action } from "./Palette";
 import { Sidebar } from "./Sidebar";
@@ -58,6 +61,9 @@ import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
 import { agentlessTip, useExtras } from "./extras";
 import { useForge } from "../forge/useForge";
+import { useOverlap } from "./useOverlap";
+import { OverlapChip } from "./OverlapChip";
+import { openLaunchpad } from "../app/appEvents";
 
 // Loaded on demand; prefetched when the browser is idle after a repo opens.
 const loadPalette = () => import("./Palette");
@@ -146,6 +152,12 @@ export function RepoView({
   const prefs = usePrefs();
   const [ownPull, setPullMode] = useState<PullMode | null>(() => readJson<PullMode | null>(`strata.pull:${repoKey}`, null));
   const pullMode: PullMode = ownPull ?? prefs.defaultPull;
+  // Same for the graph order (graph header menu per repo, 설정 → 그래프 for the rest).
+  const [ownOrder, setOwnOrder] = useState<GraphOrder | null>(() => readJson<GraphOrder | null>(`strata.order:${repoKey}`, null));
+  const graphOrder: GraphOrder = ownOrder ?? prefs.graphOrder;
+  /** What the server is using; older servers leave RepoInfo.order out and only do topo. */
+  const sentOrder = useRef<GraphOrder>("topo");
+  const orderSupported = info.order !== undefined;
   /** The built-in example repo: no server, so nothing that would leave the app. */
   const isExample = !!tab.demo;
   /** Connected without the server program (sh + git only): some features answer BadRequest. */
@@ -217,6 +229,19 @@ export function RepoView({
     if (filter.hidden.length || filter.solo.length) void api.run({ type: "setGraphFilter", hidden: filter.hidden, solo: filter.solo }, t("그래프 필터를 바꾸지 못했습니다"));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Ask the server for the chosen order on open and whenever it changes (menu or 설정).
+  useEffect(() => {
+    sentOrder.current = info.order ?? "topo";
+  }, [info]);
+  useEffect(() => {
+    if (!orderSupported || graphOrder === sentOrder.current) return;
+    const prev = sentOrder.current;
+    sentOrder.current = graphOrder;
+    void api.run({ type: "setGraphOrder", order: graphOrder }, t("그래프 순서를 바꾸지 못했습니다")).then((ok) => {
+      if (!ok) sentOrder.current = prev;
+    });
+  }, [graphOrder, info, orderSupported]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const selectRow = useCallback(
     (index: number, scroll: boolean) => {
       const s: Sel = { kind: "row", index, sha: null };
@@ -273,7 +298,12 @@ export function RepoView({
   const run = api.run;
   const shortOf = (sha: string) => sha.slice(0, 7);
 
-  const fetchNow = (remote: string | null = null) => run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" });
+  const fetchNow = (remote: string | null = null) =>
+    run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" }).then((ok) => {
+      // Early conflict warning: compare again with the branches the fetch brought in.
+      if (ok) void overlap.refresh();
+      return ok;
+    });
   const pullNow = (mode = pullMode): Promise<boolean> =>
     run({ type: "pull", mode }, t("Pull하지 못했습니다"), {
       label: "Pull",
@@ -322,6 +352,19 @@ export function RepoView({
 
   // ───────────── forge: pull/merge requests, issues (src/forge) ─────────────
   // Opt-in: idle until an account serves this repo's remote; never for the example repo.
+  // ───────────── early conflict warning (repo/useOverlap) ─────────────
+  // Server Compare requests only; runs after open, after each Fetch and on demand.
+  const overlap = useOverlap({
+    sessionId,
+    refs,
+    status,
+    headSha: api.info.headSha,
+    upstream: status?.upstream ?? null,
+    loadedRows: api.loadedRows,
+    enabled: !offline && !bare,
+  });
+  // ───────────── end early conflict warning ─────────────
+
   const forgeUi = useForge({
     enabled: !isExample,
     offline,
@@ -490,7 +533,7 @@ export function RepoView({
               ]
             : mode === "rename"
               ? [{ key: "name", label: t("새 이름"), initial: r?.name, validate: validators.refName, mono: true }]
-              : [{ key: "url", label: t("주소"), initial: r?.url ?? "", mono: true }]
+              : [{ key: "url", label: t("주소"), initial: urlHasSecret(r?.url) ? "" : (r?.url ?? ""), placeholder: r?.url ? maskUrl(r.url) : undefined, mono: true }]
         }
         confirmLabel={mode === "add" ? t("추가") : t("바꾸기")}
         onSubmit={(v) =>
@@ -619,6 +662,152 @@ export function RepoView({
   };
   const openRebase = (onto: string, ontoLabel: string) =>
     open((c) => <RebaseDialog sessionId={sessionId} onto={onto} ontoLabel={ontoLabel} start={startRebase} onClose={c} />);
+
+  // ───────────── drag and drop in the graph ─────────────
+
+  const dndRange = useMemo(
+    () => (headBranch && api.headRow !== null ? moveRange((d) => (d < wipOff ? undefined : api.get(d - wipOff)), api.headRow + wipOff, status?.upstream ? (status.ahead ?? 0) : null) : null),
+    [headBranch, api.headRow, api.version, wipOff, status?.upstream, status?.ahead], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const dndRefuse = useStable((d: number): string | null => {
+    if (d < wipOff) return t("작업 중인 변경은 옮길 수 없습니다.");
+    const row = api.get(d - wipOff);
+    if (!row) return null;
+    const why = refuseReason(dndRange, d, row);
+    if (!why) {
+      if (offline || bare) return t("지금은 커밋을 옮길 수 없습니다.");
+      if (agentless) return agentlessTip();
+      if (status?.operation) return t("진행 중인 작업을 먼저 끝내세요.");
+      if (hasWip) return t("바뀐 파일을 먼저 커밋하거나 Stash하세요.");
+      return null;
+    }
+    if (why === "merge") return t("Merge 커밋은 옮길 수 없습니다.");
+    if (why === "pushed") return t("Push한 커밋은 옮길 수 없습니다.");
+    return headBranch ? t("{branch}의 Push하지 않은 커밋끼리만 옮길 수 있습니다.", { branch: headBranch }) : t("분리된 HEAD에서는 쓸 수 없습니다");
+  });
+  const planOf = (range: MoveRange, plan: DropPlan): PlanRow[] =>
+    plan.steps.map((s) => {
+      const row = api.get(range.start + range.shas.indexOf(s.sha) - wipOff)!;
+      return { sha: row.sha, short: row.short, summary: row.summary, author: row.author, time: row.time, merge: false, action: s.action, message: "" } as PlanRow;
+    });
+  const dndMove = useStable((from: number, to: number) => {
+    const range = dndRange;
+    const plan = range && reorderPlan(range, from, to);
+    if (!range || !plan) return;
+    const rows = planOf(range, plan);
+    const moved = range.shas[from];
+    open((c) => (
+      <ConfirmDialog
+        title={t("커밋 순서 바꾸기")}
+        confirmLabel={t("커밋 {n}개 순서 바꾸기", { n: plan.count })}
+        message={
+          <>
+            {t("이 순서로 다시 쌓습니다. 커밋 SHA가 바뀌고, Ctrl+Z로 되돌릴 수 있습니다.")}
+            <ol className="reorder-list">
+              {rows
+                .slice()
+                .reverse()
+                .map((r) => (
+                  <li key={r.sha} className={cx(r.sha === moved && "moved")}>
+                    <span className="mono">{r.short}</span>
+                    <span className="reorder-t">{r.summary}</span>
+                  </li>
+                ))}
+            </ol>
+          </>
+        }
+        onConfirm={() => void startRebase(plan.onto, rows)}
+        onClose={c}
+      />
+    ));
+  });
+  const dndMeld = useStable((from: number, into: number, at: { x: number; y: number }) => {
+    const range = dndRange;
+    if (!range) return;
+    const src = api.get(range.start + from - wipOff);
+    const dst = api.get(range.start + into - wipOff);
+    if (!src || !dst) return;
+    const go = (action: "squash" | "fixup") => {
+      const plan = meldPlan(range, from, into, action);
+      if (plan) void startRebase(plan.onto, planOf(range, plan));
+    };
+    menu.open({ clientX: at.x, clientY: at.y }, [
+      { kind: "header", label: t("{src:을} {dst}에", { src: src.short, dst: dst.short }) },
+      { label: t("합치기 (squash)"), tip: t("두 커밋의 메시지를 이어 붙입니다."), icon: <GitMerge size={13} />, onSelect: () => go("squash") },
+      { label: t("흡수 (fixup)"), tip: t("{sha}의 메시지만 남깁니다.", { sha: dst.short }), icon: <GitMerge size={13} />, onSelect: () => go("fixup") },
+    ]);
+  });
+  const switchThen = async (branch: string | null, req: Request, fail: string, label: string) => {
+    if (branch && !(await run({ type: "checkout", branch }, t("전환하지 못했습니다")))) return;
+    void run(req, fail, { label });
+  };
+  const dndChip = useStable((source: { name: string; sha: string }, target: ChipTarget, at: { x: number; y: number }) => {
+    const drops = chipDrops(source.name, source.sha, headBranch ?? null, target);
+    if (!drops.length) return;
+    const busy = offline || bare;
+    const items: MenuItem[] = drops.map((dr): MenuItem => {
+      if (dr.kind === "merge")
+        return {
+          label: t("{a:을} {b}에 Merge", { a: dr.source, b: dr.into }),
+          icon: <GitMerge size={13} />,
+          disabled: busy,
+          tip: dr.checkout ? t("{b:으로} 전환한 뒤 Merge합니다.", { b: dr.into }) : undefined,
+          onSelect: () =>
+            open((c) => (
+              <ConfirmDialog
+                title="Merge"
+                confirmLabel="Merge"
+                message={dr.checkout ? t("{b:으로} 전환하고 {a:을} Merge합니다.", { a: dr.source, b: dr.into }) : t("{name:을} {cur}에 Merge합니다.", { name: dr.source, cur: dr.into })}
+                onConfirm={() => void switchThen(dr.checkout ? dr.into : null, { type: "merge", branch: dr.source }, t("Merge하지 못했습니다"), "Merge")}
+                onClose={c}
+              />
+            )),
+        };
+      if (dr.kind === "rebase")
+        return {
+          label: t("{a:을} {b} 위로 Rebase", { a: dr.source, b: dr.onto }),
+          icon: <ListOrdered size={13} />,
+          disabled: busy,
+          tip: dr.checkout ? t("{a:으로} 전환한 뒤 Rebase합니다.", { a: dr.source }) : undefined,
+          onSelect: () =>
+            open((c) => (
+              <ConfirmDialog
+                title="Rebase"
+                confirmLabel="Rebase"
+                message={
+                  dr.checkout
+                    ? t("{a:으로} 전환하고 그 커밋을 {b} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { a: dr.source, b: dr.onto })
+                    : t("{cur}의 커밋을 {name} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { cur: dr.source, name: dr.onto })
+                }
+                onConfirm={() => void switchThen(dr.checkout ? dr.source : null, { type: "rebase", onto: dr.onto }, t("Rebase하지 못했습니다"), "Rebase")}
+                onClose={c}
+              />
+            )),
+        };
+      if (dr.kind === "reset") {
+        const short = shortOf(dr.sha);
+        return {
+          label: t("{a:을} 여기로 Reset…", { a: dr.branch }),
+          icon: <RotateCcw size={13} />,
+          disabled: busy || dr.disabled,
+          tip: dr.disabled ? t("현재 브랜치만 Reset할 수 있습니다.") : undefined,
+          onSelect: () =>
+            menu.open({ clientX: at.x, clientY: at.y }, [
+              { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: dr.branch }) },
+              { label: "Soft", icon: <RotateCcw size={13} />, onSelect: () => askReset(dr.sha, short, "soft") },
+              { label: "Mixed", icon: <RotateCcw size={13} />, onSelect: () => askReset(dr.sha, short, "mixed") },
+              { label: "Hard", icon: <RotateCcw size={13} />, danger: true, onSelect: () => askReset(dr.sha, short, "hard") },
+            ]),
+        };
+      }
+      return { label: t("여기서 브랜치 만들기…"), icon: <GitBranchPlus size={13} />, disabled: offline, onSelect: () => newBranch(dr.sha) };
+    });
+    menu.open({ clientX: at.x, clientY: at.y }, items);
+  });
+  const graphDnd = useMemo<GraphDnd>(
+    () => ({ range: dndRange, headBranch: headBranch ?? null, refuse: dndRefuse, onChipDrop: dndChip, onMove: dndMove, onMeld: dndMeld }),
+    [dndRange, headBranch, dndRefuse, dndChip, dndMove, dndMeld],
+  );
 
   // ───────────── undo / redo ─────────────
 
@@ -849,7 +1038,14 @@ export function RepoView({
       { kind: "sep" },
       { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => remoteForm("rename", r) },
       { label: t("주소 바꾸기…"), icon: <Link size={13} />, disabled: offline, onSelect: () => remoteForm("url", r) },
-      { label: t("주소 복사"), icon: <Copy size={13} />, disabled: !r.url, onSelect: () => r.url && copy(r.url, t("주소")) },
+      {
+        label: t("주소 복사"),
+        icon: <Copy size={13} />,
+        disabled: !r.url,
+        // A token in the URL never reaches the clipboard.
+        tip: urlHasSecret(r.url) ? t("주소에 든 비밀번호나 토큰은 빼고 복사합니다") : undefined,
+        onSelect: () => r.url && copy(maskUrl(r.url), t("주소")),
+      },
       { kind: "sep" },
       { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline, onSelect: () => askConfirm(t("원격 지우기"), t("{name} 원격과 그 원격 브랜치 정보를 이 저장소에서 지웁니다. 서버의 저장소는 그대로입니다.", { name: r.name }), t("지우기"), { type: "removeRemote", name: r.name }, t("원격을 지우지 못했습니다"), true) },
     ]),
@@ -877,6 +1073,23 @@ export function RepoView({
       { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
     ]),
   );
+
+  const orderMenu = (el: HTMLElement) => {
+    const labels = orderLabels();
+    menu.openAt(el, [
+      { kind: "header", label: t("그래프 순서") },
+      ...GRAPH_ORDERS.map((o) => ({
+        label: labels[o],
+        checked: graphOrder === o,
+        disabled: !orderSupported && o !== "topo",
+        tip: orderSupported ? orderTip(o) : t("서버 프로그램을 업데이트하면 고를 수 있습니다."),
+        onSelect: () => {
+          setOwnOrder(o);
+          writeJson(`strata.order:${repoKey}`, o);
+        },
+      })),
+    ]);
+  };
 
   const pullMenu = (el: HTMLElement) => {
     const labels = PULL_LABEL();
@@ -928,7 +1141,10 @@ export function RepoView({
   useEffect(() => {
     if (!autoMin || offline || !(refs?.remotes.length ?? 0)) return;
     const id = window.setInterval(() => {
-      if (!api.busy) void call(sessionId, { type: "fetch", remote: null, prune }, "done").catch(() => {});
+      if (!api.busy)
+        void call(sessionId, { type: "fetch", remote: null, prune }, "done")
+          .then(() => overlap.refresh())
+          .catch(() => {});
     }, autoMin * 60_000);
     return () => clearInterval(id);
   }, [autoMin, offline, refs?.remotes.length, sessionId, prune]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -961,6 +1177,9 @@ export function RepoView({
       { id: "settings", group: g.app, label: t("설정…"), kbd: "Ctrl ,", run: () => openSettings() },
       { id: "tour", group: g.app, label: t("화면 안내 다시 보기"), run: startTour },
       { id: "example", group: g.app, label: t("예제 저장소로 둘러보기"), run: openDemo },
+      { id: "launchpad", group: g.app, label: t("Launchpad 열기"), run: openLaunchpad },
+      { id: "workspaces", group: g.app, label: t("작업 공간"), run: openLaunchpad },
+      { id: "overlap", group: g.repo, label: t("다른 브랜치와 겹치는 파일 확인"), disabled: offline || bare, run: () => void overlap.refresh() },
     ];
   }, [offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1129,10 +1348,12 @@ export function RepoView({
               onTerminal={toggleTerm}
               undo={undoBtn}
               redo={redoBtn}
+              chip={<OverlapChip state={overlap.state} compact={paneW < 900} onRefresh={() => void overlap.refresh()} onPick={() => setSel({ kind: "wip" })} />}
               search={
                 <SearchBox
                   ref={searchRef}
-                  compact={paneW < 640}
+                  // The overlap chip takes its room from the search box, not the branch picker.
+                  compact={paneW < 640 || (overlap.state.files.size > 0 && paneW < 900)}
                   search={searchFn}
                   get={api.get}
                   ensure={api.ensure}
@@ -1164,6 +1385,9 @@ export function RepoView({
               selected={selectedDisplay}
               onSelect={onSelect}
               onRowMenu={rowMenu}
+              order={orderSupported ? graphOrder : "topo"}
+              onOrderMenu={orderMenu}
+              dnd={graphDnd}
               scrollTo={scrollTo}
               headSha={api.info.headSha}
               headRow={api.headRow}
@@ -1266,7 +1490,7 @@ export function RepoView({
                   </div>
                 </div>
               ) : (
-                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} openMerge={mergeReq} />
+                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} openMerge={mergeReq} example={isExample} overlaps={overlap.state.files} />
               )}
             </DiffHost.Provider>
           </div>

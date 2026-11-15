@@ -3,6 +3,7 @@ import { BookOpen, Check, Compass, Settings, SlidersHorizontal } from "lucide-re
 import pkg from "../../package.json";
 import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { isDemo } from "../demo";
+import { maskUrlsInText } from "../core/text";
 import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { t } from "../i18n";
 import { notify } from "../ui/notify";
@@ -26,7 +27,7 @@ export async function openExternal(url: string) {
 export async function copyDiagnostics(extra?: string) {
   try {
     const text = await bridge.diagnostics();
-    await navigator.clipboard.writeText(extra ? `${text}\n\n${extra}` : text);
+    await navigator.clipboard.writeText(maskUrlsInText(extra ? `${text}\n\n${extra}` : text));
     notify(t("진단 정보를 복사했습니다"));
   } catch (e) {
     notify(t("진단 정보를 복사하지 못했습니다"), "error");

@@ -1,10 +1,12 @@
-import { Minus, Plus, Square, X } from "lucide-react";
+import { LayoutGrid, Minus, Plus, Square, X } from "lucide-react";
 import { bridge, type UpdateInfo } from "../bridge";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { IconButton } from "../ui/primitives";
 import type { ThemePref } from "../ui/theme";
 import { AppMenu } from "./AppMenu";
+import { openLaunchpad } from "./appEvents";
+import "../launchpad/entry.css";
 import { cx } from "../ui/util";
 import { usePlatform } from "../ui/platform";
 import type { Tab } from "./tabs";
@@ -66,6 +68,9 @@ export function TitleBar({
           <b>Strata</b>
         </div>
       )}
+      <IconButton tip="Launchpad" onClick={openLaunchpad} className="tb-home" data-tauri-drag-region="false" data-tour="launchpad">
+        <LayoutGrid size={15} />
+      </IconButton>
       <div className="tabs" role="tablist">
         {tabs.map((tab) => {
           const { name, host } = tabTitle(tab);

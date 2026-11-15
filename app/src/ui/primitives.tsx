@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { t } from "../i18n";
 import { cx } from "./util";
+import { maskUrlsInText } from "../core/text";
 
 const modalStack: number[] = [];
 let modalSeq = 0;
@@ -177,13 +178,14 @@ export function ConfirmDialog({
 export function Details({ text, open: initial = false }: { text: string; open?: boolean }) {
   const [open, setOpen] = useState(initial);
   if (!text.trim()) return null;
+  // git output can name a remote URL with a token in it.
   return (
     <div className="details">
       <button type="button" className="details-t" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         {t("자세히")}
       </button>
-      {open && <pre className="err-pre selectable">{text}</pre>}
+      {open && <pre className="err-pre selectable">{maskUrlsInText(text)}</pre>}
     </div>
   );
 }
@@ -227,7 +229,7 @@ export function ErrorDialog({
         </>
       }
     >
-      <p className="err-sentence">{hint}</p>
+      <p className="err-sentence">{maskUrlsInText(hint)}</p>
       <Details text={detail} />
     </Modal>
   );

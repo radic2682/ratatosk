@@ -5,6 +5,7 @@
 #[macro_use]
 pub mod i18n;
 pub mod agentless;
+pub mod ai;
 pub mod askpass;
 pub mod diagnostics;
 pub mod forge;
@@ -14,6 +15,7 @@ pub mod session;
 pub mod terminal;
 pub mod update;
 pub mod vscode;
+pub mod workspace;
 
 use askpass::Askpass;
 use hosts::HostEntry;
@@ -558,6 +560,8 @@ pub fn configure<R: Runtime>(
         .manage(terminal::Terminals::default())
         // PR/MR and issue integration: opt-in, idle until an account is connected.
         .manage(forge::ForgeState::default())
+        // AI commit messages: opt-in, idle until a provider is set in 설정 → AI.
+        .manage(ai::AiState::default())
         .invoke_handler(tauri::generate_handler![
             list_hosts,
             connect,
@@ -585,7 +589,18 @@ pub fn configure<R: Runtime>(
             forge::forge_pr_detail,
             forge::forge_create_pr,
             forge::forge_list_issues,
-            forge::forge_checkout_pr
+            forge::forge_checkout_pr,
+            // Launchpad (forge aggregate), AI commit messages, workspace files.
+            forge::forge_launchpad,
+            ai::ai_settings,
+            ai::ai_save,
+            ai::ai_set_key,
+            ai::ai_acknowledge,
+            ai::ai_test,
+            ai::ai_generate,
+            ai::ai_cancel,
+            workspace::workspace_save_file,
+            workspace::workspace_open_file
         ])
 }
 
@@ -689,6 +704,9 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        // Native open/save dialogs for workspace files. Used only from Rust commands
+        // (workspace_*); the webview gets no dialog permission.
+        .plugin(tauri_plugin_dialog::init())
         // Checks only when the UI asks (check_update); never in the background.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(WindowStatePlugin)
