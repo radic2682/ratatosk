@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chipGroupWidth, clipRadius, edgeShape, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
+import { CHIP_MIN, chipGroupWidth, clipRadius, columnsFor, dotX, edgeShape, fitColumns, GEO, laneX, LEFT_INSET, MSG_MIN, PIN_MARK, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
 
 describe("graph drawing (style B2)", () => {
   it("picks the elbow side for each kind of lane change", () => {
@@ -59,5 +59,41 @@ describe("adaptive branch-chip column", () => {
     expect(refColumnWidth([90, 130])).toBe(130);
     expect(refColumnWidth([900])).toBe(REF_MAX);
     expect(refColumnWidth([900], 160)).toBe(160);
+  });
+});
+
+describe("graph pane columns", () => {
+  const base = { fixed: 140 + 84 + 10, chipNeed: 0, userW: null };
+  it("lets the graph take up to 40% of the pane before capping", () => {
+    // 1100px pane, 30 lanes needed: capped at 440 (= 20 lanes at 20px apart).
+    const f = fitColumns({ ...base, paneW: 1100, laneCount: 30, graphMax: columnsFor(1100).graphMax });
+    expect(f.graphW).toBe(440);
+    expect(f.clipped).toBe(true);
+    expect(Math.floor((f.graphW - GEO.pad * 2) / GEO.lane)).toBeGreaterThanOrEqual(20);
+  });
+  it("keeps the message column at least MSG_MIN; chips give way first", () => {
+    for (const paneW of [700, 900, 1100, 1400]) {
+      const f = fitColumns({ ...base, paneW, laneCount: 14, chipNeed: 200, graphMax: columnsFor(paneW).graphMax });
+      expect(paneW - base.fixed - f.graphW - f.refW).toBeGreaterThanOrEqual(MSG_MIN);
+      // Lanes are never cut for chips: the graph gets its 14 lanes (or its cap) first.
+      expect(f.graphW).toBe(Math.max(48, Math.min(GEO.pad * 2 + 14 * GEO.lane, columnsFor(paneW).graphMax, paneW - base.fixed - MSG_MIN - CHIP_MIN)));
+      expect(f.refW).toBeGreaterThanOrEqual(CHIP_MIN);
+    }
+  });
+  it("collapses the chip column to the gutter that puts lane 0 at the left inset", () => {
+    const f = fitColumns({ ...base, paneW: 1000, laneCount: 3, graphMax: 400 });
+    expect(f.refW).toBe(REF_GUTTER);
+    expect(f.refW + GEO.pad - GEO.node).toBe(LEFT_INSET);
+  });
+  it("respects a dragged width but not past the message minimum", () => {
+    expect(fitColumns({ ...base, paneW: 1400, laneCount: 3, graphMax: 560, userW: 300 }).graphW).toBe(300);
+    const tight = fitColumns({ ...base, paneW: 800, laneCount: 3, graphMax: 320, userW: 600 });
+    expect(800 - base.fixed - tight.graphW - tight.refW).toBeGreaterThanOrEqual(MSG_MIN);
+  });
+  it("pins a dot whose lane is past the edge inside the column", () => {
+    expect(dotX(3, 400)).toEqual({ x: laneX(3), pinned: false });
+    const p = dotX(30, 200);
+    expect(p.pinned).toBe(true);
+    expect(p.x + GEO.node + PIN_MARK).toBeLessThanOrEqual(200);
   });
 });

@@ -1,6 +1,6 @@
 import { Avatar } from "../ui/Avatar";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, Cloud, Diamond, GitCommitHorizontal } from "lucide-react";
+import { Check, Cloud, Diamond, GitBranch, GitCommitHorizontal } from "lucide-react";
 import {
   chipsOf,
   clipRadius,
@@ -8,15 +8,15 @@ import {
   edgeShape,
   GRAPH_MAX_W,
   GRAPH_MIN_W,
-  graphWidth,
+  CHIP_COUNT_ONLY,
+  LEFT_INSET,
+  dotX,
+  fitColumns,
   LANE_COUNT,
   laneIndex,
-  lanesWidth,
   laneVar,
   laneX,
-  REF_GUTTER,
   REF_MAX,
-  refColumnWidth,
   chipGroupWidth,
   GEO,
   readGeometry,
@@ -38,8 +38,10 @@ import { cx } from "../ui/util";
 const OVERSCAN = 10;
 const MAX_VIRT = 12_000_000;
 const BOTTOM_SPACE = 60; // room for the floating status bar
-/** Half-width of the gap where a line passes under another lane. */
-const CROSS_GAP = 5;
+/** The rows scroll box's scrollbar, taken from the pane width before columns are fitted. */
+const SCROLLBAR = 10;
+/** Lines of lanes past the graph column's edge fade out over this width. */
+const FADE_W = 28;
 /** Chip connectors stop this far before the node centre. */
 const CONNECTOR_STOP = 14;
 
@@ -102,13 +104,14 @@ export function Graph(p: GraphProps) {
   const prefs = usePrefs();
   const cols = useMemo(() => columnsFor(width, prefs.showSha), [width, prefs.showSha]);
   const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("strata.graphW", null));
-  const graphW = userW ?? graphWidth(laneMax, cols.graphMax);
   // Branch-chip column follows the widest chip group on screen (grows at once, shrinks after idle).
-  const [refW, setRefW] = useState(REF_GUTTER);
+  const [chipNeed, setChipNeed] = useState(0);
   const [refShrinking, setRefShrinking] = useState(false);
   const refTimer = useRef<number | null>(null);
   const measureRef = useRef<CanvasRenderingContext2D | null>(null);
-  const clipped = lanesWidth(laneMax) > graphW + 4;
+  // Message keeps MSG_MIN; lanes get up to GRAPH_SHARE of the pane; chips take what is left.
+  const fit = fitColumns({ paneW: width, fixed: cols.author + cols.date + cols.sha + SCROLLBAR, laneCount: laneMax, chipNeed: Math.min(chipNeed, REF_MAX, cols.refMax), graphMax: cols.graphMax, userW });
+  const { refW, graphW, clipped } = fit;
 
   // Drag the right edge of the graph header to resize; double-click to go back to auto.
   const startResize = (e: React.PointerEvent) => {
@@ -205,15 +208,15 @@ export function Graph(p: GraphProps) {
       const r = p.get(d - wipOff);
       if (r?.refs.length) groups.push(chipGroupWidth(chipsOf(r.refs), measure));
     }
-    const want = refColumnWidth(groups, Math.min(REF_MAX, cols.refMax));
+    const want = groups.length ? Math.max(0, ...groups) : 0;
     if (refTimer.current) clearTimeout(refTimer.current);
-    if (want > refW) {
+    if (want > chipNeed) {
       setRefShrinking(false);
-      setRefW(want);
-    } else if (want < refW)
+      setChipNeed(want);
+    } else if (want < chipNeed)
       refTimer.current = window.setTimeout(() => {
         setRefShrinking(true);
-        setRefW(want);
+        setChipNeed(want);
       }, 400);
     if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
     if (m > laneMax) setLaneMax(m);
@@ -265,7 +268,29 @@ export function Graph(p: GraphProps) {
     const wipLane = headRowData?.lane ?? 0;
     const wipColor = headRowData ? col(headRowData.color) : palette.muted;
 
+    // Connectors from the ref chips (left column) to their node, drawn first so every lane
+    // passes over them: one faint continuous line, never broken into dashes by lane gaps.
+    for (let d = Math.max(wipOff, start); d < end; d++) {
+      const r = rowAt(d);
+      if (!r || r.refs.length === 0 || !chipsOf(r.refs).length) continue;
+      const { x } = dotX(r.lane, graphW);
+      const xEnd = x - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
+      if (xEnd <= 0) continue;
+      const y = yOf(d);
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = col(chipsOf(r.refs)[0].color);
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = "butt";
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(xEnd, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Holes around nodes (one row of margin each side so edges entering the window are clipped too).
+    // A pinned dot (lane past the right edge) gets its hole where it is drawn.
     const lo = Math.max(0, start - 1);
     const hi = Math.min(count, end + 1);
     ctx.save();
@@ -280,7 +305,7 @@ export function Graph(p: GraphProps) {
       } else {
         const r = rowAt(d);
         if (!r) continue;
-        x = laneX(r.lane);
+        x = dotX(r.lane, graphW).x;
         rad = clipRadius(r.parents.length > 1, isHeadRow(r));
       }
       const y = yOf(d);
@@ -359,38 +384,15 @@ export function Graph(p: GraphProps) {
       }
     ctx.restore();
 
-    // Connectors from the ref chips (left column) to their node; they pass under lanes.
-    for (let d = Math.max(wipOff, start); d < end; d++) {
-      const r = rowAt(d);
-      if (!r || r.refs.length === 0) continue;
-      const chips = chipsOf(r.refs);
-      if (!chips.length) continue;
-      const y = yOf(d);
-      let xEnd = laneX(r.lane) - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
-      if (xEnd <= 0) continue;
-      const prev = rowAt(d - 1);
-      const crossing: number[] = [];
-      for (let k = 0; k < r.lane; k++) {
-        const crosses = r.down.some((s) => s.from === k) || (prev?.down.some((s) => s.to === k) ?? false) || (d - 1 < wipOff && p.hasWip && k === wipLane && d <= (p.headRow ?? -1) + wipOff);
-        if (crosses) crossing.push(k);
-      }
-      // No stub shorter than 4px after the last gap (it reads as a stray dot).
-      const last = crossing[crossing.length - 1];
-      if (last !== undefined && xEnd - (laneX(last) + CROSS_GAP) < 4) xEnd = laneX(last) - CROSS_GAP;
-      if (xEnd <= 0) continue;
+    // Lanes cut off at the right edge fade out; only lines fade, dots are drawn after this.
+    if (clipped) {
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, y - 4, graphW, 8);
-      for (const k of crossing) ctx.rect(laneX(k) - CROSS_GAP, y - 4, CROSS_GAP * 2, 8);
-      ctx.clip("evenodd");
-      ctx.globalAlpha = 0.45;
-      ctx.strokeStyle = col(chips[0].color);
-      ctx.lineWidth = 1.5;
-      ctx.lineCap = "butt";
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(xEnd, y);
-      ctx.stroke();
+      ctx.globalCompositeOperation = "destination-out";
+      const g = ctx.createLinearGradient(graphW - FADE_W, 0, graphW, 0);
+      g.addColorStop(0, "rgba(0,0,0,0)");
+      g.addColorStop(1, "rgba(0,0,0,1)");
+      ctx.fillStyle = g;
+      ctx.fillRect(graphW - FADE_W, 0, FADE_W, h);
       ctx.restore();
     }
 
@@ -412,9 +414,24 @@ export function Graph(p: GraphProps) {
       }
       const r = rowAt(d);
       if (!r) continue;
-      const x = laneX(r.lane);
+      const { x, pinned } = dotX(r.lane, graphW);
       const c = col(r.color);
       const merge = r.parents.length > 1;
+      if (pinned) {
+        // The commit's lane is past the edge: keep its dot in view and point right.
+        ctx.save();
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 1.75;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        const ax = x + GEO.node + 3;
+        ctx.beginPath();
+        ctx.moveTo(ax, y - 3.5);
+        ctx.lineTo(ax + 3.5, y);
+        ctx.lineTo(ax, y + 3.5);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (isHeadRow(r)) {
         ctx.lineWidth = 2;
         ctx.strokeStyle = c;
@@ -454,7 +471,7 @@ export function Graph(p: GraphProps) {
         ctx.fillText(initials(r.author), x, y + GEO.initials * 0.36);
       }
     }
-  }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [start, end, graphW, clipped, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {
@@ -584,7 +601,7 @@ export function Graph(p: GraphProps) {
       <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
-          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * GEO.row + offset, left: refW }} aria-hidden="true" />
+          <canvas ref={canvasRef} className="gcanvas" style={{ top: start * GEO.row + offset, left: refW }} aria-hidden="true" />
         </div>
         {p.total === 0 && !p.loading && (
           <div className="graph-empty" style={{ top: wipOff * GEO.row }}>
@@ -615,6 +632,12 @@ export function RefChip({ r, max }: { r: Chip; max?: number }) {
       {r.synced && <Cloud size={11} strokeWidth={2.2} className="ref-sync" />}
     </span>
   );
+}
+
+/** Kind icon for the count-only chip (a local branch gets the branch icon too). */
+function CountIcon({ kind }: { kind: Chip["kind"] }) {
+  const Icon = kind === "tag" ? Diamond : kind === "remote" ? Cloud : GitBranch;
+  return <Icon size={kind === "tag" ? 10 : 12} strokeWidth={2.2} fill={kind === "tag" ? "currentColor" : "none"} />;
 }
 
 const Row = memo(function Row({
@@ -661,6 +684,7 @@ const Row = memo(function Row({
   }
   const chips = chipsOf(row.refs);
   const more = chips.length - 1;
+  const countOnly = chips.length > 0 && refW < CHIP_COUNT_ONLY;
   const merge = row.parents.length > 1;
   return (
     <div
@@ -673,8 +697,16 @@ const Row = memo(function Row({
       aria-selected={sel}
     >
       <div className="c-ref" style={{ width: refW }}>
-        {chips.length > 0 && <RefChip r={chips[0]} max={refW - 28 - (more > 0 ? 40 : 0)} />}
-        {more > 0 && (
+        {chips.length === 0 ? null : countOnly ? (
+          // Too narrow for a name: one pill with how many refs point here.
+          <span className="ref more count" style={{ ["--c" as string]: laneVar(chips[0].color) }} data-tip={chips.map((c) => c.name).join(", ")}>
+            <CountIcon kind={chips[0].kind} />
+            {chips.length > 1 && chips.length}
+          </span>
+        ) : (
+          <RefChip r={chips[0]} max={refW - LEFT_INSET - 16 - (more > 0 ? 38 : 0)} />
+        )}
+        {!countOnly && more > 0 && (
           <span
             className="ref more"
             style={{ ["--c" as string]: laneVar(chips[0].color) }}

@@ -1108,12 +1108,14 @@ code,
 .grow.loading:hover {
   background: inherit;
 }
+/* Chips start 12px from the pane edge (LEFT_INSET); the connector stub fills the rest of the
+   column and the canvas continues it to the dot. */
 .c-ref {
   flex: none;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 12px;
   display: flex;
   gap: 6px;
-  justify-content: flex-end;
+  justify-content: flex-start;
   align-items: center;
   overflow: hidden;
 }
@@ -1205,11 +1207,15 @@ code,
   flex: 0 1 auto;
 }
 /* Start of the chip-to-node connector; the canvas draws the rest. */
+/* Collapsed to the gutter (no chips): no padding, or it would widen the 4px column. */
+.c-ref:empty,
+.ghead-ref:empty {
+  padding: 0;
+}
 .ref-link {
-  flex: none;
-  width: 10px;
+  flex: 1 0 10px;
   height: 1.5px;
-  margin-left: 2px;
+  margin-right: 0;
   background: color-mix(in srgb, var(--c) 45%, transparent);
 }
 .ref svg {
@@ -2818,10 +2824,6 @@ code,
 .col-resize:active::after {
   background: var(--accent);
 }
-.gcanvas.clipped {
-  -webkit-mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
-  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
-}
 
 /* app menu */
 .appmenu {
@@ -3862,8 +3864,8 @@ code,
 /* adaptive branch-chip column: shrinks with a short ease (grows at once) */
 .ghead-ref {
   flex: none;
-  text-align: right;
-  padding-right: 10px;
+  text-align: left;
+  padding-left: 12px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -4583,4 +4585,8 @@ code,
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 12.5px;
+}
+.ref.more.count {
+  gap: 4px;
+  padding: 0 7px;
 }

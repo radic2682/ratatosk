@@ -75,7 +75,7 @@ export interface Cols {
 export function columnsFor(w: number, showSha = true): Cols {
   return {
     refMax: w >= 1000 ? 240 : w >= 700 ? 160 : 120,
-    graphMax: Math.round(Math.max(64, Math.min(240, w * 0.22))),
+    graphMax: Math.round(Math.max(64, w * GRAPH_SHARE)),
     author: w >= 700 ? 140 : 34,
     authorName: w >= 700,
     date: w >= 600 ? 84 : 64,
@@ -83,15 +83,50 @@ export function columnsFor(w: number, showSha = true): Cols {
   };
 }
 
-/** Auto width never shows more than this many lanes; wider graphs fade out and the column can be dragged wider. */
-export const MAX_AUTO_LANES = 12;
+/** The auto graph column takes up to this share of the graph pane before lanes past it fade out. */
+export const GRAPH_SHARE = 0.4;
 export const GRAPH_MIN_W = 48;
 export const GRAPH_MAX_W = 640;
+/** The message column never gets narrower than this; the chip column gives way first. */
+export const MSG_MIN = 280;
+/** Every state starts the graph pane's content this far from its left edge (chips, or lane 0's dot). */
+export const LEFT_INSET = 12;
 
 export function graphWidth(laneCount: number, max: number): number {
-  const cap = Math.min(max, GEO.pad * 2 + MAX_AUTO_LANES * GEO.lane);
-  return Math.min(cap, Math.max(48, GEO.pad * 2 + laneCount * GEO.lane));
+  return Math.min(max, Math.max(GRAPH_MIN_W, GEO.pad * 2 + laneCount * GEO.lane));
 }
+
+export interface ColumnFit {
+  refW: number;
+  graphW: number;
+  /** Lanes past the graph column's right edge (their lines fade, their dots are pinned to the edge). */
+  clipped: boolean;
+}
+
+/**
+ * Widths of the chip and graph columns for a graph pane `paneW` wide.
+ * Order of claims: the message column keeps MSG_MIN; the graph column gets the lanes on screen
+ * up to GRAPH_SHARE of the pane (or the width the user dragged); the chip column takes what is
+ * left up to its need, so chips truncate (and then show only a count) before lanes are cut.
+ */
+export function fitColumns(o: { paneW: number; fixed: number; laneCount: number; chipNeed: number; graphMax: number; userW: number | null }): ColumnFit {
+  const budget = Math.max(0, o.paneW - o.fixed - MSG_MIN);
+  // With chips on screen the chip column keeps room for a count pill (CHIP_MIN).
+  const graphRoom = Math.max(GRAPH_MIN_W, budget - (o.chipNeed > 0 ? CHIP_MIN : REF_GUTTER));
+  const graphW = o.userW !== null ? Math.max(GRAPH_MIN_W, Math.min(o.userW, graphRoom)) : Math.min(graphWidth(o.laneCount, o.graphMax), graphRoom);
+  const refRoom = Math.max(REF_GUTTER, budget - graphW);
+  const refW = o.chipNeed > 0 ? Math.max(Math.min(CHIP_MIN, o.chipNeed), Math.min(o.chipNeed, refRoom)) : REF_GUTTER;
+  return { refW, graphW, clipped: lanesWidth(o.laneCount) > graphW + 4 };
+}
+
+/** x of a row's dot in the graph column: its lane, or pinned inside the right edge when the lane is cut off. */
+export function dotX(lane: number, graphW: number): { x: number; pinned: boolean } {
+  const x = laneX(lane);
+  const max = graphW - GEO.node - PIN_MARK;
+  return x > max ? { x: Math.max(GEO.pad, max), pinned: true } : { x, pinned: false };
+}
+/** Room right of a pinned dot for its overflow mark. */
+export const PIN_MARK = 9;
 
 /** Width needed to show every lane. */
 export const lanesWidth = (laneCount: number) => GEO.pad * 2 + laneCount * GEO.lane;
@@ -181,9 +216,16 @@ export function shade(color: string, pct: number): string {
 
 // ───────────── adaptive branch-chip column ─────────────
 
-/** Chip column width bounds: collapses to a gutter when no row on screen has chips. */
-export const REF_GUTTER = 12;
+/**
+ * Chip column width bounds: collapses to a gutter when no row on screen has chips. The gutter
+ * puts lane 0's dot (pad − node from the graph column's left) at LEFT_INSET from the pane edge.
+ */
+export const REF_GUTTER = LEFT_INSET - (16 - 8);
 export const REF_MAX = 240;
+/** Narrowest chip column while chips are on screen: room for a count pill. */
+export const CHIP_MIN = 48;
+/** Below this the chip column shows only a count chip ("+3") for each row. */
+export const CHIP_COUNT_ONLY = 76;
 
 /**
  * Width the chip column needs for one row: left padding, the first chip (padding, icon,
@@ -194,7 +236,7 @@ export function chipGroupWidth(chips: Chip[], measure: (text: string) => number)
   if (!chips.length) return 0;
   const c = chips[0];
   // Canvas text metrics run a little narrower than the laid-out chip; keep some slack.
-  let w = 10 + 18 + measure(c.name) * 1.06 + 6;
+  let w = LEFT_INSET + 18 + measure(c.name) * 1.06 + 6;
   if (c.kind !== "local") w += 12 + 5;
   if (c.synced) w += 12 + 5;
   if (chips.length > 1) w += 6 + 16 + measure(`+${chips.length - 1}`);
