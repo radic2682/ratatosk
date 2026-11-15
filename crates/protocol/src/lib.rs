@@ -21,26 +21,56 @@ pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 // ───────────────────────── envelopes ─────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ClientMsg {
-    Request { id: u64, req: Request },
+    Request {
+        id: u64,
+        req: Request,
+    },
     /// Best effort: stops streaming work (fetch/pull/push) for that id.
-    Cancel { id: u64 },
+    Cancel {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ServerMsg {
-    Hello { server_version: String, protocol: u32, pid: u32, arch: String },
-    Response { id: u64, result: RpcResult },
+    Hello {
+        server_version: String,
+        protocol: u32,
+        pid: u32,
+        arch: String,
+    },
+    Response {
+        id: u64,
+        result: RpcResult,
+    },
     /// Pushed without a request: something changed in the open repo.
-    Event { event: Event },
+    Event {
+        event: Event,
+    },
     /// Output line of a long-running git command (fetch/pull/push/merge).
-    Progress { id: u64, line: String },
+    Progress {
+        id: u64,
+        line: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum RpcResult {
     Ok { value: Response },
     Err { error: RpcError },
@@ -66,56 +96,124 @@ pub enum ErrorCode {
     BadRequest,
     Cancelled,
     Internal,
+    /// Sent by the app itself (never by the server) when the session is gone.
+    Disconnected,
 }
 
 // ───────────────────────── requests ─────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Request {
     Ping,
     /// Home directory and a few handy starting points for the repo picker.
     Home,
     /// Lists one directory (for picking a repo). `~` expands to $HOME.
-    ListDir { path: String },
+    ListDir {
+        path: String,
+    },
     /// Opens a repo (path may be inside the work tree), loads the commit
     /// graph and starts watching. Replaces any previously open repo.
-    OpenRepo { path: String },
+    OpenRepo {
+        path: String,
+    },
     Refs,
     /// A page of graph rows, newest first. `offset` counts rows from the top
     /// (row 0 is the newest commit; the work-in-progress row is the
     /// frontend's business, not part of this list).
-    Log { offset: u32, limit: u32 },
+    Log {
+        offset: u32,
+        limit: u32,
+    },
     /// Row index of a commit in the current graph, for "jump to".
-    FindCommit { sha: String },
+    FindCommit {
+        sha: String,
+    },
     /// Matches message/author/sha; returns row indexes, newest first.
-    Search { query: String, limit: u32 },
-    CommitDetail { sha: String },
+    Search {
+        query: String,
+        limit: u32,
+    },
+    CommitDetail {
+        sha: String,
+    },
     Status,
-    Diff { target: DiffTarget, path: String },
-    Stage { paths: Vec<String> },
-    Unstage { paths: Vec<String> },
+    Diff {
+        target: DiffTarget,
+        path: String,
+    },
+    Stage {
+        paths: Vec<String>,
+    },
+    Unstage {
+        paths: Vec<String>,
+    },
     /// Stages (or unstages when `reverse`) one hunk of `Diff` output.
-    StageHunk { path: String, hunk: u32, reverse: bool },
+    StageHunk {
+        path: String,
+        hunk: u32,
+        reverse: bool,
+    },
     /// Throws away work-tree changes (and deletes untracked files) for paths.
-    Discard { paths: Vec<String> },
-    Commit { message: String, amend: bool },
-    Checkout { branch: String },
-    CreateBranch { name: String, start: Option<String>, checkout: bool },
-    DeleteBranch { name: String, force: bool },
-    RenameBranch { from: String, to: String },
-    Merge { branch: String },
-    Fetch { remote: Option<String> },
+    Discard {
+        paths: Vec<String>,
+    },
+    Commit {
+        message: String,
+        amend: bool,
+    },
+    Checkout {
+        branch: String,
+    },
+    CreateBranch {
+        name: String,
+        start: Option<String>,
+        checkout: bool,
+    },
+    DeleteBranch {
+        name: String,
+        force: bool,
+    },
+    RenameBranch {
+        from: String,
+        to: String,
+    },
+    Merge {
+        branch: String,
+    },
+    Fetch {
+        remote: Option<String>,
+    },
     Pull,
-    Push { force: bool, set_upstream: bool },
-    StashSave { message: Option<String>, include_untracked: bool },
-    StashApply { index: u32 },
-    StashPop { index: u32 },
-    StashDrop { index: u32 },
+    Push {
+        force: bool,
+        set_upstream: bool,
+    },
+    StashSave {
+        message: Option<String>,
+        include_untracked: bool,
+    },
+    StashApply {
+        index: u32,
+    },
+    StashPop {
+        index: u32,
+    },
+    StashDrop {
+        index: u32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DiffTarget {
     /// Work tree vs index.
     Unstaged,
@@ -128,21 +226,51 @@ pub enum DiffTarget {
 // ───────────────────────── responses ─────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Response {
     Pong,
-    Home { home: String, suggestions: Vec<String> },
-    Dir { path: String, entries: Vec<DirEntry> },
-    Repo { info: RepoInfo },
-    Refs { refs: Refs },
-    Log { total: u32, offset: u32, rows: Vec<GraphRow> },
-    Found { row: Option<u32> },
-    SearchHits { rows: Vec<u32> },
-    CommitDetail { detail: CommitDetail },
-    Status { status: Status },
-    Diff { diff: FileDiff },
+    Home {
+        home: String,
+        suggestions: Vec<String>,
+    },
+    Dir {
+        path: String,
+        entries: Vec<DirEntry>,
+    },
+    Repo {
+        info: RepoInfo,
+    },
+    Refs {
+        refs: Refs,
+    },
+    Log {
+        total: u32,
+        offset: u32,
+        rows: Vec<GraphRow>,
+    },
+    Found {
+        row: Option<u32>,
+    },
+    SearchHits {
+        rows: Vec<u32>,
+    },
+    CommitDetail {
+        detail: CommitDetail,
+    },
+    Status {
+        status: Status,
+    },
+    Diff {
+        diff: FileDiff,
+    },
     /// Mutations answer with this; the frontend refreshes from events.
-    Done { summary: Option<String> },
+    Done {
+        summary: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -373,7 +501,11 @@ pub enum LineKind {
 // ───────────────────────── events ─────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum Event {
     /// Work-tree files changed (debounced ~150 ms). `paths` is a sample,
     /// relative to the repo root, at most 20 entries.
@@ -416,7 +548,9 @@ pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), Fra
 }
 
 /// Reads one frame. `Ok(None)` on clean EOF before a new frame starts.
-pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(r: &mut R) -> Result<Option<T>, FrameError> {
+pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
+    r: &mut R,
+) -> Result<Option<T>, FrameError> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len) {
         Ok(()) => {}
@@ -438,7 +572,13 @@ mod tests {
 
     #[test]
     fn roundtrip_request() {
-        let msg = ClientMsg::Request { id: 7, req: Request::Log { offset: 0, limit: 200 } };
+        let msg = ClientMsg::Request {
+            id: 7,
+            req: Request::Log {
+                offset: 0,
+                limit: 200,
+            },
+        };
         let mut buf = Vec::new();
         write_frame(&mut buf, &msg).unwrap();
         let back: ClientMsg = read_frame(&mut buf.as_slice()).unwrap().unwrap();
@@ -449,13 +589,22 @@ mod tests {
     fn json_shape_is_tagged_camel_case() {
         let msg = ClientMsg::Request {
             id: 1,
-            req: Request::CreateBranch { name: "x".into(), start: None, checkout: true },
+            req: Request::CreateBranch {
+                name: "x".into(),
+                start: None,
+                checkout: true,
+            },
         };
         let v: serde_json::Value = serde_json::to_value(&msg).unwrap();
         assert_eq!(v["type"], "request");
         assert_eq!(v["req"]["type"], "createBranch");
         assert_eq!(v["req"]["checkout"], true);
-        let r = ServerMsg::Response { id: 1, result: RpcResult::Ok { value: Response::Pong } };
+        let r = ServerMsg::Response {
+            id: 1,
+            result: RpcResult::Ok {
+                value: Response::Pong,
+            },
+        };
         let v: serde_json::Value = serde_json::to_value(&r).unwrap();
         assert_eq!(v["result"]["type"], "ok");
         assert_eq!(v["result"]["value"]["type"], "pong");

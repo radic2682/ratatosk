@@ -1,14 +1,583 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+//! Strata desktop backend: ssh sessions, askpass relay and the Tauri bridge.
+//!
+//! Bridge contract: see "Bridge" in docs/spec.md.
+
+#[macro_use]
+pub mod i18n;
+pub mod askpass;
+pub mod diagnostics;
+pub mod hosts;
+pub mod session;
+pub mod update;
+
+use askpass::Askpass;
+use hosts::HostEntry;
+use serde::Serialize;
+use session::{ConnState, ConnectOptions, ConnectionEvent, Session, SessionSink};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::Duration;
+use strata_protocol::{ErrorCode, Event, Request, Response, RpcError, ServerMsg};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+pub const EV_REPO: &str = "strata://repo-event";
+pub const EV_PROGRESS: &str = "strata://progress";
+pub const EV_PROMPT: &str = "strata://prompt";
+pub const EV_CONNECTION: &str = "strata://connection";
+
+/// Log file name (in the app log dir) without extension.
+pub const LOG_FILE: &str = "strata";
+
+type SessionMap = Mutex<HashMap<String, Arc<Session>>>;
+
+/// Knobs for embedding the backend (tests use them to point at a fake server).
+#[derive(Debug, Clone, Default)]
+pub struct BackendOptions {
+    /// Searched before the bundled resources for `<arch>/strata`.
+    pub extra_server_dirs: Vec<PathBuf>,
+    /// Overrides the server version directory (default: app version).
+    pub server_version: Option<String>,
+    /// Extra ssh arguments for every connection.
+    pub extra_ssh_args: Vec<String>,
+    /// The updater plugin is registered (the real app; not the mock runtime in tests).
+    pub updater: bool,
+}
+
+struct AppState {
+    sessions: Arc<SessionMap>,
+    /// Loopback askpass listener, started on the first connect.
+    askpass: OnceLock<Option<Arc<Askpass>>>,
+    opts: BackendOptions,
+}
+
+impl AppState {
+    fn askpass<R: Runtime>(&self, app: &AppHandle<R>) -> Option<Arc<Askpass>> {
+        self.askpass
+            .get_or_init(|| {
+                let handle = app.clone();
+                match Askpass::start(move |ev| {
+                    let _ = handle.emit(EV_PROMPT, ev);
+                }) {
+                    Ok(a) => Some(a),
+                    Err(e) => {
+                        // Key-based logins still work; prompts then fail with ssh's own error.
+                        log::error!("askpass listener failed: {e}");
+                        None
+                    }
+                }
+            })
+            .clone()
+    }
+
+    fn server_dirs<R: Runtime>(&self, app: &AppHandle<R>) -> Vec<PathBuf> {
+        let mut dirs = self.opts.extra_server_dirs.clone();
+        dirs.extend(session::default_server_dirs(
+            app.path().resource_dir().ok().as_deref(),
+        ));
+        dirs
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct RepoEventPayload<'a> {
+    session_id: &'a str,
+    event: Event,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ProgressPayload<'a> {
+    session_id: &'a str,
+    request_id: u64,
+    line: String,
+}
+
+struct TauriSink<R: Runtime> {
+    app: AppHandle<R>,
+    sessions: Weak<SessionMap>,
+}
+
+impl<R: Runtime> SessionSink for TauriSink<R> {
+    fn connection(&self, ev: ConnectionEvent) {
+        match ev.state {
+            ConnState::Ready => {
+                log::debug!("session {}: ready, {:?} ms", ev.session_id, ev.latency_ms)
+            }
+            ConnState::Closed => log::info!(
+                "session {}: closed{}",
+                ev.session_id,
+                ev.detail
+                    .as_deref()
+                    .map(|d| format!(": {}", d.replace('\n', " | ")))
+                    .unwrap_or_default()
+            ),
+            _ => log::info!(
+                "session {}: {:?} {}",
+                ev.session_id,
+                ev.state,
+                ev.detail.as_deref().unwrap_or("")
+            ),
+        }
+        let _ = self.app.emit(EV_CONNECTION, ev);
+    }
+    fn repo_event(&self, session_id: &str, event: Event) {
+        let _ = self
+            .app
+            .emit(EV_REPO, RepoEventPayload { session_id, event });
+    }
+    fn progress(&self, session_id: &str, request_id: u64, line: String) {
+        let _ = self.app.emit(
+            EV_PROGRESS,
+            ProgressPayload {
+                session_id,
+                request_id,
+                line,
+            },
+        );
+    }
+    fn closed(&self, session_id: &str) {
+        if let Some(s) = self.sessions.upgrade() {
+            lock(&s).remove(session_id);
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectResult {
+    session_id: String,
+    hello: ServerMsg,
+}
+
 #[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+async fn list_hosts() -> Result<Vec<HostEntry>, String> {
+    tauri::async_runtime::spawn_blocking(hosts::list_hosts)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn generic_connect_error(e: impl std::fmt::Display) -> String {
+    session::with_details(
+        tr!(
+            "서버에 연결하지 못했습니다. 다시 시도하세요.",
+            "Couldn't connect to the server. Try again."
+        ),
+        &e.to_string(),
+    )
+}
+
+/// Rejects with a string: a short headline (what happened, what to do), then
+/// optionally a blank line and ssh's own output for a details toggle.
+#[tauri::command]
+async fn connect<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    target: String,
+) -> Result<ConnectResult, String> {
+    let askpass = state.askpass(&app);
+    let askpass_env = match &askpass {
+        Some(a) => Some(a.env().map_err(generic_connect_error)?),
+        None => None,
+    };
+    let mut opts = ConnectOptions::new(target.clone());
+    opts.server_dirs = state.server_dirs(&app);
+    opts.askpass = askpass_env;
+    opts.askpass_server = askpass;
+    opts.extra_ssh_args = state.opts.extra_ssh_args.clone();
+    if let Some(v) = &state.opts.server_version {
+        opts.version = v.clone();
+    }
+    let sink: Arc<dyn SessionSink> = Arc::new(TauriSink {
+        app,
+        sessions: Arc::downgrade(&state.sessions),
+    });
+
+    let connected = tauri::async_runtime::spawn_blocking(move || session::connect(opts, sink))
+        .await
+        .map_err(generic_connect_error)?
+        .inspect_err(|e| log::warn!("connect {target}: {}", e.replace('\n', " | ")))?;
+
+    let session = connected.session;
+    lock(&state.sessions).insert(session.id.clone(), session.clone());
+    if session.is_closed() {
+        // Died between Hello and registration; its closed event has gone out already.
+        lock(&state.sessions).remove(&session.id);
+    }
+    Ok(ConnectResult {
+        session_id: session.id.clone(),
+        hello: connected.hello,
+    })
+}
+
+/// Idempotent: unknown or already closed sessions are fine.
+#[tauri::command]
+async fn disconnect(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    let s = lock(&state.sessions).get(&session_id).cloned();
+    if let Some(s) = s {
+        log::info!("session {session_id}: disconnect");
+        s.disconnect();
+    }
+    Ok(())
+}
+
+fn not_connected() -> RpcError {
+    RpcError {
+        code: ErrorCode::Internal,
+        message: tr!(
+            "서버에 연결되어 있지 않습니다. 다시 연결하세요.",
+            "Not connected to the server. Connect again."
+        )
+        .into(),
+    }
+}
+
+#[tauri::command]
+async fn rpc(
+    state: State<'_, AppState>,
+    session_id: String,
+    req: Request,
+) -> Result<Response, RpcError> {
+    let s = lock(&state.sessions)
+        .get(&session_id)
+        .cloned()
+        .ok_or_else(not_connected)?;
+    s.rpc(req).await
+}
+
+/// Best effort; unknown sessions/requests are ignored.
+#[tauri::command]
+async fn cancel(
+    state: State<'_, AppState>,
+    session_id: String,
+    request_id: u64,
+) -> Result<(), String> {
+    let s = lock(&state.sessions).get(&session_id).cloned();
+    if let Some(s) = s {
+        let _ = s.cancel(request_id);
+    }
+    Ok(())
+}
+
+/// Unknown (already answered or abandoned) prompt ids are ignored.
+#[tauri::command]
+async fn answer_prompt(
+    state: State<'_, AppState>,
+    prompt_id: String,
+    answer: Option<String>,
+) -> Result<(), String> {
+    if let Some(Some(a)) = state.askpass.get() {
+        a.answer(&prompt_id, answer);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn window_control<R: Runtime>(window: tauri::Window<R>, action: String) -> Result<(), String> {
+    let r = match action.as_str() {
+        "minimize" => window.minimize(),
+        "toggleMaximize" => match window.is_maximized() {
+            Ok(true) => window.unmaximize(),
+            Ok(false) => window.maximize(),
+            Err(e) => Err(e),
+        },
+        "close" => window.close(),
+        other => return Err(format!("unknown window action: {other}")),
+    };
+    r.map_err(|e| e.to_string())
+}
+
+/// Language for backend messages: "ko", "en", or null to follow the OS.
+#[tauri::command]
+fn set_language(lang: Option<String>) {
+    i18n::set_language(lang.as_deref().and_then(i18n::parse_lang));
+}
+
+/// Text for "copy diagnostics": versions, ssh, sessions and the (scrubbed) log tail.
+#[tauri::command]
+async fn diagnostics<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let log_path = app
+        .path()
+        .app_log_dir()
+        .ok()
+        .map(|d| d.join(format!("{LOG_FILE}.log")));
+    let sessions: Vec<String> = lock(&state.sessions)
+        .values()
+        .map(|s| s.summary())
+        .collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::report(log_path.as_deref(), &sessions)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// `{available, version?, notes?}`; quietly "none" when updates aren't configured.
+#[tauri::command]
+async fn check_update<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<update::UpdateInfo, String> {
+    if !state.opts.updater {
+        return Ok(update::UpdateInfo {
+            available: false,
+            version: None,
+            notes: None,
+        });
+    }
+    update::check(&app).await
+}
+
+/// Downloads (progress on `strata://update-progress`), installs, closes all
+/// sessions and relaunches. Resolves without restarting when there is nothing to install.
+#[tauri::command]
+async fn install_update<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    if !state.opts.updater {
+        return Ok(());
+    }
+    if update::install(&app).await? {
+        let sessions = state.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || shutdown_sessions(&sessions))
+            .await
+            .map_err(|e| e.to_string())?;
+        log::info!("restarting after update");
+        app.restart();
+    }
+    Ok(())
+}
+
+/// Closes every session (stdin EOF, then kill) and waits briefly. Children
+/// that survive anyway die with the app's job object.
+fn shutdown_sessions(sessions: &SessionMap) {
+    let all: Vec<Arc<Session>> = lock(sessions).drain().map(|(_, s)| s).collect();
+    let threads: Vec<_> = all
+        .into_iter()
+        .map(|s| std::thread::spawn(move || s.disconnect_blocking(Duration::from_millis(1500))))
+        .collect();
+    for t in threads {
+        let _ = t.join();
+    }
+}
+
+/// Only app pages may load in the webview; everything else is blocked
+/// (external links go through the opener plugin after the UI confirms).
+pub fn is_app_url(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => {
+            let host = url.host_str().unwrap_or("");
+            host == "tauri.localhost"
+                || (cfg!(debug_assertions)
+                    && (host == "localhost" || host == "127.0.0.1")
+                    && url.port() == Some(1420))
+        }
+        "about" => url.as_str() == "about:blank",
+        _ => false,
+    }
+}
+
+fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("strata-navigation-guard")
+        .on_navigation(|_webview, url| {
+            let ok = is_app_url(url);
+            if !ok {
+                log::warn!("blocked navigation to {url}");
+            }
+            ok
+        })
+        .build()
+}
+
+/// Installs state, the navigation guard and all bridge commands.
+pub fn configure<R: Runtime>(
+    builder: tauri::Builder<R>,
+    opts: BackendOptions,
+) -> tauri::Builder<R> {
+    builder
+        .plugin(navigation_guard())
+        .manage(AppState {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            askpass: OnceLock::new(),
+            opts,
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_hosts,
+            connect,
+            disconnect,
+            rpc,
+            cancel,
+            answer_prompt,
+            window_control,
+            set_language,
+            diagnostics,
+            check_update,
+            install_update
+        ])
+}
+
+/// Run-loop hook: closes all sessions when the app exits.
+pub fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
+    if let tauri::RunEvent::Exit = event {
+        if let Some(state) = app.try_state::<AppState>() {
+            shutdown_sessions(&state.sessions);
+        }
+    }
+}
+
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        log::error!("panic in thread {thread} at {location}: {msg}");
+        log::logger().flush();
+        default(info);
+    }));
+}
+
+/// Release builds: WebView2's browser shortcuts (Ctrl+P print, F5/Ctrl+R
+/// reload, Ctrl+F find, …) would act on the app page; turn them off.
+#[cfg(windows)]
+fn disable_browser_accelerators<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+    use windows_core::Interface;
+    let r = window.with_webview(|wv| {
+        // SAFETY: COM calls on the live controller, on the webview's thread.
+        let res = unsafe {
+            wv.controller()
+                .CoreWebView2()
+                .and_then(|core| core.Settings())
+                .and_then(|s| s.cast::<ICoreWebView2Settings3>())
+                .and_then(|s3| s3.SetAreBrowserAcceleratorKeysEnabled(false))
+        };
+        if let Err(e) = res {
+            log::warn!("could not disable browser accelerator keys: {e}");
+        }
+    });
+    if let Err(e) = r {
+        log::warn!("could not reach the webview: {e}");
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+    use tauri_plugin_window_state::StateFlags;
+
+    install_panic_hook();
+    let mut log_targets = vec![Target::new(TargetKind::LogDir {
+        file_name: Some(LOG_FILE.into()),
+    })];
+    if cfg!(debug_assertions) {
+        log_targets.push(Target::new(TargetKind::Stderr));
+    }
+
+    let builder = tauri::Builder::default()
+        // First: a second launch only focuses the running window.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .targets(log_targets)
+                .level(log::LevelFilter::Info)
+                .level_for(
+                    "strata_app_lib",
+                    if cfg!(debug_assertions) {
+                        log::LevelFilter::Debug
+                    } else {
+                        log::LevelFilter::Info
+                    },
+                )
+                .max_file_size(1_000_000)
+                .rotation_strategy(RotationStrategy::KeepOne)
+                .timezone_strategy(TimezoneStrategy::UseLocal)
+                .build(),
+        )
+        // Registered before the window exists so its saved size/position apply at creation.
+        // Close is not intercepted, so the plugin saves on CloseRequested by itself.
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        // Checks only when the UI asks (check_update); never in the background.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            log::info!(
+                "Strata {} starting (protocol {})",
+                env!("CARGO_PKG_VERSION"),
+                strata_protocol::PROTOCOL_VERSION
+            );
+            if let Some(w) = app.get_webview_window("main") {
+                // Match the UI's dark chrome so the first paint doesn't flash light.
+                if w.theme().ok() == Some(tauri::Theme::Dark) {
+                    let _ =
+                        w.set_background_color(Some(tauri::window::Color(0x2e, 0x2e, 0x2f, 0xff)));
+                }
+                #[cfg(windows)]
+                if !cfg!(debug_assertions) {
+                    disable_browser_accelerators(&w);
+                }
+            }
+            Ok(())
+        });
+
+    configure(
+        builder,
+        BackendOptions {
+            updater: true,
+            ..Default::default()
+        },
+    )
+    .build(tauri::generate_context!())
+    .expect("error while building tauri application")
+    .run(on_run_event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_allowlist() {
+        let ok = |s: &str| is_app_url(&s.parse().unwrap());
+        assert!(ok("http://tauri.localhost/index.html"));
+        assert!(ok("https://tauri.localhost/"));
+        assert!(ok("tauri://localhost/"));
+        assert!(ok("about:blank"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("http://tauri.localhost.evil.com/"));
+        assert!(!ok("file:///C:/Windows/"));
+        assert!(!ok("javascript:alert(1)"));
+        assert_eq!(ok("http://localhost:1420/"), cfg!(debug_assertions));
+        assert!(!ok("http://localhost:8080/"));
+    }
 }

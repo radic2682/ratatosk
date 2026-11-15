@@ -19,4 +19,8 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+
+# Optimize dependencies in dev builds (git, diff and crypto crates are slow
+# unoptimized); our own crates stay quick to compile.
+[profile.dev.package."*"]
+opt-level = 3

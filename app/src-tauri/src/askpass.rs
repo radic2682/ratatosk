@@ -1,0 +1,480 @@
+//! `SSH_ASKPASS` relay.
+//!
+//! ssh runs this same executable as its askpass program with the prompt as
+//! `argv[1]`. In that mode ([`run_client_if_requested`]) the process connects
+//! to the running app over loopback, hands over the prompt together with a
+//! random token, waits for the user's answer and prints it to stdout.
+//!
+//! The app side ([`Askpass`]) listens on `127.0.0.1:<random port>`, checks the
+//! token, classifies the prompt and asks the UI through a callback; the answer
+//! comes back via [`Askpass::answer`].
+
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub const ENV_PORT: &str = "STRATA_ASKPASS_PORT";
+pub const ENV_TOKEN: &str = "STRATA_ASKPASS_TOKEN";
+pub const ENV_TARGET: &str = "STRATA_ASKPASS_TARGET";
+/// Internal: which connection attempt the prompt belongs to.
+pub const ENV_SESSION: &str = "STRATA_ASKPASS_SESSION";
+
+/// Longest request line the listener accepts.
+const MAX_LINE: u64 = 64 * 1024;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RelayRequest {
+    token: String,
+    target: String,
+    session: String,
+    prompt: String,
+    /// ssh's `SSH_ASKPASS_PROMPT` hint ("confirm", "none" or empty).
+    #[serde(default)]
+    hint: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RelayReply {
+    answer: Option<String>,
+}
+
+// ───────────────────────── client (askpass mode) ─────────────────────────
+
+/// If ssh started us as its askpass program, answer the prompt and exit.
+/// Returns normally only when not in askpass mode. Never opens a window.
+pub fn run_client_if_requested() {
+    let Some(port) = std::env::var_os(ENV_PORT) else {
+        return;
+    };
+    let code = match run_client(&port.to_string_lossy()) {
+        Ok(Some(answer)) => {
+            let mut out = io::stdout().lock();
+            let ok = out
+                .write_all(answer.as_bytes())
+                .and_then(|_| out.write_all(b"\n"))
+                .and_then(|_| out.flush());
+            if ok.is_ok() {
+                0
+            } else {
+                1
+            }
+        }
+        Ok(None) => 1,
+        Err(e) => {
+            let _ = writeln!(io::stderr(), "strata askpass: {e}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+fn run_client(port: &str) -> io::Result<Option<String>> {
+    let port: u16 = port
+        .trim()
+        .parse()
+        .map_err(|_| io::Error::other("bad port"))?;
+    let req = RelayRequest {
+        token: std::env::var(ENV_TOKEN).unwrap_or_default(),
+        target: std::env::var(ENV_TARGET).unwrap_or_default(),
+        session: std::env::var(ENV_SESSION).unwrap_or_default(),
+        prompt: std::env::args().nth(1).unwrap_or_default(),
+        hint: std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default(),
+    };
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+    let _ = stream.set_nodelay(true);
+    let mut line = serde_json::to_vec(&req).map_err(io::Error::other)?;
+    line.push(b'\n');
+    stream.write_all(&line)?;
+    stream.flush()?;
+    // No read timeout: the user may take a while to answer.
+    let mut reply = String::new();
+    BufReader::new(stream.take(MAX_LINE)).read_line(&mut reply)?;
+    if reply.trim().is_empty() {
+        return Ok(None);
+    }
+    let reply: RelayReply = serde_json::from_str(reply.trim()).map_err(io::Error::other)?;
+    Ok(reply.answer)
+}
+
+// ───────────────────────── classification ─────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptKind {
+    Password,
+    Otp,
+    HostKey,
+    Passphrase,
+    Other,
+}
+
+/// Kind of prompt and whether the answer should be masked.
+pub fn classify(text: &str) -> (PromptKind, bool) {
+    let t = text.to_lowercase();
+    if t.contains("yes/no")
+        || t.contains("continue connecting")
+        || t.contains("authenticity of host")
+    {
+        (PromptKind::HostKey, false)
+    } else if t.contains("verification code")
+        || t.contains("otp")
+        || t.contains("one-time")
+        || t.contains("one time")
+    {
+        (PromptKind::Otp, true)
+    } else if t.contains("passphrase") {
+        (PromptKind::Passphrase, true)
+    } else if t.contains("password") {
+        (PromptKind::Password, true)
+    } else {
+        (PromptKind::Other, true)
+    }
+}
+
+// ───────────────────────── server (app side) ─────────────────────────
+
+/// Payload of the `strata://prompt` event.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptEvent {
+    pub prompt_id: String,
+    pub session_target: String,
+    pub kind: PromptKind,
+    pub text: String,
+    pub secret: bool,
+}
+
+type Notify = Box<dyn Fn(PromptEvent) + Send + Sync>;
+
+pub struct Askpass {
+    port: u16,
+    token: String,
+    pending: Mutex<HashMap<String, mpsc::Sender<Option<String>>>>,
+    /// Connection attempts in which the user cancelled a prompt.
+    cancelled: Mutex<HashSet<String>>,
+    notify: Notify,
+}
+
+/// What a spawned ssh needs in its environment to reach us.
+#[derive(Debug, Clone)]
+pub struct AskpassEnv {
+    pub exe: PathBuf,
+    pub port: u16,
+    pub token: String,
+}
+
+impl Askpass {
+    /// Binds the loopback listener and starts accepting in a background thread.
+    pub fn start(notify: impl Fn(PromptEvent) + Send + Sync + 'static) -> io::Result<Arc<Askpass>> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let me = Arc::new(Askpass {
+            port,
+            token,
+            pending: Mutex::new(HashMap::new()),
+            cancelled: Mutex::new(HashSet::new()),
+            notify: Box::new(notify),
+        });
+        let weak = Arc::downgrade(&me);
+        std::thread::Builder::new()
+            .name("askpass-listener".into())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    let Some(me) = weak.upgrade() else { break };
+                    let Ok(stream) = stream else { continue };
+                    let _ = std::thread::Builder::new()
+                        .name("askpass-conn".into())
+                        .spawn(move || me.handle(stream));
+                }
+            })?;
+        Ok(me)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Environment for ssh, with this executable as the askpass program.
+    pub fn env(&self) -> io::Result<AskpassEnv> {
+        Ok(AskpassEnv {
+            exe: askpass_exe_path()?,
+            port: self.port,
+            token: self.token.clone(),
+        })
+    }
+
+    /// Delivers the user's answer (`None` = cancel). False if the prompt is gone.
+    pub fn answer(&self, prompt_id: &str, answer: Option<String>) -> bool {
+        let tx = self
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(prompt_id);
+        match tx {
+            Some(tx) => tx.send(answer).is_ok(),
+            None => false,
+        }
+    }
+
+    /// True (once) if the user cancelled a prompt during this connection attempt.
+    pub fn take_cancelled(&self, session: &str) -> bool {
+        self.cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(session)
+    }
+
+    fn handle(&self, stream: TcpStream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let Ok(read_half) = stream.try_clone() else {
+            return;
+        };
+        let mut line = String::new();
+        if BufReader::new(read_half.take(MAX_LINE))
+            .read_line(&mut line)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(req) = serde_json::from_str::<RelayRequest>(line.trim()) else {
+            return;
+        };
+        if !constant_time_eq(req.token.as_bytes(), self.token.as_bytes()) {
+            return;
+        }
+        let prompt_id = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(prompt_id.clone(), tx);
+
+        let text = req.prompt.trim_end().to_string();
+        let (kind, secret) = classify(&text);
+        // Never log answers; the prompt kind and target are enough.
+        log::info!("askpass: {kind:?} prompt for {}", req.target);
+        (self.notify)(PromptEvent {
+            prompt_id: prompt_id.clone(),
+            session_target: req.target.clone(),
+            kind,
+            text,
+            secret,
+        });
+
+        // Wait for the answer; give up if ssh (and with it the askpass
+        // process) went away in the meantime.
+        let answer = loop {
+            match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(a) => break a,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if peer_closed(&stream) {
+                        self.pending
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&prompt_id);
+                        return;
+                    }
+                }
+            }
+        };
+        if answer.is_none() {
+            log::info!("askpass: prompt cancelled");
+            if !req.session.is_empty() {
+                self.cancelled
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(req.session.clone());
+            }
+        }
+        let mut out = match serde_json::to_vec(&RelayReply { answer }) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        out.push(b'\n');
+        let mut w = &stream;
+        let _ = w.write_all(&out).and_then(|_| w.flush());
+    }
+}
+
+fn peer_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 1];
+    let closed = match stream.peek(&mut buf) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => false,
+        Err(_) => true,
+    };
+    let _ = stream.set_nonblocking(false);
+    closed
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Path of this executable for `SSH_ASKPASS`. Prefer the 8.3 short path when
+/// the real one contains a space (e.g. under "Program Files"), since ssh
+/// passes the askpass path through a command line.
+pub fn askpass_exe_path() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(windows)]
+    {
+        if exe.to_string_lossy().contains(' ') {
+            if let Some(short) = short_path(&exe) {
+                return Ok(short);
+            }
+        }
+    }
+    Ok(exe)
+}
+
+#[cfg(windows)]
+fn short_path(p: &std::path::Path) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is NUL-terminated; the buffer length passed matches its allocation.
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if n == 0 || n >= needed {
+        return None;
+    }
+    buf.truncate(n as usize);
+    let short = PathBuf::from(OsString::from_wide(&buf));
+    if short.to_string_lossy().contains(' ') {
+        None
+    } else {
+        Some(short)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_openssh_prompts() {
+        let host = "The authenticity of host '[127.0.0.1]:2222 ([127.0.0.1]:2222)' can't be established.\n\
+                    ED25519 key fingerprint is SHA256:abc.\n\
+                    Are you sure you want to continue connecting (yes/no/[fingerprint])?";
+        assert_eq!(classify(host), (PromptKind::HostKey, false));
+        assert_eq!(
+            classify("dev@localhost's password: "),
+            (PromptKind::Password, true)
+        );
+        assert_eq!(
+            classify("(dev@host) Password: "),
+            (PromptKind::Password, true)
+        );
+        assert_eq!(
+            classify("Enter passphrase for key 'C:\\Users\\x/.ssh/id_ed25519': "),
+            (PromptKind::Passphrase, true)
+        );
+        assert_eq!(classify("Verification code: "), (PromptKind::Otp, true));
+        assert_eq!(classify("Enter your OTP: "), (PromptKind::Otp, true));
+        assert_eq!(
+            classify("One-time password (OATH) for `dev':"),
+            (PromptKind::Otp, true)
+        );
+        assert_eq!(classify("PIN for token: "), (PromptKind::Other, true));
+    }
+
+    #[test]
+    fn prompt_event_json_shape() {
+        let ev = PromptEvent {
+            prompt_id: "p".into(),
+            session_target: "dev@h".into(),
+            kind: PromptKind::HostKey,
+            text: "t".into(),
+            secret: false,
+        };
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"promptId": "p", "sessionTarget": "dev@h", "kind": "hostKey", "text": "t", "secret": false})
+        );
+    }
+
+    fn relay(port: u16, token: &str, prompt: &str) -> io::Result<Option<String>> {
+        let req = RelayRequest {
+            token: token.into(),
+            target: "dev@h".into(),
+            session: "s1".into(),
+            prompt: prompt.into(),
+            hint: String::new(),
+        };
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+        let mut line = serde_json::to_vec(&req).unwrap();
+        line.push(b'\n');
+        stream.write_all(&line)?;
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply)?;
+        if reply.trim().is_empty() {
+            return Ok(None);
+        }
+        Ok(serde_json::from_str::<RelayReply>(reply.trim())
+            .unwrap()
+            .answer)
+    }
+
+    #[test]
+    fn relay_answers_cancels_and_rejects_bad_token() {
+        let (tx, rx) = mpsc::channel::<PromptEvent>();
+        let tx = Mutex::new(tx);
+        let ap = Askpass::start(move |ev| {
+            let _ = tx.lock().unwrap().send(ev);
+        })
+        .unwrap();
+        let port = ap.port();
+        let token = ap.token.clone();
+
+        // answered
+        let t = token.clone();
+        let h = std::thread::spawn(move || relay(port, &t, "dev@h's password: "));
+        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(ev.kind, PromptKind::Password);
+        assert_eq!(ev.session_target, "dev@h");
+        assert!(ap.answer(&ev.prompt_id, Some("hunter2".into())));
+        assert_eq!(h.join().unwrap().unwrap(), Some("hunter2".into()));
+        assert!(
+            !ap.answer(&ev.prompt_id, Some("again".into())),
+            "answered prompt is gone"
+        );
+        assert!(!ap.take_cancelled("s1"));
+
+        // cancelled
+        let t = token.clone();
+        let h = std::thread::spawn(move || relay(port, &t, "Are you sure (yes/no)?"));
+        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(ev.kind, PromptKind::HostKey);
+        assert!(ap.answer(&ev.prompt_id, None));
+        assert_eq!(h.join().unwrap().unwrap(), None);
+        assert!(ap.take_cancelled("s1"));
+        assert!(!ap.take_cancelled("s1"));
+
+        // bad token: no event, connection closed without an answer
+        let r = relay(port, "wrong", "password: ").unwrap();
+        assert_eq!(r, None);
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+}

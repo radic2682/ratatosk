@@ -1,0 +1,1545 @@
+//! One ssh process per connected host: bootstrap, upload, then framed RPC.
+//!
+//! Independent of Tauri so it can be driven from tests and examples; the app
+//! plugs in a [`SessionSink`] that turns callbacks into window events.
+
+use crate::askpass::{self, AskpassEnv};
+use crate::hosts;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use strata_protocol::{
+    read_frame, write_frame, ClientMsg, ErrorCode, Event, Request, Response, RpcError, RpcResult,
+    ServerMsg, PROTOCOL_VERSION,
+};
+
+/// ssh options for every session. Compression pays off: graph pages are large,
+/// very repetitive JSON.
+pub const SSH_OPTIONS: &[&str] = &[
+    "-T",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
+    "-o",
+    "ConnectTimeout=15",
+    "-o",
+    "Compression=yes",
+];
+
+/// How long to wait for `Hello` once the server was started.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+const PING_INTERVAL: Duration = Duration::from_secs(10);
+const PING_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a graceful disconnect (stdin EOF) may take before the ssh process is killed.
+const GRACEFUL_EXIT: Duration = Duration::from_secs(3);
+/// Kept tail of ssh's stderr, for error messages.
+const STDERR_KEEP: usize = 16 * 1024;
+/// Longest bootstrap line read before `STRATA_READY`.
+const MAX_BOOT_LINE: u64 = 8 * 1024;
+
+// ───────────────────────── events ─────────────────────────
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnState {
+    Connecting,
+    Uploading,
+    Ready,
+    Closed,
+}
+
+/// Payload of the `strata://connection` event.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionEvent {
+    pub session_id: String,
+    pub state: ConnState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+}
+
+pub trait SessionSink: Send + Sync + 'static {
+    fn connection(&self, ev: ConnectionEvent);
+    fn repo_event(&self, session_id: &str, event: Event);
+    fn progress(&self, session_id: &str, request_id: u64, line: String);
+    /// The session ended (ssh exited); called once, after the `closed` event.
+    fn closed(&self, _session_id: &str) {}
+}
+
+// ───────────────────────── options ─────────────────────────
+
+pub struct ConnectOptions {
+    /// ssh config alias or `user@host[:port]`.
+    pub target: String,
+    /// Version directory on the server (`~/.strata/bin/<version>`).
+    pub version: String,
+    /// Directories holding `<arch>/strata`, searched in order.
+    pub server_dirs: Vec<PathBuf>,
+    pub askpass: Option<AskpassEnv>,
+    /// Used to tell "the user cancelled a prompt" apart from other failures.
+    pub askpass_server: Option<Arc<askpass::Askpass>>,
+    /// Extra ssh options placed before the destination (tests).
+    pub extra_ssh_args: Vec<String>,
+    /// Overrides the ssh executable (tests).
+    pub ssh_path: Option<PathBuf>,
+}
+
+impl ConnectOptions {
+    pub fn new(target: impl Into<String>) -> Self {
+        ConnectOptions {
+            target: target.into(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            server_dirs: Vec::new(),
+            askpass: None,
+            askpass_server: None,
+            extra_ssh_args: Vec::new(),
+            ssh_path: None,
+        }
+    }
+}
+
+// ───────────────────────── bootstrap ─────────────────────────
+
+/// The remote command: `sh -c '<script>'`. One line, no single quotes inside,
+/// so it survives bash, zsh, fish and csh as the login shell.
+///
+/// Upload path: the file is written with umask 077, its SHA-256 is checked
+/// with the first tool found (sha256sum, shasum, openssl, busybox), and only a
+/// verified file is made executable and moved into place. Exit codes: 90 write
+/// failed, 91 checksum mismatch, 92 no checksum tool. The caller's umask is
+/// restored before `exec`, so files git creates through the server are normal.
+pub fn bootstrap_command(version: &str) -> String {
+    // The version is ours, but keep anything shell-active out regardless.
+    let version: String = version
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
+        .collect();
+    let script = [
+        format!("V={version}; D=\"$HOME/.strata/bin/$V\"; B=\"$D/strata\""),
+        "if [ -x \"$B\" ]; then echo STRATA_READY; exec \"$B\" serve; fi".into(),
+        "echo \"STRATA_NEED $(uname -s) $(uname -m)\"".into(),
+        "IFS= read -r SIZE; IFS= read -r SUM".into(),
+        "M=$(umask); umask 077".into(),
+        "mkdir -p \"$D\" && head -c \"$SIZE\" > \"$B.tmp\" || exit 90".into(),
+        "if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$B.tmp\")".into(),
+        "elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$B.tmp\")".into(),
+        "elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$B.tmp\")"
+            .into(),
+        "elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$B.tmp\")".into(),
+        "else rm -f \"$B.tmp\"; exit 92; fi".into(),
+        "if [ \"${H%% *}\" != \"$SUM\" ]; then rm -f \"$B.tmp\"; exit 91; fi".into(),
+        "umask \"$M\"".into(),
+        "chmod 755 \"$B.tmp\" && mv \"$B.tmp\" \"$B\" && echo STRATA_READY && exec \"$B\" serve"
+            .into(),
+    ]
+    .join("; ");
+    format!("sh -c '{script}'")
+}
+
+/// Normalizes `uname -m` to our resource directory names.
+pub fn map_arch(uname_m: &str) -> Option<&'static str> {
+    match uname_m.trim().to_ascii_lowercase().as_str() {
+        "x86_64" | "amd64" | "x64" => Some("x86_64"),
+        "aarch64" | "arm64" | "armv8" | "armv8l" => Some("aarch64"),
+        _ => None,
+    }
+}
+
+/// What a line printed before `STRATA_READY` means.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BootLine {
+    Ready,
+    Need {
+        os: String,
+        arch: String,
+    },
+    /// Anything else (shell rc noise); ignored.
+    Other,
+}
+
+pub fn parse_boot_line(line: &str) -> BootLine {
+    let line = line.trim_end_matches(['\r', '\n']).trim();
+    if line == "STRATA_READY" {
+        return BootLine::Ready;
+    }
+    if let Some(rest) = line.strip_prefix("STRATA_NEED ") {
+        let mut parts = rest.split_whitespace();
+        let os = parts.next().unwrap_or("").to_string();
+        let arch = parts.next().unwrap_or("").to_string();
+        return BootLine::Need { os, arch };
+    }
+    BootLine::Other
+}
+
+/// Finds the bundled server binary for a `uname -s`/`uname -m` pair.
+pub fn find_server_binary(dirs: &[PathBuf], os: &str, arch: &str) -> Result<PathBuf, String> {
+    let unsupported = || {
+        tr!(
+            format!("이 서버({os} {arch})용 실행 파일이 없습니다. 지금은 Linux x86_64와 aarch64 서버만 지원합니다."),
+            format!("There's no server program for this machine ({os} {arch}). Strata supports Linux x86_64 and aarch64 servers for now.")
+        )
+    };
+    if !os.eq_ignore_ascii_case("linux") {
+        return Err(unsupported());
+    }
+    let Some(dir) = map_arch(arch) else {
+        return Err(unsupported());
+    };
+    dirs.iter()
+        .map(|d| d.join(dir).join("strata"))
+        .find(|p| p.is_file())
+        .ok_or_else(unsupported)
+}
+
+/// `<size>\n<sha256hex>\n` header for the upload.
+pub fn upload_header(bytes: &[u8]) -> String {
+    let sum = Sha256::digest(bytes);
+    let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}\n{}\n", bytes.len(), hex)
+}
+
+// ───────────────────────── error text ─────────────────────────
+//
+// Error strings handed to the UI: a short sentence pair (what happened, what
+// to do) on the first line, then optionally a blank line and the raw ssh
+// output for a "details" toggle.
+
+/// A diagnosed failure: headline plus raw details.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub summary: String,
+    /// ssh's own output (tail), or an exit code note; may be empty.
+    pub detail: String,
+    /// The summary is a catch-all, not a specific diagnosis.
+    generic: bool,
+    /// `detail` is only an exit-code note.
+    detail_is_code: bool,
+}
+
+impl Failure {
+    /// Replaces a catch-all headline with a more fitting one for the context.
+    pub fn retitle(mut self, title: impl Into<String>) -> Self {
+        if self.generic {
+            self.summary = title.into();
+            self.generic = false;
+            if self.detail_is_code {
+                self.detail.clear();
+                self.detail_is_code = false;
+            }
+        }
+        self
+    }
+
+    pub fn message(&self) -> String {
+        if self.detail.trim().is_empty() {
+            self.summary.clone()
+        } else {
+            format!("{}\n\n{}", self.summary, self.detail.trim())
+        }
+    }
+}
+
+/// Joins a headline and optional details the way the UI expects.
+pub fn with_details(summary: &str, details: &str) -> String {
+    if details.trim().is_empty() {
+        summary.to_string()
+    } else {
+        format!("{summary}\n\n{}", details.trim())
+    }
+}
+
+fn msg_connect_failed() -> String {
+    tr!(
+        "서버에 연결하지 못했습니다. 주소와 계정을 확인하세요.",
+        "Couldn't connect to the server. Check the address and account."
+    )
+    .into()
+}
+
+/// Diagnoses a failed ssh/bootstrap from its exit code and stderr.
+pub fn diagnose(exit_code: Option<i32>, stderr: &str) -> Failure {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter(|l| !l.starts_with("Warning: Permanently added"))
+        .filter(|l| {
+            !l.starts_with("**")
+                && !l.contains("post-quantum")
+                && !l.contains("store now, decrypt later")
+        })
+        .collect();
+    let low = lines.join("\n").to_lowercase();
+    let has = |s: &str| low.contains(&s.to_lowercase());
+
+    let mut generic = false;
+    let summary: String = if has("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        tr!(
+            "서버의 호스트 키가 바뀌었습니다. 관리자에게 확인한 뒤 known_hosts에서 지우세요.",
+            "The server's host key has changed. Check with the server admin, then remove its entry from known_hosts."
+        )
+        .into()
+    } else if has("Host key verification failed") {
+        tr!(
+            "호스트 키를 확인하지 못했습니다. 다시 연결해서 키를 확인하세요.",
+            "Couldn't verify the host key. Connect again and confirm the key."
+        )
+        .into()
+    } else if has("Permission denied")
+        || has("Too many authentication failures")
+        || has("no more authentication methods")
+    {
+        tr!(
+            "로그인하지 못했습니다. 사용자 이름과 키 또는 비밀번호를 확인하세요.",
+            "Couldn't log in. Check the user name and your key or password."
+        )
+        .into()
+    } else if has("Could not resolve hostname")
+        || has("No such host is known")
+        || has("Name or service not known")
+    {
+        tr!(
+            "서버 주소를 찾지 못했습니다. 주소를 확인하세요.",
+            "Couldn't find the server. Check the address."
+        )
+        .into()
+    } else if has("Connection refused") {
+        tr!(
+            "서버에 연결하지 못했습니다. 주소와 포트를 확인하세요.",
+            "Couldn't connect to the server. Check the address and port."
+        )
+        .into()
+    } else if has("Network is unreachable") || has("No route to host") || has("unreachable") {
+        tr!(
+            "서버에 닿지 않습니다. 네트워크 연결을 확인하세요.",
+            "Can't reach the server. Check your network connection."
+        )
+        .into()
+    } else if has("timed out") || has("Timeout, server") {
+        tr!(
+            "서버가 응답하지 않습니다. 네트워크와 서버 상태를 확인하세요.",
+            "The server isn't responding. Check your network and the server."
+        )
+        .into()
+    } else if has("Connection reset")
+        || has("Connection closed by")
+        || has("kex_exchange_identification")
+    {
+        tr!(
+            "서버가 연결을 끊었습니다. 잠시 뒤 다시 연결하세요.",
+            "The server closed the connection. Try again in a moment."
+        )
+        .into()
+    } else if has("Bad configuration option")
+        || has("Bad owner or permissions")
+        || has("Can't open user config")
+    {
+        tr!(
+            "ssh 설정 파일에 문제가 있습니다. 설정 파일을 확인하세요.",
+            "There's a problem with your ssh config. Check the config file."
+        )
+        .into()
+    } else {
+        match exit_code {
+            Some(90) => tr!(
+                "서버에 실행 파일을 저장하지 못했습니다. 홈 폴더의 디스크 공간과 권한을 확인하세요.",
+                "Couldn't save the server program. Check disk space and permissions in your home folder on the server."
+            )
+            .into(),
+            Some(91) => tr!("업로드한 실행 파일이 손상되었습니다. 다시 연결하세요.", "The uploaded server program was corrupted. Connect again.").into(),
+            Some(92) => tr!(
+                "서버에서 파일 검사 도구(sha256sum)를 찾지 못했습니다. coreutils를 설치하세요.",
+                "Couldn't find a checksum tool (sha256sum) on the server. Install coreutils there or ask the server admin."
+            )
+            .into(),
+            Some(126) | Some(127) => tr!(
+                "서버에서 strata를 실행하지 못했습니다. 홈 폴더에서 프로그램을 실행할 수 있는지 확인하세요.",
+                "Couldn't run strata on the server. Check that programs can run from your home folder."
+            )
+            .into(),
+            _ => {
+                generic = true;
+                msg_connect_failed()
+            }
+        }
+    };
+
+    // Keep the tail of the output short enough for a details box.
+    let tail = &lines[lines.len().saturating_sub(8)..];
+    let mut detail = tail.join("\n");
+    let count = detail.chars().count();
+    if count > 800 {
+        detail = detail.chars().skip(count - 800).collect();
+    }
+    let mut f = Failure {
+        summary,
+        detail,
+        generic,
+        detail_is_code: false,
+    };
+    if f.detail.is_empty() {
+        if let Some(c) = exit_code {
+            f.detail = tr!(format!("종료 코드 {c}"), format!("exit code {c}"));
+            f.detail_is_code = true;
+        }
+    }
+    f
+}
+
+/// [`diagnose`] as a UI message.
+pub fn describe_failure(exit_code: Option<i32>, stderr: &str) -> String {
+    diagnose(exit_code, stderr).message()
+}
+
+/// Why a session's ssh ended unexpectedly. Before `Hello` (the server failed
+/// to start) the exit code matters; afterwards it is just noise.
+pub fn describe_drop(exit_code: Option<i32>, stderr: &str, before_hello: bool) -> String {
+    if before_hello {
+        diagnose(exit_code, stderr)
+            .retitle(tr!(
+                "서버 프로그램을 시작하지 못했습니다. 다시 연결하세요.",
+                "Couldn't start the server program. Connect again."
+            ))
+            .message()
+    } else {
+        diagnose(None, stderr)
+            .retitle(tr!(
+                "서버 연결이 끊겼습니다. 다시 연결하세요.",
+                "Lost the connection to the server. Connect again."
+            ))
+            .message()
+    }
+}
+
+fn closed_error() -> RpcError {
+    RpcError {
+        code: ErrorCode::Internal,
+        message: tr!(
+            "서버 연결이 끊겼습니다. 다시 연결하세요.",
+            "Lost the connection to the server. Connect again."
+        )
+        .into(),
+    }
+}
+
+// ───────────────────────── ssh executable ─────────────────────────
+
+/// `%SystemRoot%\System32\OpenSSH\ssh.exe`, else `ssh` found on PATH.
+pub fn find_ssh() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(root) = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir")) {
+            let p = PathBuf::from(root)
+                .join("System32")
+                .join("OpenSSH")
+                .join("ssh.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let name = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    })
+}
+
+fn msg_ssh_missing() -> String {
+    tr!(
+        "ssh를 찾지 못했습니다. Windows 설정의 선택적 기능에서 OpenSSH 클라이언트를 설치하세요.",
+        "Couldn't find ssh. Install OpenSSH Client from Optional features in Windows Settings."
+    )
+    .into()
+}
+
+// ───────────────────────── child process plumbing ─────────────────────────
+
+#[cfg(windows)]
+mod job {
+    //! Every ssh child goes into one job object that kills its members when the
+    //! app's handle closes, so a crash never leaves ssh.exe (or askpass) behind.
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    struct Job(HANDLE);
+    // SAFETY: a job handle is a process-wide kernel handle; using it from any thread is fine.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    fn job() -> Option<&'static Job> {
+        static JOB: OnceLock<Option<Job>> = OnceLock::new();
+        JOB.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return None;
+            }
+            // The handle is intentionally never closed: it lives as long as the app.
+            Some(Job(h))
+        })
+        .as_ref()
+    }
+
+    pub fn adopt(child: &std::process::Child) {
+        if let Some(j) = job() {
+            // SAFETY: both handles are valid for the duration of the call.
+            unsafe {
+                AssignProcessToJobObject(j.0, child.as_raw_handle() as HANDLE);
+            }
+        }
+    }
+}
+
+/// Collects ssh's stderr in the background, keeping the tail.
+#[derive(Clone, Default)]
+struct StderrTail(Arc<Mutex<Vec<u8>>>);
+
+impl StderrTail {
+    fn spawn(mut r: impl Read + Send + 'static) -> (Self, std::thread::JoinHandle<()>) {
+        let tail = StderrTail::default();
+        let t = tail.clone();
+        let h = std::thread::Builder::new()
+            .name("ssh-stderr".into())
+            .spawn(move || {
+                let mut buf = [0u8; 4096];
+                loop {
+                    match r.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let mut s = lock(&t.0);
+                            s.extend_from_slice(&buf[..n]);
+                            if s.len() > STDERR_KEEP {
+                                let cut = s.len() - STDERR_KEEP;
+                                s.drain(..cut);
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("spawn stderr thread");
+        (tail, h)
+    }
+
+    fn text(&self) -> String {
+        decode_ssh_output(&lock(&self.0))
+    }
+}
+
+/// ssh escapes non-ASCII bytes in its messages as `\ooo` (octal), and on
+/// Windows those bytes (e.g. localized socket errors) are in the ANSI code
+/// page. Undo both so the user sees readable text.
+pub fn decode_ssh_output(raw: &[u8]) -> String {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'\\'
+            && i + 3 < raw.len()
+            && raw[i + 1..i + 4].iter().all(|b| (b'0'..=b'7').contains(b))
+            && raw[i + 1] <= b'3'
+        {
+            let v = (raw[i + 1] - b'0') * 64 + (raw[i + 2] - b'0') * 8 + (raw[i + 3] - b'0');
+            if v >= 0x80 {
+                bytes.push(v);
+                i += 4;
+                continue;
+            }
+        }
+        bytes.push(raw[i]);
+        i += 1;
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => decode_ansi(e.as_bytes())
+            .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+    }
+}
+
+#[cfg(windows)]
+fn decode_ansi(bytes: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_ACP};
+    if bytes.is_empty() || bytes.len() > i32::MAX as usize {
+        return None;
+    }
+    // SAFETY: lengths passed match the buffers.
+    unsafe {
+        let n = MultiByteToWideChar(
+            CP_ACP,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            std::ptr::null_mut(),
+            0,
+        );
+        if n <= 0 {
+            return None;
+        }
+        let mut wide = vec![0u16; n as usize];
+        let n = MultiByteToWideChar(
+            CP_ACP,
+            0,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            wide.as_mut_ptr(),
+            n,
+        );
+        if n <= 0 {
+            return None;
+        }
+        wide.truncate(n as usize);
+        Some(String::from_utf16_lossy(&wide))
+    }
+}
+
+#[cfg(not(windows))]
+fn decode_ansi(_bytes: &[u8]) -> Option<String> {
+    None
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Waits up to `timeout` for the child, then kills it. Returns the exit code if known.
+fn reap(child: &Mutex<Child>, timeout: Duration) -> Option<i32> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        {
+            let mut c = lock(child);
+            match c.try_wait() {
+                Ok(Some(st)) => return st.code(),
+                Ok(None) if Instant::now() >= deadline => {
+                    let _ = c.kill();
+                    return c.wait().ok().and_then(|s| s.code());
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    let _ = c.kill();
+                    return None;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+// ───────────────────────── session ─────────────────────────
+
+type Reply = Box<dyn FnOnce(RpcResult) + Send>;
+
+/// What we know about the server side, for diagnostics.
+#[derive(Debug, Clone, Default)]
+pub struct SessionMeta {
+    pub hello: Option<ServerMsg>,
+    pub repo: Option<strata_protocol::RepoInfo>,
+}
+
+pub struct Session {
+    pub id: String,
+    pub target: String,
+    writer: Mutex<Option<ChildStdin>>,
+    pending: Mutex<HashMap<u64, Reply>>,
+    next_id: AtomicU64,
+    child: Mutex<Child>,
+    closed: AtomicBool,
+    user_closed: AtomicBool,
+    stderr: StderrTail,
+    meta: Mutex<SessionMeta>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &self.id)
+            .field("target", &self.target)
+            .finish()
+    }
+}
+
+/// Result of a successful connect.
+pub struct Connected {
+    pub session: Arc<Session>,
+    pub hello: ServerMsg,
+    pub latency_ms: Option<u32>,
+}
+
+/// Connects, bootstraps and waits for `Hello`. Blocking; run it off the UI thread.
+/// Errors are UI messages: a short headline, then optional details after a blank line.
+pub fn connect(opts: ConnectOptions, sink: Arc<dyn SessionSink>) -> Result<Connected, String> {
+    connect_with_id(uuid::Uuid::new_v4().to_string(), opts, sink)
+}
+
+pub fn connect_with_id(
+    session_id: String,
+    opts: ConnectOptions,
+    sink: Arc<dyn SessionSink>,
+) -> Result<Connected, String> {
+    let target = hosts::parse_target(&opts.target)?;
+    let ssh = opts
+        .ssh_path
+        .clone()
+        .or_else(find_ssh)
+        .ok_or_else(msg_ssh_missing)?;
+
+    sink.connection(ConnectionEvent {
+        session_id: session_id.clone(),
+        state: ConnState::Connecting,
+        detail: Some(opts.target.trim().to_string()),
+        latency_ms: None,
+    });
+
+    let mut cmd = Command::new(&ssh);
+    cmd.args(SSH_OPTIONS);
+    if let Some(port) = target.port {
+        cmd.arg("-p").arg(port.to_string());
+    }
+    cmd.args(&opts.extra_ssh_args);
+    cmd.arg("--")
+        .arg(&target.destination)
+        .arg(bootstrap_command(&opts.version));
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for v in [
+        askpass::ENV_PORT,
+        askpass::ENV_TOKEN,
+        askpass::ENV_TARGET,
+        askpass::ENV_SESSION,
+    ] {
+        cmd.env_remove(v);
+    }
+    if let Some(ap) = &opts.askpass {
+        cmd.env("SSH_ASKPASS", &ap.exe)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env("DISPLAY", "strata:0")
+            .env(askpass::ENV_PORT, ap.port.to_string())
+            .env(askpass::ENV_TOKEN, &ap.token)
+            .env(askpass::ENV_TARGET, opts.target.trim())
+            .env(askpass::ENV_SESSION, &session_id);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            msg_ssh_missing()
+        } else {
+            with_details(
+                tr!(
+                    "ssh를 실행하지 못했습니다. 앱을 다시 시작하세요.",
+                    "Couldn't start ssh. Restart the app."
+                ),
+                &e.to_string(),
+            )
+        }
+    })?;
+    #[cfg(windows)]
+    job::adopt(&child);
+
+    let stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (stderr_tail, stderr_thread) = StderrTail::spawn(stderr);
+    let child = Mutex::new(child);
+
+    let user_cancelled = |opts: &ConnectOptions| {
+        opts.askpass_server
+            .as_ref()
+            .map(|a| a.take_cancelled(&session_id))
+            .unwrap_or(false)
+    };
+    // On any failure before Hello: stop ssh, wait for its stderr, explain.
+    let fail = |child: &Mutex<Child>| -> Failure {
+        let code = reap(child, Duration::from_millis(1500));
+        let _ = stderr_thread_join(&stderr_thread);
+        if user_cancelled(&opts) {
+            return Failure {
+                summary: tr!("연결을 취소했습니다.", "Connection cancelled.").into(),
+                detail: String::new(),
+                generic: false,
+                detail_is_code: false,
+            };
+        }
+        diagnose(code, &stderr_tail.text())
+    };
+
+    let mut reader = BufReader::new(stdout);
+    let mut stdin = Some(stdin);
+
+    // ── bootstrap: lines until STRATA_READY ──
+    loop {
+        let mut line = Vec::new();
+        match (&mut reader)
+            .take(MAX_BOOT_LINE)
+            .read_until(b'\n', &mut line)
+        {
+            Ok(0) | Err(_) => {
+                drop(stdin.take());
+                return Err(fail(&child).message());
+            }
+            Ok(_) => {}
+        }
+        match parse_boot_line(&String::from_utf8_lossy(&line)) {
+            BootLine::Ready => break,
+            BootLine::Other => continue,
+            BootLine::Need { os, arch } => {
+                let path = match find_server_binary(&opts.server_dirs, &os, &arch) {
+                    Ok(p) => p,
+                    Err(msg) => {
+                        drop(stdin.take());
+                        let _ = lock(&child).kill();
+                        let _ = reap(&child, Duration::from_millis(1500));
+                        return Err(msg);
+                    }
+                };
+                let bytes = match std::fs::read(&path) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        drop(stdin.take());
+                        let _ = lock(&child).kill();
+                        let _ = reap(&child, Duration::from_millis(1500));
+                        return Err(with_details(
+                            tr!(
+                                "앱에 든 서버 프로그램을 읽지 못했습니다. 앱을 다시 설치하세요.",
+                                "Couldn't read the server program bundled with the app. Reinstall the app."
+                            ),
+                            &format!("{}: {e}", path.display()),
+                        ));
+                    }
+                };
+                sink.connection(ConnectionEvent {
+                    session_id: session_id.clone(),
+                    state: ConnState::Uploading,
+                    detail: Some(format!(
+                        "{os} {arch} · {:.1} MB",
+                        bytes.len() as f64 / 1_048_576.0
+                    )),
+                    latency_ms: None,
+                });
+                let w = stdin.as_mut().expect("stdin present until READY");
+                let sent = w
+                    .write_all(upload_header(&bytes).as_bytes())
+                    .and_then(|_| w.write_all(&bytes))
+                    .and_then(|_| w.flush());
+                if sent.is_err() {
+                    drop(stdin.take());
+                    return Err(fail(&child)
+                        .retitle(tr!(
+                            "업로드가 중간에 끊겼습니다. 다시 연결하세요.",
+                            "The upload was interrupted. Connect again."
+                        ))
+                        .message());
+                }
+            }
+        }
+    }
+
+    // ── framed phase ──
+    let session = Arc::new(Session {
+        id: session_id.clone(),
+        target: opts.target.trim().to_string(),
+        writer: Mutex::new(stdin.take()),
+        pending: Mutex::new(HashMap::new()),
+        next_id: AtomicU64::new(1),
+        child,
+        closed: AtomicBool::new(false),
+        user_closed: AtomicBool::new(false),
+        stderr: stderr_tail.clone(),
+        meta: Mutex::new(SessionMeta::default()),
+    });
+
+    let (hello_tx, hello_rx) = mpsc::channel::<Result<ServerMsg, String>>();
+    {
+        let session = session.clone();
+        let sink = sink.clone();
+        std::thread::Builder::new()
+            .name(format!(
+                "ssh-reader-{}",
+                &session_id[..8.min(session_id.len())]
+            ))
+            .spawn(move || reader_loop(session, sink, reader, hello_tx, stderr_thread))
+            .map_err(|e| with_details(&msg_connect_failed(), &e.to_string()))?;
+    }
+
+    let hello = match hello_rx.recv_timeout(HELLO_TIMEOUT) {
+        Ok(Ok(h)) => h,
+        Ok(Err(msg)) => {
+            session.user_closed.store(true, Ordering::SeqCst);
+            session.kill();
+            return Err(msg);
+        }
+        Err(_) => {
+            session.user_closed.store(true, Ordering::SeqCst);
+            session.kill();
+            return Err(tr!(
+                "서버 프로그램이 응답하지 않습니다. 다시 연결하세요.",
+                "The server program isn't responding. Connect again."
+            )
+            .into());
+        }
+    };
+    if let ServerMsg::Hello {
+        protocol,
+        server_version,
+        ..
+    } = &hello
+    {
+        if *protocol != PROTOCOL_VERSION {
+            session.user_closed.store(true, Ordering::SeqCst);
+            session.kill();
+            return Err(with_details(
+                tr!(
+                    "서버와 앱의 버전이 맞지 않습니다. 앱을 업데이트하세요.",
+                    "The server and app versions don't match. Update the app."
+                ),
+                &format!(
+                    "server {server_version} (protocol {protocol}), app {} (protocol {PROTOCOL_VERSION})",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ));
+        }
+    }
+
+    lock(&session.meta).hello = Some(hello.clone());
+    let latency_ms = session.ping(PING_TIMEOUT).ok();
+    sink.connection(ConnectionEvent {
+        session_id: session_id.clone(),
+        state: ConnState::Ready,
+        detail: None,
+        latency_ms,
+    });
+    start_pinger(&session, sink);
+    Ok(Connected {
+        session,
+        hello,
+        latency_ms,
+    })
+}
+
+fn stderr_thread_join(h: &std::thread::JoinHandle<()>) -> bool {
+    // ssh has exited (or was killed), so stderr hits EOF promptly; wait briefly.
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while !h.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.is_finished()
+}
+
+fn reader_loop(
+    session: Arc<Session>,
+    sink: Arc<dyn SessionSink>,
+    mut reader: BufReader<ChildStdout>,
+    hello_tx: mpsc::Sender<Result<ServerMsg, String>>,
+    stderr_thread: std::thread::JoinHandle<()>,
+) {
+    let mut hello_tx = Some(hello_tx);
+    let reason: Option<String> = loop {
+        let value: serde_json::Value = match read_frame(&mut reader) {
+            Ok(Some(v)) => v,
+            Ok(None) => break None,
+            Err(strata_protocol::FrameError::Json(e)) => {
+                // Body consumed, framing intact; skip it.
+                log::warn!("session {}: unreadable frame: {e}", session.id);
+                continue;
+            }
+            Err(e) => break Some(format!("{e}")),
+        };
+        let msg: ServerMsg = match serde_json::from_value(value.clone()) {
+            Ok(m) => m,
+            Err(e) => {
+                // A response we can't decode must still release its caller.
+                if value.get("type").and_then(|t| t.as_str()) == Some("response") {
+                    if let Some(id) = value.get("id").and_then(|i| i.as_u64()) {
+                        session.complete(
+                            id,
+                            RpcResult::Err {
+                                error: RpcError {
+                                    code: ErrorCode::Internal,
+                                    message: with_details(
+                                        tr!(
+                                            "서버 응답을 읽지 못했습니다.",
+                                            "Couldn't read the server's response."
+                                        ),
+                                        &e.to_string(),
+                                    ),
+                                },
+                            },
+                        );
+                    }
+                }
+                continue;
+            }
+        };
+        match msg {
+            hello @ ServerMsg::Hello { .. } => {
+                if let Some(tx) = hello_tx.take() {
+                    let _ = tx.send(Ok(hello));
+                }
+            }
+            _ if hello_tx.is_some() => {
+                // Protocol violation: something before Hello.
+                break Some("protocol error: message before hello".into());
+            }
+            ServerMsg::Response { id, result } => session.complete(id, result),
+            ServerMsg::Event { event } => sink.repo_event(&session.id, event),
+            ServerMsg::Progress { id, line } => sink.progress(&session.id, id, line),
+        }
+    };
+
+    // ── the connection is over ──
+    drop(lock(&session.writer).take());
+    let code = reap(&session.child, Duration::from_millis(1500));
+    stderr_thread_join(&stderr_thread);
+    let user = session.user_closed.load(Ordering::SeqCst);
+    let detail = if user {
+        None
+    } else {
+        let mut d = describe_drop(code, &session.stderr.text(), hello_tx.is_some());
+        if let Some(r) = &reason {
+            d.push_str(if d.contains("\n\n") { "\n" } else { "\n\n" });
+            d.push_str(r);
+        }
+        Some(d)
+    };
+    if let Some(tx) = hello_tx.take() {
+        let _ = tx.send(Err(detail.clone().unwrap_or_else(|| {
+            tr!("연결을 취소했습니다.", "Connection cancelled.").into()
+        })));
+        session.mark_closed();
+        return; // connect() reports the failure; there is no session to close yet
+    }
+    session.mark_closed();
+    sink.connection(ConnectionEvent {
+        session_id: session.id.clone(),
+        state: ConnState::Closed,
+        detail,
+        latency_ms: None,
+    });
+    sink.closed(&session.id);
+}
+
+fn start_pinger(session: &Arc<Session>, sink: Arc<dyn SessionSink>) {
+    let weak = Arc::downgrade(session);
+    let _ = std::thread::Builder::new()
+        .name("ssh-ping".into())
+        .spawn(move || loop {
+            let start = Instant::now();
+            while start.elapsed() < PING_INTERVAL {
+                std::thread::sleep(Duration::from_millis(250));
+                match weak.upgrade() {
+                    Some(s) if !s.is_closed() => {}
+                    _ => return,
+                }
+            }
+            let Some(s) = weak.upgrade() else { return };
+            if let Ok(ms) = s.ping(PING_TIMEOUT) {
+                if !s.is_closed() {
+                    sink.connection(ConnectionEvent {
+                        session_id: s.id.clone(),
+                        state: ConnState::Ready,
+                        detail: None,
+                        latency_ms: Some(ms),
+                    });
+                }
+            }
+        });
+}
+
+impl Session {
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub fn meta(&self) -> SessionMeta {
+        lock(&self.meta).clone()
+    }
+
+    /// Remembers the open repo (from an `OpenRepo` answer) for diagnostics.
+    pub fn note_response(&self, resp: &Response) {
+        if let Response::Repo { info } = resp {
+            lock(&self.meta).repo = Some(info.clone());
+        }
+    }
+
+    /// One line for diagnostics: target, server version/arch, repo watch mode.
+    pub fn summary(&self) -> String {
+        let meta = self.meta();
+        let server = match &meta.hello {
+            Some(ServerMsg::Hello {
+                server_version,
+                protocol,
+                arch,
+                ..
+            }) => {
+                format!("server {server_version} (protocol {protocol}, {arch})")
+            }
+            _ => "server ?".into(),
+        };
+        let repo = match &meta.repo {
+            Some(r) => format!(", repo watch {} ({} commits)", r.watch_mode, r.commit_count),
+            None => String::new(),
+        };
+        format!("{}: {server}{repo}", self.target)
+    }
+
+    /// Sends a request; `reply` runs exactly once (with an error if the connection drops).
+    /// Returns the request id.
+    fn send(&self, req: Request, reply: Reply) -> Result<u64, RpcError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut pending = lock(&self.pending);
+            if self.is_closed() {
+                return Err(closed_error());
+            }
+            pending.insert(id, reply);
+        }
+        if let Err(e) = self.write_msg(&ClientMsg::Request { id, req }) {
+            // The reply closure may already have been consumed by mark_closed.
+            lock(&self.pending).remove(&id);
+            return Err(e);
+        }
+        Ok(id)
+    }
+
+    /// Writes one frame to ssh's stdin in a single write. Two small writes
+    /// (length, then body) become two TCP segments, and Nagle plus the
+    /// server's delayed ACK then adds ~40 ms to every request.
+    fn write_msg(&self, msg: &ClientMsg) -> Result<(), RpcError> {
+        let mut buf = Vec::with_capacity(256);
+        write_frame(&mut buf, msg).map_err(|e| RpcError {
+            code: ErrorCode::BadRequest,
+            message: with_details(
+                tr!(
+                    "요청을 보내지 못했습니다. 요청이 너무 큽니다.",
+                    "Couldn't send the request. It's too large."
+                ),
+                &e.to_string(),
+            ),
+        })?;
+        let mut w = lock(&self.writer);
+        match w.as_mut() {
+            Some(w) => w
+                .write_all(&buf)
+                .and_then(|_| w.flush())
+                .map_err(|_| closed_error()),
+            None => Err(closed_error()),
+        }
+    }
+
+    fn complete(&self, id: u64, result: RpcResult) {
+        let reply = lock(&self.pending).remove(&id);
+        if let Some(reply) = reply {
+            reply(result);
+        }
+    }
+
+    fn mark_closed(&self) {
+        let drained: Vec<Reply> = {
+            let mut pending = lock(&self.pending);
+            self.closed.store(true, Ordering::SeqCst);
+            pending.drain().map(|(_, r)| r).collect()
+        };
+        for r in drained {
+            r(RpcResult::Err {
+                error: closed_error(),
+            });
+        }
+    }
+
+    /// Request/response; resolves when the server answers or the connection drops.
+    pub async fn rpc(&self, req: Request) -> Result<Response, RpcError> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.send(
+            req,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        )?;
+        match rx.await {
+            Ok(RpcResult::Ok { value }) => {
+                self.note_response(&value);
+                Ok(value)
+            }
+            Ok(RpcResult::Err { error }) => Err(error),
+            Err(_) => Err(closed_error()),
+        }
+    }
+
+    /// Blocking variant with a timeout (the request stays pending server-side on timeout).
+    pub fn rpc_blocking(&self, req: Request, timeout: Duration) -> Result<Response, RpcError> {
+        let (tx, rx) = mpsc::channel();
+        let id = self.send(
+            req,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        )?;
+        match rx.recv_timeout(timeout) {
+            Ok(RpcResult::Ok { value }) => Ok(value),
+            Ok(RpcResult::Err { error }) => Err(error),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                lock(&self.pending).remove(&id);
+                Err(RpcError {
+                    code: ErrorCode::Internal,
+                    message: tr!(
+                        "서버가 응답하지 않습니다. 잠시 뒤 다시 시도하세요.",
+                        "The server isn't responding. Try again in a moment."
+                    )
+                    .into(),
+                })
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(closed_error()),
+        }
+    }
+
+    /// Round trip in milliseconds.
+    pub fn ping(&self, timeout: Duration) -> Result<u32, RpcError> {
+        let start = Instant::now();
+        match self.rpc_blocking(Request::Ping, timeout)? {
+            Response::Pong => Ok(start
+                .elapsed()
+                .as_micros()
+                .div_ceil(1000)
+                .min(u32::MAX as u128) as u32),
+            other => Err(RpcError {
+                code: ErrorCode::Internal,
+                message: format!("unexpected reply to ping: {other:?}"),
+            }),
+        }
+    }
+
+    /// Best-effort cancel of a streaming request.
+    pub fn cancel(&self, request_id: u64) -> Result<(), RpcError> {
+        self.write_msg(&ClientMsg::Cancel { id: request_id })
+    }
+
+    /// Graceful disconnect: closes stdin (the server exits on EOF), then kills
+    /// ssh if it is still around after a few seconds. Returns immediately.
+    pub fn disconnect(self: &Arc<Self>) {
+        self.user_closed.store(true, Ordering::SeqCst);
+        drop(lock(&self.writer).take());
+        let me = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("ssh-disconnect".into())
+            .spawn(move || {
+                let _ = reap(&me.child, GRACEFUL_EXIT);
+            });
+    }
+
+    /// Same as [`disconnect`](Self::disconnect) but waits (at most `timeout`) for ssh to exit.
+    pub fn disconnect_blocking(&self, timeout: Duration) {
+        self.user_closed.store(true, Ordering::SeqCst);
+        drop(lock(&self.writer).take());
+        let _ = reap(&self.child, timeout);
+    }
+
+    /// Kills ssh right away.
+    pub fn kill(&self) {
+        self.user_closed.store(true, Ordering::SeqCst);
+        drop(lock(&self.writer).take());
+        let _ = lock(&self.child).kill();
+    }
+}
+
+/// Resource candidates for `<arch>/strata`: `<resource_dir>/server`, then (for
+/// `cargo run`/dev builds) the source tree's `resources/server`.
+pub fn default_server_dirs(resource_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(r) = resource_dir {
+        v.push(r.join("server"));
+        v.push(r.join("resources").join("server"));
+    }
+    if cfg!(debug_assertions) {
+        v.push(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("resources")
+                .join("server"),
+        );
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bootstrap_is_one_line_without_single_quotes_inside() {
+        let cmd = bootstrap_command("1.2.3");
+        assert!(cmd.starts_with("sh -c '") && cmd.ends_with('\''));
+        let inner = &cmd[7..cmd.len() - 1];
+        assert!(!inner.contains('\''));
+        assert!(!inner.contains('\n'));
+        assert!(inner.starts_with("V=1.2.3; D=\"$HOME/.strata/bin/$V\"; B=\"$D/strata\"; "));
+        assert!(inner.contains("echo \"STRATA_NEED $(uname -s) $(uname -m)\""));
+        assert!(
+            inner.contains("|| exit 90") && inner.contains("exit 91") && inner.contains("exit 92")
+        );
+        assert!(inner.contains("umask 077"));
+        assert_eq!(
+            bootstrap_command("1.0; rm -rf ~"),
+            bootstrap_command("1.0rm-rf")
+        );
+        assert!(inner.ends_with("exec \"$B\" serve"));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn bootstrap_parses_in_sh() {
+        let cmd = bootstrap_command("0.0.0");
+        let inner = &cmd[7..cmd.len() - 1];
+        let st = Command::new("sh")
+            .arg("-n")
+            .arg("-c")
+            .arg(inner)
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+
+    #[test]
+    fn boot_lines() {
+        assert_eq!(parse_boot_line("STRATA_READY\n"), BootLine::Ready);
+        assert_eq!(parse_boot_line("STRATA_READY\r\n"), BootLine::Ready);
+        assert_eq!(
+            parse_boot_line("STRATA_NEED Linux x86_64\n"),
+            BootLine::Need {
+                os: "Linux".into(),
+                arch: "x86_64".into()
+            }
+        );
+        assert_eq!(
+            parse_boot_line("STRATA_NEED Linux\n"),
+            BootLine::Need {
+                os: "Linux".into(),
+                arch: "".into()
+            }
+        );
+        assert_eq!(parse_boot_line("Welcome to the server\n"), BootLine::Other);
+        assert_eq!(parse_boot_line("echo STRATA_READY"), BootLine::Other);
+    }
+
+    #[test]
+    fn arch_mapping() {
+        assert_eq!(map_arch("x86_64"), Some("x86_64"));
+        assert_eq!(map_arch("amd64"), Some("x86_64"));
+        assert_eq!(map_arch("aarch64"), Some("aarch64"));
+        assert_eq!(map_arch("arm64"), Some("aarch64"));
+        assert_eq!(map_arch("armv7l"), None);
+        assert_eq!(map_arch("riscv64"), None);
+    }
+
+    #[test]
+    fn server_binary_lookup() {
+        let dir = std::env::temp_dir().join(format!("strata-res-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("x86_64")).unwrap();
+        std::fs::write(dir.join("x86_64").join("strata"), b"bin").unwrap();
+        let dirs = vec![PathBuf::from("/nonexistent"), dir.clone()];
+        assert_eq!(
+            find_server_binary(&dirs, "Linux", "amd64").unwrap(),
+            dir.join("x86_64").join("strata")
+        );
+        let head = |os, arch| find_server_binary(&dirs, os, arch).unwrap_err();
+        assert!(
+            head("Linux", "aarch64").starts_with("이 서버(Linux aarch64)용 실행 파일이 없습니다.")
+        );
+        assert!(
+            head("Darwin", "x86_64").starts_with("이 서버(Darwin x86_64)용 실행 파일이 없습니다.")
+        );
+        assert!(head("Linux", "mips").starts_with("이 서버(Linux mips)용 실행 파일이 없습니다."));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn header_has_size_and_sha256() {
+        assert_eq!(
+            upload_header(b"abc"),
+            "3\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n"
+        );
+    }
+
+    #[test]
+    fn failure_messages() {
+        let first = |code, s: &str| {
+            describe_failure(code, s)
+                .lines()
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let starts = |code, s: &str, want: &str| {
+            let got = first(code, s);
+            assert!(got.starts_with(want), "{s:?}: got {got:?}, want {want:?}…");
+        };
+        starts(
+            Some(255),
+            "dev@localhost: Permission denied (publickey,password).",
+            "로그인하지 못했습니다.",
+        );
+        starts(
+            Some(255),
+            "Received disconnect from 1.2.3.4: Too many authentication failures",
+            "로그인하지 못했습니다.",
+        );
+        starts(
+            Some(255),
+            "ssh: Could not resolve hostname nope: No such host is known.",
+            "서버 주소를 찾지 못했습니다.",
+        );
+        starts(
+            Some(255),
+            "ssh: connect to host localhost port 1: Connection refused",
+            "서버에 연결하지 못했습니다. 주소와 포트를",
+        );
+        starts(
+            Some(255),
+            "ssh: connect to host 10.255.255.1 port 22: Connection timed out",
+            "서버가 응답하지 않습니다.",
+        );
+        starts(
+            Some(255),
+            "ssh: connect to host h port 22: Network is unreachable",
+            "서버에 닿지 않습니다.",
+        );
+        starts(
+            Some(255),
+            "Host key verification failed.",
+            "호스트 키를 확인하지 못했습니다.",
+        );
+        starts(
+            Some(255),
+            "@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.",
+            "서버의 호스트 키가 바뀌었습니다.",
+        );
+        starts(
+            Some(255),
+            "C:\\x/.ssh/config: line 3: Bad configuration option: foo",
+            "ssh 설정 파일에 문제가 있습니다.",
+        );
+        starts(Some(90), "", "서버에 실행 파일을 저장하지 못했습니다.");
+        starts(Some(91), "", "업로드한 실행 파일이 손상되었습니다.");
+        starts(
+            Some(92),
+            "",
+            "서버에서 파일 검사 도구(sha256sum)를 찾지 못했습니다.",
+        );
+        starts(
+            Some(127),
+            "sh: 1: /home/x/.strata/bin/0.1.0/strata: not found",
+            "서버에서 strata를 실행하지 못했습니다.",
+        );
+        starts(None, "", "서버에 연결하지 못했습니다. 주소와 계정을");
+        // Noise is dropped from the details; details follow a blank line.
+        let full = describe_failure(
+            Some(255),
+            "Warning: Permanently added 'x' (ED25519) to the list of known hosts.\r\nConnection closed by 1.2.3.4 port 22\r\n",
+        );
+        assert_eq!(full, "서버가 연결을 끊었습니다. 잠시 뒤 다시 연결하세요.\n\nConnection closed by 1.2.3.4 port 22");
+        assert_eq!(
+            describe_failure(Some(1), ""),
+            "서버에 연결하지 못했습니다. 주소와 계정을 확인하세요.\n\n종료 코드 1"
+        );
+        // Every headline is a full sentence.
+        for code in [None, Some(90), Some(91), Some(127), Some(255)] {
+            assert!(first(code, "").ends_with('.'));
+        }
+        // Details are capped.
+        let long: String = (0..50)
+            .map(|i| format!("line {i} {}\n", "x".repeat(40)))
+            .collect();
+        let f = diagnose(Some(255), &long);
+        assert!(f.detail.chars().count() <= 800);
+        assert!(f.detail.ends_with(&"x".repeat(40)));
+    }
+
+    #[test]
+    fn drop_messages() {
+        let lost = "서버 연결이 끊겼습니다. 다시 연결하세요.";
+        let not_started = "서버 프로그램을 시작하지 못했습니다. 다시 연결하세요.";
+        assert_eq!(describe_drop(Some(-1), "", false), lost);
+        assert_eq!(
+            describe_drop(Some(255), "Timeout, server localhost not responding.", false),
+            "서버가 응답하지 않습니다. 네트워크와 서버 상태를 확인하세요.\n\nTimeout, server localhost not responding."
+        );
+        assert_eq!(
+            describe_drop(Some(0), "something odd", false),
+            format!("{lost}\n\nsomething odd")
+        );
+        assert!(
+            describe_drop(Some(127), "sh: 1: exec: /x/strata: not found", true)
+                .starts_with("서버에서 strata를 실행하지 못했습니다.")
+        );
+        assert_eq!(describe_drop(Some(139), "", true), not_started);
+        assert_eq!(
+            describe_drop(Some(1), "boom", true),
+            format!("{not_started}\n\nboom")
+        );
+        let upload = "업로드가 중간에 끊겼습니다. 다시 연결하세요.";
+        assert_eq!(diagnose(Some(-1), "").retitle(upload).message(), upload);
+        assert_eq!(
+            diagnose(Some(255), "Connection reset by 1.2.3.4")
+                .retitle(upload)
+                .message(),
+            "서버가 연결을 끊었습니다. 잠시 뒤 다시 연결하세요.\n\nConnection reset by 1.2.3.4"
+        );
+        assert_eq!(with_details("a.", " "), "a.");
+        assert_eq!(with_details("a.", "b\n"), "a.\n\nb");
+    }
+
+    #[test]
+    fn ssh_output_unescaping() {
+        assert_eq!(decode_ssh_output(b"plain text\n"), "plain text\n");
+        // UTF-8 bytes escaped by ssh come back as text.
+        assert_eq!(
+            decode_ssh_output(b"err: \\352\\260\\200\\353\\202\\230."),
+            "err: 가나."
+        );
+        // ASCII-range escapes and short/odd sequences are left alone.
+        assert_eq!(decode_ssh_output(b"a\\101 b\\9 c\\12"), "a\\101 b\\9 c\\12");
+        assert_eq!(decode_ssh_output(b"C:\\Users\\x"), "C:\\Users\\x");
+    }
+
+    #[test]
+    fn connection_event_json_shape() {
+        let ev = ConnectionEvent {
+            session_id: "s".into(),
+            state: ConnState::Ready,
+            detail: None,
+            latency_ms: Some(12),
+        };
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            serde_json::json!({"sessionId": "s", "state": "ready", "latencyMs": 12})
+        );
+    }
+}
