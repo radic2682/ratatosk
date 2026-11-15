@@ -121,6 +121,7 @@ impl OpenRepo {
             head_sha: snap.head_id.map(|id| id.to_string()),
             commit_count: g.total(),
             file_count,
+            bare: self.loc.bare,
             watch_mode: self
                 .watch
                 .lock()

@@ -681,6 +681,9 @@ pub struct RepoInfo {
     pub file_count: u32,
     /// "inotify" or "poll".
     pub watch_mode: String,
+    /// Bare repository: no work tree, so no staging or commits from the UI.
+    #[serde(default)]
+    pub bare: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
