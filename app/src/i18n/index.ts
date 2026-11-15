@@ -81,6 +81,66 @@ export const LETTER_FINAL: Record<string, "none" | "rieul" | "other"> = Object.f
   "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => [c, c === "L" || c === "R" ? "rieul" : c === "M" || c === "N" ? "other" : "none"]),
 ) as Record<string, "none" | "rieul" | "other">;
 
+/**
+ * How Korean speakers end common English words in git names (테스트를, 셋을, 깃을, 메인을, 데브를,
+ * 피처를, 릴리스를, 핫픽스를, 픽스를, 독스를 …). Checked before the spelling rules below.
+ */
+export const EN_FINAL: Record<string, "none" | "rieul" | "other"> = {
+  test: "none",
+  set: "other",
+  git: "other",
+  main: "other",
+  master: "none",
+  dev: "none",
+  develop: "other",
+  feature: "none",
+  release: "none",
+  hotfix: "none",
+  bugfix: "none",
+  fix: "none",
+  docs: "none",
+  doc: "none",
+  check: "none",
+  theme: "none",
+  readme: "none",
+  config: "none",
+  debug: "none",
+  build: "none",
+  src: "none",
+  lib: "other",
+  origin: "other",
+  upstream: "other",
+  stash: "none",
+  patch: "none",
+  push: "none",
+  pull: "rieul",
+  merge: "none",
+  rebase: "none",
+  commit: "other",
+  topic: "other",
+  logic: "other",
+  web: "other",
+  app: "other",
+};
+
+/**
+ * Final sound of an English word as read in Korean, from its spelling: the exceptions above, then
+ * silent e (code 코드, page 페이지; but -le 엘 → ㄹ and -me/-ne 임/인 → consonant), clusters that end
+ * in a vowel sound (st 스트, sk 스크, ld 드, nd 드, lt 트, s/x 스, sh/ch 시/치), then single letters.
+ */
+export function englishFinal(word: string): "none" | "rieul" | "other" {
+  const w = word.toLowerCase();
+  if (EN_FINAL[w]) return EN_FINAL[w];
+  if (/le$/.test(w) || /l$/.test(w)) return "rieul";
+  if (/[mn]e$/.test(w)) return "other";
+  if (/[b-df-hj-np-tv-z]e$/.test(w)) return "none";
+  if (/ng$/.test(w)) return "other";
+  if (/(st|sk|sp|ft|xt|nd|ld|lt|lp|nk|nt|pt|ct|rd|rt|rk|rn|rm)$/.test(w)) return /r[nm]$/.test(w) ? "other" : "none";
+  if (/(s|x|z|sh|ch|ge|ce)$/.test(w)) return "none";
+  if (/(m|n|ic|ck|[aeiou][bptk])$/.test(w)) return "other";
+  return "none";
+}
+
 /** Final consonant of the last spoken syllable: "none", "rieul" (ㄹ) or "other". */
 export function finalSound(word: string): "none" | "rieul" | "other" {
   const w = word.trim();
@@ -99,10 +159,7 @@ export function finalSound(word: string): "none" | "rieul" | "other" {
       // An acronym (PR, API, CI, URL) is read letter by letter: its last letter's name decides.
       const word = /[A-Za-z]+$/.exec(w.slice(0, i + 1))![0];
       if (/^[A-Z]+$/.test(word)) return LETTER_FINAL[c.toUpperCase()];
-      const tail = w.slice(0, i + 1).toLowerCase();
-      if (/(l|le)$/.test(tail)) return "rieul";
-      if (/(m|n|ng|b|p|k|t|ck|ic|d|g)$/.test(tail)) return "other";
-      return "none";
+      return englishFinal(word.toLowerCase());
     }
     // punctuation, slashes, brackets: look further left
   }

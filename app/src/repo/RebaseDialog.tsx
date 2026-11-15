@@ -151,7 +151,7 @@ export function RebaseDialog({
             const newSeg = keepMerges && i > 0 && r.segment !== rows[i - 1].segment;
             if (r.merge)
               return (
-                <div key={r.sha} role="listitem" className={cx("rb-row merge", newSeg && "seg")}>
+                <div key={r.sha} role="listitem" className={cx("rb-row merge", newSeg && "rb-seg")}>
                   <div className="rb-line">
                     <span className="rb-grip fixed" aria-hidden="true">
                       <GitMerge size={13} />
@@ -169,7 +169,7 @@ export function RebaseDialog({
               <div
                 key={r.sha}
                 role="listitem"
-                className={cx("rb-row", r.action, newSeg && "seg", drag?.over === i && drag.from !== i && canMove(rows, drag.from, i) && (drag.from < i ? "drop-after" : "drop-before"), drag?.from === i && "dragging")}
+                className={cx("rb-row", r.action, newSeg && "rb-seg", drag?.over === i && drag.from !== i && canMove(rows, drag.from, i) && (drag.from < i ? "drop-after" : "drop-before"), drag?.from === i && "dragging")}
                 draggable={!running}
                 onDragStart={(e) => {
                   e.dataTransfer.effectAllowed = "move";

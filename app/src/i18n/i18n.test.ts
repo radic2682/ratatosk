@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { finalSound, format, josa, setLang, t } from ".";
+import { englishFinal, finalSound, format, josa, setLang, t } from ".";
 
 afterEach(() => setLang("ko"));
 
@@ -59,5 +59,40 @@ describe("acronyms read letter by letter", () => {
     expect(josa("PR #12", "을")).toBe("PR #12를");
     expect(josa("Git", "을")).toBe("Git을");
     expect(josa("GitHub", "으로")).toBe("GitHub으로");
+  });
+});
+
+describe("English words read the Korean way", () => {
+  it("uses the exceptions table", () => {
+    expect(josa("test", "을")).toBe("test를");
+    expect(josa("set", "을")).toBe("set을");
+    expect(josa("git", "을")).toBe("git을");
+    expect(josa("main", "을")).toBe("main을");
+    expect(josa("dev", "을")).toBe("dev를");
+    expect(josa("feature/login", "을")).toBe("feature/login을");
+    expect(josa("release", "을")).toBe("release를");
+    expect(josa("hotfix", "을")).toBe("hotfix를");
+    expect(josa("fix", "으로")).toBe("fix로");
+    expect(josa("docs", "을")).toBe("docs를");
+    expect(josa("feature", "이")).toBe("feature가");
+    expect(josa("origin", "으로")).toBe("origin으로");
+  });
+  it("handles silent e and consonant clusters", () => {
+    expect(englishFinal("code")).toBe("none"); // 코드
+    expect(englishFinal("page")).toBe("none"); // 페이지
+    expect(englishFinal("style")).toBe("rieul"); // 스타일
+    expect(englishFinal("name")).toBe("other"); // 네임
+    expect(englishFinal("line")).toBe("other"); // 라인
+    expect(englishFinal("list")).toBe("none"); // 리스트
+    expect(englishFinal("task")).toBe("none"); // 태스크
+    expect(englishFinal("end")).toBe("none"); // 엔드
+    expect(englishFinal("point")).toBe("none"); // 포인트
+    expect(englishFinal("form")).toBe("other"); // 폼
+    expect(englishFinal("job")).toBe("other"); // 잡
+    expect(englishFinal("tag")).toBe("none"); // 태그
+    expect(englishFinal("search")).toBe("none"); // 서치
+    expect(englishFinal("login")).toBe("other"); // 로그인
+    expect(englishFinal("cart")).toBe("none"); // 카트
+    expect(englishFinal("lock")).toBe("other"); // 록
   });
 });
