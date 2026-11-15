@@ -150,12 +150,31 @@ pub struct PromptEvent {
     pub secret: bool,
 }
 
-type Notify = Box<dyn Fn(PromptEvent) + Send + Sync>;
+/// Payload of the `strata://prompt-closed` event: the prompt can no longer be
+/// answered (ssh exited, the connect attempt ended) and its dialog should go.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptClosed {
+    pub prompt_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum AskpassEvent {
+    Prompt(PromptEvent),
+    Closed(PromptClosed),
+}
+
+type Notify = Box<dyn Fn(AskpassEvent) + Send + Sync>;
+
+struct PendingPrompt {
+    session: String,
+    tx: mpsc::Sender<Option<String>>,
+}
 
 pub struct Askpass {
     port: u16,
     token: String,
-    pending: Mutex<HashMap<String, mpsc::Sender<Option<String>>>>,
+    pending: Mutex<HashMap<String, PendingPrompt>>,
     /// Connection attempts in which the user cancelled a prompt.
     cancelled: Mutex<HashSet<String>>,
     notify: Notify,
@@ -171,7 +190,9 @@ pub struct AskpassEnv {
 
 impl Askpass {
     /// Binds the loopback listener and starts accepting in a background thread.
-    pub fn start(notify: impl Fn(PromptEvent) + Send + Sync + 'static) -> io::Result<Arc<Askpass>> {
+    pub fn start(
+        notify: impl Fn(AskpassEvent) + Send + Sync + 'static,
+    ) -> io::Result<Arc<Askpass>> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let token = format!(
@@ -222,8 +243,30 @@ impl Askpass {
             .unwrap_or_else(|e| e.into_inner())
             .remove(prompt_id);
         match tx {
-            Some(tx) => tx.send(answer).is_ok(),
+            Some(p) => p.tx.send(answer).is_ok(),
             None => false,
+        }
+    }
+
+    /// Ends every open prompt of a connection attempt that is over (ssh gone
+    /// or the attempt finished): the askpass processes get "no answer" and
+    /// exit, and the UI gets `prompt-closed` for each.
+    pub fn abandon_session(&self, session: &str) {
+        let gone: Vec<String> = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let ids: Vec<String> = pending
+                .iter()
+                .filter(|(_, p)| p.session == session)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                pending.remove(id); // dropping the sender wakes the waiting thread
+            }
+            ids
+        };
+        for prompt_id in gone {
+            log::info!("askpass: prompt closed (connection attempt ended)");
+            (self.notify)(AskpassEvent::Closed(PromptClosed { prompt_id }));
         }
     }
 
@@ -258,32 +301,49 @@ impl Askpass {
         self.pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(prompt_id.clone(), tx);
+            .insert(
+                prompt_id.clone(),
+                PendingPrompt {
+                    session: req.session.clone(),
+                    tx,
+                },
+            );
 
         let text = req.prompt.trim_end().to_string();
         let (kind, secret) = classify(&text);
         // Never log answers; the prompt kind and target are enough.
         log::info!("askpass: {kind:?} prompt for {}", req.target);
-        (self.notify)(PromptEvent {
+        (self.notify)(AskpassEvent::Prompt(PromptEvent {
             prompt_id: prompt_id.clone(),
             session_target: req.target.clone(),
             kind,
             text,
             secret,
-        });
+        }));
 
         // Wait for the answer; give up if ssh (and with it the askpass
         // process) went away in the meantime.
         let answer = loop {
             match rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(a) => break a,
-                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // Abandoned by abandon_session, which already told the UI.
+                    let mut w = &stream;
+                    let _ = w.write_all(b"{\"answer\":null}\n").and_then(|_| w.flush());
+                    return;
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if peer_closed(&stream) {
-                        self.pending
+                        let removed = self
+                            .pending
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .remove(&prompt_id);
+                            .remove(&prompt_id)
+                            .is_some();
+                        if removed {
+                            log::info!("askpass: prompt closed (ssh went away)");
+                            (self.notify)(AskpassEvent::Closed(PromptClosed { prompt_id }));
+                        }
                         return;
                     }
                 }
@@ -437,21 +497,40 @@ mod tests {
             .answer)
     }
 
-    #[test]
-    fn relay_answers_cancels_and_rejects_bad_token() {
-        let (tx, rx) = mpsc::channel::<PromptEvent>();
+    fn start_collecting() -> (Arc<Askpass>, mpsc::Receiver<AskpassEvent>) {
+        let (tx, rx) = mpsc::channel::<AskpassEvent>();
         let tx = Mutex::new(tx);
         let ap = Askpass::start(move |ev| {
             let _ = tx.lock().unwrap().send(ev);
         })
         .unwrap();
+        (ap, rx)
+    }
+
+    fn next_prompt(rx: &mpsc::Receiver<AskpassEvent>) -> PromptEvent {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            AskpassEvent::Prompt(p) => p,
+            other => panic!("expected a prompt, got {other:?}"),
+        }
+    }
+
+    fn next_closed(rx: &mpsc::Receiver<AskpassEvent>) -> PromptClosed {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            AskpassEvent::Closed(c) => c,
+            other => panic!("expected prompt-closed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn relay_answers_cancels_and_rejects_bad_token() {
+        let (ap, rx) = start_collecting();
         let port = ap.port();
         let token = ap.token.clone();
 
         // answered
         let t = token.clone();
         let h = std::thread::spawn(move || relay(port, &t, "dev@h's password: "));
-        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ev = next_prompt(&rx);
         assert_eq!(ev.kind, PromptKind::Password);
         assert_eq!(ev.session_target, "dev@h");
         assert!(ap.answer(&ev.prompt_id, Some("hunter2".into())));
@@ -465,7 +544,7 @@ mod tests {
         // cancelled
         let t = token.clone();
         let h = std::thread::spawn(move || relay(port, &t, "Are you sure (yes/no)?"));
-        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ev = next_prompt(&rx);
         assert_eq!(ev.kind, PromptKind::HostKey);
         assert!(ap.answer(&ev.prompt_id, None));
         assert_eq!(h.join().unwrap().unwrap(), None);
@@ -476,5 +555,52 @@ mod tests {
         let r = relay(port, "wrong", "password: ").unwrap();
         assert_eq!(r, None);
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn abandoned_prompts_close() {
+        let (ap, rx) = start_collecting();
+        let port = ap.port();
+
+        // The connection attempt ends while a prompt is open.
+        let t = ap.token.clone();
+        let h = std::thread::spawn(move || relay(port, &t, "password: "));
+        let ev = next_prompt(&rx);
+        ap.abandon_session("other-session");
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "other sessions untouched"
+        );
+        ap.abandon_session("s1");
+        assert_eq!(next_closed(&rx).prompt_id, ev.prompt_id);
+        assert_eq!(h.join().unwrap().unwrap(), None);
+        assert!(!ap.take_cancelled("s1"), "abandoning is not a user cancel");
+        assert!(!ap.answer(&ev.prompt_id, Some("late".into())));
+
+        // The askpass process (ssh) goes away while a prompt is open.
+        let req = RelayRequest {
+            token: ap.token.clone(),
+            target: "dev@h".into(),
+            session: "s2".into(),
+            prompt: "password: ".into(),
+            hint: String::new(),
+        };
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        let mut line = serde_json::to_vec(&req).unwrap();
+        line.push(b'\n');
+        stream.write_all(&line).unwrap();
+        let ev = next_prompt(&rx);
+        drop(stream);
+        assert_eq!(next_closed(&rx).prompt_id, ev.prompt_id);
+        assert!(!ap.answer(&ev.prompt_id, Some("late".into())));
+    }
+
+    #[test]
+    fn prompt_closed_json_shape() {
+        let v = serde_json::to_value(PromptClosed {
+            prompt_id: "p".into(),
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({"promptId": "p"}));
     }
 }

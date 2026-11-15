@@ -1,0 +1,430 @@
+// Mock bridge used when the UI runs outside Tauri (plain `vite` in a browser).
+// Simulates hosts, prompts, the bootstrap upload, a server file tree, repos,
+// streaming progress and watcher events.
+import type { DirEntry, Event, HelloMsg, Request, Response, RpcError } from "../../protocol";
+import type {
+  Bridge,
+  ConnectionPayload,
+  HostEntry,
+  ProgressPayload,
+  PromptClosedPayload,
+  PromptPayload,
+  RepoEventPayload,
+  UpdateProgress,
+} from "../types";
+import { MockRepo, type RepoKind } from "./repo";
+
+type Listener<T> = (p: T) => void;
+
+const HOSTS: HostEntry[] = [
+  { alias: "dev-server", hostname: "dev.example.com", user: "dev", port: null, proxyJump: null },
+  { alias: "gpu-box", hostname: "gpu.example.com", user: "dev", port: 2222, proxyJump: null },
+  { alias: "build-01", hostname: "10.0.12.7", user: "ci", port: null, proxyJump: "bastion" },
+  { alias: "legacy-nas", hostname: "nas.example.com", user: "admin", port: null, proxyJump: null },
+  { alias: "offline-box", hostname: "offline.example.com", user: "dev", port: null, proxyJump: null },
+];
+
+const REPO_KINDS: Record<string, RepoKind> = {
+  "projects/strata": "big",
+  "projects/ml-pipeline": "medium",
+  "projects/firmware": "merge",
+  "projects/empty-repo": "empty",
+  "projects/octopus": "wide",
+  "projects/archive/old-site": "medium",
+  "/srv/git/infra": "detached",
+  "/srv/git/docs-site": "medium",
+};
+
+// Directory tree relative to $HOME (absolute paths start with "/").
+const TREE: Record<string, DirEntry[]> = {
+  "": [
+    d("projects"),
+    d("notes"),
+    d("downloads"),
+    d(".config"),
+    f(".bashrc"),
+    f("todo.txt"),
+  ],
+  projects: [
+    r("strata"),
+    r("ml-pipeline"),
+    r("firmware"),
+    r("empty-repo"),
+    r("octopus"),
+    d("archive"),
+    d("playground"),
+    f("README.md"),
+  ],
+  "projects/archive": [r("old-site")],
+  "projects/playground": [d("scratch"), f("a.out"), f("main.c")],
+  "projects/playground/scratch": [],
+  notes: [f("2026-11.md"), f("ideas.md")],
+  downloads: [],
+  ".config": [d("git"), d("nvim")],
+  ".config/git": [f("config")],
+  ".config/nvim": [f("init.lua")],
+  "/srv": [d("git")],
+  "/srv/git": [r("infra"), r("docs-site")],
+  "/opt": [d("tools")],
+  "/opt/tools": [],
+  "/": [d("home"), d("opt"), d("srv"), d("tmp")],
+  "/tmp": [],
+};
+function d(name: string): DirEntry {
+  return { name, isDir: true, isRepo: false };
+}
+function r(name: string): DirEntry {
+  return { name, isDir: true, isRepo: true };
+}
+function f(name: string): DirEntry {
+  return { name, isDir: false, isRepo: false };
+}
+
+interface Session {
+  id: string;
+  target: string;
+  home: string;
+  repo: MockRepo | null;
+  timer: number | null;
+  closed: boolean;
+  nextReq: number;
+  cancelled: Set<string>;
+}
+
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+const err = (code: RpcError["code"], message: string): RpcError => ({ code, message });
+
+export interface MockControls {
+  /** Fire a fake server-side file change now. */
+  fireChange(sessionId?: string): void;
+  /** Simulate the ssh process dying. */
+  drop(sessionId?: string): void;
+  /** Toggle slow responses (for loading states). */
+  setSlow(on: boolean): void;
+}
+
+export function createMockBridge(): Bridge & { controls: MockControls } {
+  const repoL = new Set<Listener<RepoEventPayload>>();
+  const progL = new Set<Listener<ProgressPayload>>();
+  const promptL = new Set<Listener<PromptPayload>>();
+  const connL = new Set<Listener<ConnectionPayload>>();
+  const updL = new Set<Listener<UpdateProgress>>();
+  const closedL = new Set<Listener<PromptClosedPayload>>();
+  const sessions = new Map<string, Session>();
+  const prompts = new Map<string, (answer: string | null) => void>();
+  const uploaded = new Set<string>();
+  const knownHosts = new Set(HOSTS.map((h) => h.alias));
+  const repos = new Map<string, MockRepo>(); // keep state across reconnects
+  let seq = 0;
+  let slow = false;
+
+  const emitConn = (p: ConnectionPayload) => connL.forEach((l) => l(p));
+  const emitRepo = (sessionId: string, event: Event) => repoL.forEach((l) => l({ sessionId, event }));
+
+  function ask(sessionTarget: string, kind: PromptPayload["kind"], text: string, secret: boolean): Promise<string | null> {
+    const promptId = `p${++seq}`;
+    return new Promise((resolve) => {
+      prompts.set(promptId, resolve);
+      setTimeout(() => {
+        if (!prompts.has(promptId)) return;
+        prompts.delete(promptId);
+        closedL.forEach((l) => l({ promptId }));
+        resolve(null);
+      }, 120000);
+      setTimeout(() => promptL.forEach((l) => l({ promptId, sessionTarget, kind, text, secret })), 0);
+    });
+  }
+
+  function expand(s: Session, path: string): string {
+    let p = path.trim() || "~";
+    if (p === "~") p = s.home;
+    else if (p.startsWith("~/")) p = s.home + p.slice(1);
+    const parts: string[] = [];
+    for (const seg of p.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") parts.pop();
+      else parts.push(seg);
+    }
+    return "/" + parts.join("/");
+  }
+
+  function treeKey(s: Session, abs: string): string | null {
+    if (abs === s.home) return "";
+    if (abs.startsWith(s.home + "/")) return abs.slice(s.home.length + 1);
+    return abs;
+  }
+
+  function startWatcher(s: Session) {
+    if (s.timer) clearInterval(s.timer);
+    const demo = location.hash.includes("demo=");
+    const tick = () => {
+      if (!s.repo || s.closed) return;
+      const paths = s.repo.externalChange();
+      emitRepo(s.id, { type: "workTreeChanged", paths });
+    };
+    setTimeout(tick, demo ? 1800 : 6000);
+    s.timer = window.setInterval(tick, demo ? 600000 : 20000 + Math.random() * 10000);
+  }
+
+  async function emitLater(s: Session, events: Event[]) {
+    await sleep(150); // watcher debounce
+    if (!s.closed) for (const e of events) emitRepo(s.id, e);
+  }
+
+  async function stream(s: Session, cid: string | undefined, lines: string[]): Promise<number> {
+    const id = ++s.nextReq;
+    for (const line of lines) {
+      await sleep(220 + Math.random() * 200);
+      if (s.closed) throw err("internal", "연결이 끊겼습니다");
+      if (cid && s.cancelled.has(cid)) throw err("cancelled", "취소했습니다");
+      progL.forEach((l) => l({ sessionId: s.id, requestId: id, clientId: cid ?? null, line }));
+    }
+    return id;
+  }
+
+  async function handle(s: Session, req: Request, cid?: string): Promise<Response> {
+    const repo = () => {
+      if (!s.repo) throw err("noRepo", "열린 저장소가 없습니다");
+      return s.repo;
+    };
+    const done = (events: Event[], summary: string | null = null): Response => {
+      void emitLater(s, events);
+      return { type: "done", summary };
+    };
+    switch (req.type) {
+      case "ping":
+        return { type: "pong" };
+      case "home":
+        return { type: "home", home: s.home, suggestions: ["~/projects", "/srv/git", "/opt"] };
+      case "listDir": {
+        const abs = expand(s, req.path);
+        if (abs === "/home") return { type: "dir", path: abs, entries: [d(s.home.split("/").pop()!)] };
+        const key = treeKey(s, abs);
+        if (key === null || !(key in TREE)) throw err("notFound", `${abs}: No such file or directory`);
+        return { type: "dir", path: abs, entries: TREE[key] };
+      }
+      case "openRepo": {
+        const abs = expand(s, req.path);
+        const key = treeKey(s, abs);
+        const kind = key !== null ? REPO_KINDS[key] : undefined;
+        if (!kind) throw err("notARepo", `fatal: not a git repository: ${abs}`);
+        await sleep(slow ? 1500 : 240);
+        const id = `${s.target}:${abs}`;
+        let rp = repos.get(id);
+        if (!rp) repos.set(id, (rp = new MockRepo(abs, kind)));
+        s.repo = rp;
+        startWatcher(s);
+        if (rp.watchMode === "poll")
+          setTimeout(() => emitRepo(s.id, { type: "watchDegraded", reason: "inotify 감시 한도(8192)를 넘었습니다" }), 400);
+        return { type: "repo", info: rp.info() };
+      }
+      case "refs":
+        return { type: "refs", refs: repo().refs() };
+      case "log":
+        if (slow) await sleep(900);
+        if (req.offset > 0 && location.hash.includes("demo=loading")) await new Promise(() => {});
+        return { type: "log", ...repo().log(req.offset, req.limit) };
+      case "findCommit":
+        return { type: "found", row: repo().findCommit(req.sha) };
+      case "search":
+        return { type: "searchHits", rows: repo().search(req.query, req.limit) };
+      case "commitDetail":
+        return { type: "commitDetail", detail: repo().commitDetail(req.sha) };
+      case "status":
+        return { type: "status", status: repo().status() };
+      case "diff":
+        return { type: "diff", diff: repo().diff(req.target, req.path) };
+      case "stage":
+        return done(repo().stage(req.paths));
+      case "unstage":
+        return done(repo().unstage(req.paths));
+      case "stageHunk":
+        return done(repo().stageHunk(req.path, req.hunk, req.reverse));
+      case "discard":
+        return done(repo().discard(req.paths));
+      case "commit":
+        return done(repo().commit(req.message, req.amend));
+      case "checkout":
+        await sleep(200);
+        return done(repo().checkout(req.branch));
+      case "createBranch":
+        return done(repo().createBranch(req.name, req.start, req.checkout));
+      case "deleteBranch":
+        return done(repo().deleteBranch(req.name, req.force));
+      case "renameBranch":
+        return done(repo().renameBranch(req.from, req.to));
+      case "merge":
+        await stream(s, cid, ["Merge made by the 'ort' strategy."]);
+        return done(repo().merge(req.branch));
+      case "fetch":
+        await stream(s, cid, repo().fetchLines());
+        return done(repo().fetch());
+      case "pull":
+        await stream(s, cid, [...repo().fetchLines(), "Updating 3f2a1b9..8c7d6e5"]);
+        return done(repo().pull());
+      case "push": {
+        const rp = repo();
+        await stream(s, cid, ["Enumerating objects: 9, done.", "Counting objects: 100% (9/9), done.", "Writing objects: 100% (5/5), 1.02 KiB | 1.02 MiB/s, done."]);
+        if (location.hash.includes("push-error"))
+          throw err("gitFailed", `To git.example.com:team/${rp.name}.git
+ ! [rejected]        main -> main (non-fast-forward)
+error: failed to push some refs to 'git.example.com:team/${rp.name}.git'
+hint: Updates were rejected because the tip of your current branch is behind
+hint: its remote counterpart. Pull first, then push again.`);
+        const ev = rp.push(req.force, req.setUpstream);
+        await stream(s, cid, [`To git.example.com:team/${rp.name}.git`]);
+        return done(ev);
+      }
+      case "stashSave":
+        return done(repo().stashSave(req.message, req.includeUntracked));
+      case "stashApply":
+        return done(repo().stashApply(req.index, false));
+      case "stashPop":
+        return done(repo().stashApply(req.index, true));
+      case "stashDrop":
+        return done(repo().stashDrop(req.index));
+    }
+  }
+
+  function closeSession(s: Session, detail: string) {
+    if (s.closed) return;
+    s.closed = true;
+    if (s.timer) clearInterval(s.timer);
+    emitConn({ sessionId: s.id, state: "closed", detail });
+  }
+
+  const pick = (sessionId?: string) => (sessionId ? sessions.get(sessionId) : [...sessions.values()].filter((s) => !s.closed).pop());
+
+  const bridge: Bridge & { controls: MockControls } = {
+    kind: "mock",
+    controls: {
+      fireChange(sessionId) {
+        const s = pick(sessionId);
+        if (s?.repo) emitRepo(s.id, { type: "workTreeChanged", paths: s.repo.externalChange() });
+      },
+      drop(sessionId) {
+        const s = pick(sessionId);
+        if (s) closeSession(s, "서버 연결이 끊겼습니다. 다시 연결하세요.\n\nConnection to dev.example.com closed by remote host.\nclient_loop: send disconnect: Broken pipe");
+      },
+      setSlow(on) {
+        slow = on;
+      },
+    },
+
+    async listHosts() {
+      await sleep(slow ? 1200 : 60);
+      if (location.hash.includes("nohosts")) return [];
+      return HOSTS;
+    },
+
+    async connect(target) {
+      const id = `s${++seq}`;
+      const alias = target.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
+      const host = HOSTS.find((h) => h.alias === target || h.alias === alias);
+      emitConn({ sessionId: id, state: "connecting", detail: host?.proxyJump ? `${host.proxyJump} 거쳐 연결하는 중` : null });
+      await sleep(location.hash.includes("demo=connecting") ? 600000 : slow ? 2000 : 500);
+
+      if (!host && !knownHosts.has(alias)) {
+        const ans = await ask(
+          target,
+          "hostKey",
+          `The authenticity of host '${alias} (192.0.2.44)' can't be established.\nED25519 key fingerprint is SHA256:Xq3c9mJ1T0pE8yqzS3d7kVbN2wH5uLfR6aYgC4oKjQs.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?`,
+          false,
+        );
+        if (ans === null || !/^y(es)?$/i.test(ans.trim())) throw err("internal", "Host key verification failed.");
+        knownHosts.add(alias);
+      }
+      if (host?.alias === "offline-box") {
+        await sleep(900);
+        throw `서버에 연결하지 못했습니다. 주소와 포트를 확인하세요.\n\nssh: connect to host ${host.hostname} port 22: Connection timed out`;
+      }
+      if (host?.alias === "gpu-box") {
+        for (;;) {
+          const ans = await ask(target, "otp", "Verification code:", true);
+          if (ans === null) throw err("cancelled", "인증을 취소했습니다");
+          if (/^\d{6}$/.test(ans.trim())) break;
+        }
+      }
+      if (host?.alias === "legacy-nas") {
+        const ans = await ask(target, "password", `${host.user}@${host.hostname}'s password:`, true);
+        if (ans === null) throw err("cancelled", "인증을 취소했습니다");
+      }
+      if (host?.alias === "build-01" && !uploaded.has(target)) {
+        emitConn({ sessionId: id, state: "uploading", detail: "Linux x86_64 · strata 0.1.0 (4.1MB)" });
+        await sleep(location.hash.includes("demo=upload") ? 600000 : 1600);
+        uploaded.add(target);
+      }
+      const latencyMs = host?.proxyJump ? 41 : host ? 14 : 23;
+      const user = host?.user ?? (target.includes("@") ? target.split("@")[0] : "dev");
+      const s: Session = { id, target, home: `/home/${user}`, repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
+      sessions.set(id, s);
+      emitConn({ sessionId: id, state: "ready", latencyMs });
+      const hello: HelloMsg = { type: "hello", serverVersion: "0.1.0", protocol: 1, pid: 40000 + seq, arch: "x86_64" };
+      return { sessionId: id, hello };
+    },
+
+    async disconnect(sessionId) {
+      const s = sessions.get(sessionId);
+      if (s) closeSession(s, "연결을 끊었습니다");
+      sessions.delete(sessionId);
+    },
+
+    async rpc(sessionId, req, clientId) {
+      const s = sessions.get(sessionId);
+      if (!s || s.closed) throw err("disconnected", "서버 연결이 끊겼습니다.");
+      await sleep(slow ? 400 : req.type === "log" ? 25 : 10 + Math.random() * 12);
+      return handle(s, req, clientId);
+    },
+
+    async cancel(sessionId, clientId) {
+      sessions.get(sessionId)?.cancelled.add(clientId);
+    },
+
+    async answerPrompt(promptId, answer) {
+      const res = prompts.get(promptId);
+      prompts.delete(promptId);
+      res?.(answer);
+    },
+
+    async windowControl() {
+      /* no window in the browser */
+    },
+
+    async checkUpdate() {
+      await sleep(300);
+      return location.hash.includes("update")
+        ? { available: true, version: "0.2.0", notes: "Faster graph paging. Fixes OTP prompts on some servers." }
+        : { available: false };
+    },
+
+    async installUpdate() {
+      const total = 9_400_000;
+      for (let d = 0; d <= total; d += 940_000) {
+        await sleep(180);
+        updL.forEach((l) => l({ downloaded: d, total, done: false }));
+      }
+      updL.forEach((l) => l({ downloaded: total, total, done: true }));
+      location.reload();
+    },
+
+    onUpdateProgress: (cb) => (updL.add(cb), () => updL.delete(cb)),
+
+    async setLanguage() {
+      /* the mock answers in Korean */
+    },
+
+    async diagnostics() {
+      return `strata app (mock bridge)
+user agent: ${navigator.userAgent}
+sessions: ${sessions.size}`;
+    },
+
+    onRepoEvent: (cb) => (repoL.add(cb), () => repoL.delete(cb)),
+    onProgress: (cb) => (progL.add(cb), () => progL.delete(cb)),
+    onPrompt: (cb) => (promptL.add(cb), () => promptL.delete(cb)),
+    onPromptClosed: (cb) => (closedL.add(cb), () => closedL.delete(cb)),
+    onConnection: (cb) => (connL.add(cb), () => connL.delete(cb)),
+  };
+  (window as unknown as { __strataMock?: MockControls }).__strataMock = bridge.controls;
+  return bridge;
+}

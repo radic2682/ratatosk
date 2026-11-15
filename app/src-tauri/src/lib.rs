@@ -24,6 +24,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 pub const EV_REPO: &str = "strata://repo-event";
 pub const EV_PROGRESS: &str = "strata://progress";
 pub const EV_PROMPT: &str = "strata://prompt";
+pub const EV_PROMPT_CLOSED: &str = "strata://prompt-closed";
 pub const EV_CONNECTION: &str = "strata://connection";
 
 /// Log file name (in the app log dir) without extension.
@@ -56,8 +57,13 @@ impl AppState {
         self.askpass
             .get_or_init(|| {
                 let handle = app.clone();
-                match Askpass::start(move |ev| {
-                    let _ = handle.emit(EV_PROMPT, ev);
+                match Askpass::start(move |ev| match ev {
+                    askpass::AskpassEvent::Prompt(p) => {
+                        let _ = handle.emit(EV_PROMPT, p);
+                    }
+                    askpass::AskpassEvent::Closed(c) => {
+                        let _ = handle.emit(EV_PROMPT_CLOSED, c);
+                    }
                 }) {
                     Ok(a) => Some(a),
                     Err(e) => {
@@ -95,6 +101,8 @@ struct RepoEventPayload<'a> {
 struct ProgressPayload<'a> {
     session_id: &'a str,
     request_id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<&'a str>,
     line: String,
 }
 
@@ -131,12 +139,13 @@ impl<R: Runtime> SessionSink for TauriSink<R> {
             .app
             .emit(EV_REPO, RepoEventPayload { session_id, event });
     }
-    fn progress(&self, session_id: &str, request_id: u64, line: String) {
+    fn progress(&self, session_id: &str, request_id: u64, client_id: Option<&str>, line: String) {
         let _ = self.app.emit(
             EV_PROGRESS,
             ProgressPayload {
                 session_id,
                 request_id,
+                client_id,
                 line,
             },
         );
@@ -228,7 +237,7 @@ async fn disconnect(state: State<'_, AppState>, session_id: String) -> Result<()
 
 fn not_connected() -> RpcError {
     RpcError {
-        code: ErrorCode::Internal,
+        code: ErrorCode::Disconnected,
         message: tr!(
             "서버에 연결되어 있지 않습니다. 다시 연결하세요.",
             "Not connected to the server. Connect again."
@@ -242,24 +251,32 @@ async fn rpc(
     state: State<'_, AppState>,
     session_id: String,
     req: Request,
+    client_id: Option<String>,
 ) -> Result<Response, RpcError> {
     let s = lock(&state.sessions)
         .get(&session_id)
         .cloned()
         .ok_or_else(not_connected)?;
-    s.rpc(req).await
+    s.rpc_tagged(req, client_id).await
 }
 
-/// Best effort; unknown sessions/requests are ignored.
+/// Best effort, by `clientId` (the id given to `rpc`) or by `requestId` (from
+/// a progress event). Unknown sessions/requests are ignored.
 #[tauri::command]
 async fn cancel(
     state: State<'_, AppState>,
     session_id: String,
-    request_id: u64,
+    request_id: Option<u64>,
+    client_id: Option<String>,
 ) -> Result<(), String> {
     let s = lock(&state.sessions).get(&session_id).cloned();
     if let Some(s) = s {
-        let _ = s.cancel(request_id);
+        if let Some(c) = client_id {
+            let _ = s.cancel_client(&c);
+        }
+        if let Some(id) = request_id {
+            let _ = s.cancel(id);
+        }
     }
     Ok(())
 }

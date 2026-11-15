@@ -65,7 +65,7 @@ fn commands_and_shapes_offline() {
     .unwrap_err();
     assert_eq!(
         err,
-        json!({"code": "internal", "message": "서버에 연결되어 있지 않습니다. 다시 연결하세요."})
+        json!({"code": "disconnected", "message": "서버에 연결되어 있지 않습니다. 다시 연결하세요."})
     );
 
     // A malformed request is rejected by Tauri before reaching us.
@@ -83,6 +83,10 @@ fn commands_and_shapes_offline() {
     );
     assert_eq!(
         invoke(&w, "cancel", json!({"sessionId": "nope", "requestId": 3})).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        invoke(&w, "cancel", json!({"sessionId": "nope", "clientId": "c1"})).unwrap(),
         Value::Null
     );
     assert_eq!(
@@ -215,6 +219,34 @@ fn live_connect_rpc_events_disconnect() {
         "{err}"
     );
 
+    // Streaming request tagged with a clientId, cancelled by that id. The fake
+    // server streams progress for Fetch; the real one answers noRepo here.
+    let fetch = {
+        let w = w.clone();
+        let sid = sid.clone();
+        std::thread::spawn(move || {
+            invoke(
+                &w,
+                "rpc",
+                json!({"sessionId": sid, "req": {"type": "fetch", "remote": null}, "clientId": "f1"}),
+            )
+        })
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    invoke(&w, "cancel", json!({"sessionId": sid, "clientId": "f1"})).unwrap();
+    let fetched = fetch.join().unwrap();
+    println!("fetch with clientId: {fetched:?}");
+    for (_, v) in events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(n, _)| n == "strata://progress")
+    {
+        assert_eq!(v["clientId"], "f1");
+        assert_eq!(v["sessionId"], sid.as_str());
+        assert!(v["requestId"].is_u64());
+    }
+
     invoke(&w, "disconnect", json!({"sessionId": sid})).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     let err = invoke(
@@ -223,7 +255,7 @@ fn live_connect_rpc_events_disconnect() {
         json!({"sessionId": sid, "req": {"type": "ping"}}),
     )
     .unwrap_err();
-    assert_eq!(err["code"], "internal");
+    assert_eq!(err["code"], "disconnected");
 
     let evs = events.lock().unwrap();
     let states: Vec<&str> = evs

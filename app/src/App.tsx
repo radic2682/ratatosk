@@ -1,51 +1,321 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { bridge, call, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
+import { GlobalNotices, UpdateNotice } from "./app/Notices";
+import { ConnectScreen } from "./app/ConnectScreen";
+import { PromptDialog } from "./app/PromptDialog";
+import { RepoPicker } from "./app/RepoPicker";
+import { hostLabel, newTab, type Tab } from "./app/tabs";
+import { TitleBar } from "./app/TitleBar";
+import { demo } from "./demo";
+import type { RepoInfo } from "./protocol";
+import { RepoView } from "./repo/RepoView";
+import { rememberRepo } from "./core/storage";
+import { parentDir } from "./core/text";
+import { getLang, getLangPref, onLangChange } from "./i18n";
+import { useTheme } from "./ui/theme";
+import { TooltipLayer } from "./ui/Tooltip";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+let demoStarted = false;
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+export default function App() {
+  const theme = useTheme();
+  const [lang, setLangState] = useState(getLang);
+  useEffect(() => {
+    const off = onLangChange(() => setLangState(getLang()));
+    return () => void off();
+  }, []);
+  const [tabs, setTabs] = useState<Tab[]>(() => [newTab()]);
+  const [active, setActive] = useState(() => tabs[0].id);
+  const [hosts, setHosts] = useState<HostEntry[] | null>(null);
+  const [hostsError, setHostsError] = useState<string | null>(null);
+  const [prompts, setPrompts] = useState<PromptPayload[]>([]);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const hostsRef = useRef<HostEntry[]>([]);
+  /** Tabs waiting on `connect`, oldest first; connection events for unknown sessions go to the first. */
+  const pendingConnects = useRef<string[]>([]);
+  /** Bumped per connect attempt so a cancelled attempt's late result is dropped. */
+  const attempt = useRef(new Map<string, number>());
+
+  const patch = useCallback((id: string, p: Partial<Tab> | ((t: Tab) => Partial<Tab>)) => {
+    setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...(typeof p === "function" ? p(t) : p) } : t)));
+  }, []);
+
+  const loadHosts = useCallback(() => {
+    setHosts(null);
+    setHostsError(null);
+    bridge
+      .listHosts()
+      .then((h) => {
+        hostsRef.current = h;
+        setHosts(h);
+      })
+      .catch((e) => setHostsError(toRpcError(e).message));
+  }, []);
+  useEffect(loadHosts, [loadHosts]);
+
+  // Backend messages follow the same language; check for updates once on start.
+  useEffect(() => {
+    const p = getLangPref();
+    void bridge.setLanguage(p === "system" ? null : p).catch(() => {});
+    const id = window.setTimeout(() => {
+      bridge
+        .checkUpdate()
+        .then((u) => u.available && setUpdate(u))
+        .catch(() => {});
+    }, 1500);
+    return () => clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    const offPrompt = bridge.onPrompt((p) => setPrompts((q) => [...q, p]));
+    const offPromptClosed = bridge.onPromptClosed(({ promptId }) => setPrompts((q) => q.filter((x) => x.promptId !== promptId)));
+    const offConn = bridge.onConnection((c) => {
+      const owner = tabsRef.current.find((t) => t.sessionId === c.sessionId);
+      const id = owner?.id ?? pendingConnects.current[0];
+      if (!id) return;
+      patch(id, (t) => ({
+        conn: c.state === "ready" && !t.sessionId && pendingConnects.current.includes(id) ? t.conn : c.state,
+        connDetail: c.detail ?? (c.state === "closed" ? t.connDetail : null),
+        latencyMs: c.latencyMs ?? t.latencyMs,
+      }));
+    });
+    return () => {
+      offPrompt();
+      offPromptClosed();
+      offConn();
+    };
+  }, [patch]);
+
+  const openRepo = useCallback(
+    async (tabId: string, sessionId: string, path: string, target: string) => {
+      try {
+        const res = await call(sessionId, { type: "openRepo", path }, "repo");
+        rememberRepo(target, path, res.info.name);
+        patch(tabId, { phase: "repo", info: res.info, pendingRepo: undefined });
+      } catch (e) {
+        patch(tabId, { phase: "picker", pendingRepo: undefined, pickerPath: parentDir(path), error: toRpcError(e).message });
+      }
+    },
+    [patch],
+  );
+
+  const connect = useCallback(
+    async (tabId: string, target: string, repoPath?: string) => {
+      const n = (attempt.current.get(tabId) ?? 0) + 1;
+      attempt.current.set(tabId, n);
+      pendingConnects.current.push(tabId);
+      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
+      try {
+        const res = await bridge.connect(target);
+        if (attempt.current.get(tabId) !== n || !tabsRef.current.some((t) => t.id === tabId)) {
+          void bridge.disconnect(res.sessionId);
+          return;
+        }
+        const keepRepo = tabsRef.current.find((t) => t.id === tabId)?.phase === "repo";
+        patch(tabId, (t) => ({ sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: repoPath ? t.phase : keepRepo ? "repo" : "picker" }));
+        if (repoPath) await openRepo(tabId, res.sessionId, repoPath, target);
+      } catch (e) {
+        if (attempt.current.get(tabId) !== n) return;
+        const err = toRpcError(e);
+        patch(tabId, (t) => ({ conn: t.phase === "repo" ? "closed" : "idle", error: err.code === "cancelled" ? undefined : err.message, connDetail: t.phase === "repo" ? err.message : null }));
+      } finally {
+        pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
+      }
+    },
+    [patch, openRepo],
+  );
+
+  const cancelConnect = (tabId: string) => {
+    attempt.current.set(tabId, (attempt.current.get(tabId) ?? 0) + 1);
+    pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
+    patch(tabId, { conn: "idle", connDetail: null, pendingRepo: undefined });
+  };
+
+  const addTab = useCallback(() => {
+    const t = newTab();
+    setTabs((ts) => [...ts, t]);
+    setActive(t.id);
+    return t.id;
+  }, []);
+
+  const closeTab = useCallback(
+    (id: string) => {
+      const t = tabsRef.current.find((x) => x.id === id);
+      if (t?.sessionId) void bridge.disconnect(t.sessionId);
+      attempt.current.set(id, (attempt.current.get(id) ?? 0) + 1);
+      const rest = tabsRef.current.filter((x) => x.id !== id);
+      if (rest.length === 0) {
+        const fresh = newTab();
+        setTabs([fresh]);
+        setActive(fresh.id);
+        return;
+      }
+      setTabs(rest);
+      if (id === active) {
+        const i = tabsRef.current.findIndex((x) => x.id === id);
+        setActive(rest[Math.min(i, rest.length - 1)].id);
+      }
+    },
+    [active],
+  );
+
+  const leaveToConnect = (t: Tab) => {
+    if (t.sessionId) void bridge.disconnect(t.sessionId);
+    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined });
+  };
+
+  // Tab shortcuts; block browser chords that would break the app (reload, print, find).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+      if (e.key === "F5" || e.key === "F3" || e.key === "F7") {
+        e.preventDefault();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (["p", "r", "s", "u", "g", "j", "h", "o", "n"].includes(k) || (e.shiftKey && k === "i" && import.meta.env.PROD)) {
+        e.preventDefault();
+        return;
+      }
+      if (k === "t") {
+        e.preventDefault();
+        addTab();
+      } else if (k === "w") {
+        e.preventDefault();
+        closeTab(active);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        const ts = tabsRef.current;
+        const i = ts.findIndex((t) => t.id === active);
+        setActive(ts[(i + (e.shiftKey ? ts.length - 1 : 1)) % ts.length].id);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, addTab, closeTab]);
+
+  // Dev presets (mock only).
+  useEffect(() => {
+    if (!demo || demoStarted) return;
+    demoStarted = true;
+    const first = tabsRef.current[0].id;
+    const repoDemos: Record<string, string> = {
+      merge: "~/projects/firmware",
+      detached: "/srv/git/infra",
+      empty: "~/projects/empty-repo",
+      wide: "~/projects/octopus",
+    };
+    const name = demo.name;
+    if (name === "prompt") void connect(first, "gpu-box");
+    else if (name === "password") void connect(first, "legacy-nas");
+    else if (name === "hostkey") void connect(first, "dev@new-host.example.com");
+    else if (name === "upload" || name === "connecting") void connect(first, "build-01");
+    else if (name === "error-connect") void connect(first, "offline-box");
+    else if (name === "picker") {
+      patch(first, { pickerPath: "/home/dev/projects" });
+      void connect(first, "dev-server");
+    } else if (repoDemos[name]) void connect(first, "dev-server", repoDemos[name]);
+    else if (name !== "nohosts" && name !== "connect") {
+      void connect(first, "dev-server", "~/projects/strata");
+      if (name === "main") {
+        const t2 = newTab();
+        const t3 = newTab();
+        setTabs((ts) => [...ts, t2, t3]);
+        void connect(t2.id, "build-01", "~/projects/ml-pipeline");
+        void connect(t3.id, "dev-server", "~/projects/firmware");
+      }
+    }
+  }, [connect, patch]);
+
+  const activeTab = tabs.find((t) => t.id === active) ?? tabs[0];
+  const titlebar = (brand: boolean) => (
+    <TitleBar
+      tabs={tabs}
+      active={activeTab.id}
+      brand={brand}
+      themePref={theme.pref}
+      onTheme={theme.set}
+      onUpdate={setUpdate}
+      onSelect={setActive}
+      onClose={closeTab}
+      onAdd={addTab}
+    />
+  );
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
+    <div className="app" key={lang}>
+      {tabs.map((t) => {
+        const isActive = t.id === activeTab.id;
+        let body: React.ReactNode;
+        if (t.phase === "repo" && t.info && t.sessionId) {
+          body = (
+            <RepoView
+              key={t.sessionId}
+              tab={t}
+              info={t.info}
+              active={isActive}
+              titlebar={titlebar(false)}
+              themePref={theme.pref}
+              theme={theme.effective}
+              onTheme={theme.set}
+              onUpdate={setUpdate}
+              onReconnect={() => t.target && connect(t.id, t.target, t.info?.root)}
+              onOpenPicker={() => patch(t.id, { phase: "picker", pickerPath: t.info ? parentDir(t.info.root) : undefined })}
+              onDisconnected={(detail) => patch(t.id, (x) => (x.conn === "closed" ? {} : { conn: "closed", connDetail: detail }))}
+            />
+          );
+        } else {
+          body = (
+            <div className="shell">
+              {titlebar(true)}
+              <div className="panes">
+                {t.phase === "picker" && t.sessionId ? (
+                  <RepoPicker
+                    key={t.sessionId}
+                    tab={t}
+                    initialPath={t.pickerPath}
+                    onOpened={(info: RepoInfo, path: string) => {
+                      rememberRepo(t.target!, path, info.name);
+                      patch(t.id, { phase: "repo", info, error: undefined });
+                    }}
+                    onLeave={() => leaveToConnect(t)}
+                  />
+                ) : (
+                  <ConnectScreen
+                    tab={t}
+                    hosts={hosts}
+                    hostsError={hostsError}
+                    onConnect={(target, repo) => connect(t.id, target, repo)}
+                    onCancel={() => cancelConnect(t.id)}
+                    onRetryHosts={loadHosts}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div key={t.id} className="tabview" hidden={!isActive}>
+            {body}
+          </div>
+        );
+      })}
+      {prompts[0] && (
+        <PromptDialog
+          key={prompts[0].promptId}
+          prompt={prompts[0]}
+          onAnswer={(a) => {
+            void bridge.answerPrompt(prompts[0].promptId, a);
+            setPrompts((q) => q.slice(1));
+          }}
         />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      )}
+      {update && <UpdateNotice info={update} onDismiss={() => setUpdate(null)} />}
+      <GlobalNotices />
+      <TooltipLayer />
+    </div>
   );
 }
-
-export default App;

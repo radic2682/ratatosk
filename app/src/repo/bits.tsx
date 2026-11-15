@@ -1,0 +1,183 @@
+import { useState } from "react";
+import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Timer, X } from "lucide-react";
+import { splitDetails } from "../core/text";
+import { Button, Checkbox, ErrorDialog, Modal, Spinner } from "../ui/primitives";
+import { fmtNum } from "../core/time";
+import { t } from "../i18n";
+import { cx } from "../ui/util";
+import type { Busy, Toast } from "./useRepo";
+
+export function BranchDialog({
+  from,
+  onCreate,
+  onClose,
+}: {
+  from: string;
+  onCreate: (name: string, checkout: boolean) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [checkout, setCheckout] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const invalid = name.length > 0 && (!/^[\w./-]+$/.test(name) || name.endsWith("/") || name.endsWith(".") || name.includes("..") || name.startsWith("-"));
+  const submit = async () => {
+    if (!name || invalid || busy) return;
+    setBusy(true);
+    const ok = await onCreate(name.trim(), checkout);
+    setBusy(false);
+    if (ok) onClose();
+  };
+  return (
+    <Modal
+      title={t("새 브랜치")}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>{t("취소")}</Button>
+          <Button variant="primary" disabled={!name || invalid || busy} onClick={submit}>
+            {busy && <Spinner />}
+            {t("만들기")}
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <label className="field-label" htmlFor="branch-name">
+          {t("이름")}
+        </label>
+        <input
+          id="branch-name"
+          className={cx("input", invalid && "bad")}
+          value={name}
+          onChange={(e) => setName(e.target.value.replace(/\s/g, "-"))}
+          placeholder="feature/name"
+          data-autofocus
+          spellCheck={false}
+        />
+        <p className={cx("field-hint", invalid && "bad")}>{invalid ? t("쓸 수 없는 이름입니다. 영문, 숫자와 - _ . / 만 됩니다.") : t("시작점: {from}", { from })}</p>
+        <Checkbox checked={checkout} onChange={setCheckout} label={t("만들고 바로 전환")} />
+      </form>
+    </Modal>
+  );
+}
+
+export function StatusBar({
+  version,
+  watchMode,
+  commits,
+  latency,
+  compact,
+  offline,
+}: {
+  offline: boolean;
+  version: string;
+  watchMode: string;
+  commits: number | null;
+  latency: number | null;
+  compact: boolean;
+}) {
+  const poll = watchMode !== "inotify";
+  return (
+    <div className="floatbar" role="status">
+      <span className="it ok" data-tip={t("서버에서 도는 strata 버전")}>
+        <ShieldCheck size={14} />
+        {compact ? version : `strata serve ${version}`}
+      </span>
+      <span className="vsep" />
+      {offline ? (
+        <span className="it warn">
+          <EyeOff size={14} />
+          {t("연결 끊김")}
+        </span>
+      ) : (
+        <span className={cx("it", poll && "warn")} data-tip={poll ? t("inotify를 쓸 수 없어 몇 초마다 확인합니다") : t("inotify로 파일 변경을 바로 받습니다")}>
+          {poll ? <EyeOff size={14} /> : <Eye size={14} />}
+          {poll ? t("주기 확인 중") : t("파일 감시 중")}
+        </span>
+      )}
+      <span className="vsep" />
+      <span className="it" data-tip={t("전체 커밋 수")}>
+        <GitCommitHorizontal size={14} />
+        {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
+      </span>
+      <span className="vsep" />
+      <span className="it" data-tip={t("서버 왕복 시간")}>
+        <Timer size={14} />
+        {latency === null || offline ? "–" : `${latency}ms`}
+      </span>
+      {!compact && (
+        <>
+          <span className="vsep" />
+          <span className="it" data-tip={t("ssh 연결 하나로만 오갑니다. 포트를 열거나 넘기지 않습니다.")}>
+            <Lock size={14} />
+            {t("포트 없음")}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function Toasts({ toasts, busy, onDismiss, onCancelBusy }: { toasts: Toast[]; busy: Busy | null; onDismiss: (id: number) => void; onCancelBusy: () => void }) {
+  return (
+    <div className="toasts" aria-live="polite">
+      {busy && (
+        <div className="toast progress">
+          <Spinner />
+          <div className="toast-main">
+            <b>{busy.label}</b>
+            <span className="t mono">{busy.line ?? t("시작하는 중")}</span>
+          </div>
+          {busy && (
+            <button type="button" className="toast-x" aria-label={t("취소")} data-tip={t("취소")} onClick={onCancelBusy}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      )}
+      {toasts.map((x) => (
+        <div key={x.id} className={cx("toast", x.kind)}>
+          {x.kind === "live" ? <Activity size={14} /> : x.kind === "error" ? <CircleAlert size={14} /> : <Info size={14} />}
+          <div className="toast-main">
+            <span>{x.text}</span>
+            {x.sub && <span className="t">{x.sub}</span>}
+          </div>
+          {x.kind !== "live" && (
+            <button type="button" className="toast-x" aria-label={t("닫기")} onClick={() => onDismiss(x.id)}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function OfflineBanner({ detail, reconnecting, onReconnect }: { detail?: string | null; reconnecting: boolean; onReconnect: () => void }) {
+  const [show, setShow] = useState(false);
+  const parts = detail ? splitDetails(detail) : null;
+  return (
+    <div className="offline" role="alert">
+      <CircleAlert size={15} />
+      <b>{parts?.summary ?? t("서버 연결이 끊겼습니다.")}</b>
+      <span className="offline-d">{t("다시 연결하면 그대로 이어집니다.")}</span>
+      {parts?.detail && (
+        <button type="button" className="link-btn" onClick={() => setShow(true)}>
+          {t("자세히")}
+        </button>
+      )}
+      {show && parts && <ErrorDialog title={t("서버 연결이 끊겼습니다.")} hint={parts.summary ?? t("다시 연결하면 그대로 이어집니다.")} detail={parts.detail} onClose={() => setShow(false)} />}
+      <span className="flex1" />
+      <Button variant="primary" className="xs" onClick={onReconnect} disabled={reconnecting}>
+        {reconnecting && <Spinner size={12} />}
+        {t("다시 연결")}
+      </Button>
+    </div>
+  );
+}
+

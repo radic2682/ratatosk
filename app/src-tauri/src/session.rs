@@ -70,7 +70,8 @@ pub struct ConnectionEvent {
 pub trait SessionSink: Send + Sync + 'static {
     fn connection(&self, ev: ConnectionEvent);
     fn repo_event(&self, session_id: &str, event: Event);
-    fn progress(&self, session_id: &str, request_id: u64, line: String);
+    /// `client_id`: the UI's own id for the request, when it gave one.
+    fn progress(&self, session_id: &str, request_id: u64, client_id: Option<&str>, line: String);
     /// The session ended (ssh exited); called once, after the `closed` event.
     fn closed(&self, _session_id: &str) {}
 }
@@ -411,21 +412,37 @@ pub fn describe_drop(exit_code: Option<i32>, stderr: &str, before_hello: bool) -
             ))
             .message()
     } else {
-        diagnose(None, stderr)
-            .retitle(tr!(
-                "서버 연결이 끊겼습니다. 다시 연결하세요.",
-                "Lost the connection to the server. Connect again."
-            ))
-            .message()
+        // A live session dropped (network loss, laptop sleep, server killed):
+        // one fixed headline so the UI can offer to reconnect; the specific
+        // diagnosis and ssh's words go to the details.
+        let f = diagnose(None, stderr);
+        let mut details = if f.generic {
+            f.detail.clone()
+        } else {
+            format!("{}
+{}", f.summary, f.detail)
+        };
+        if details.trim().is_empty() {
+            if let Some(c) = exit_code {
+                details = tr!(format!("ssh 종료 코드 {c}"), format!("ssh exit code {c}"));
+            }
+        }
+        with_details(
+            tr!(
+                "연결이 끊겼습니다. 다시 연결하세요.",
+                "The connection was lost. Connect again."
+            ),
+            &details,
+        )
     }
 }
 
 fn closed_error() -> RpcError {
     RpcError {
-        code: ErrorCode::Internal,
+        code: ErrorCode::Disconnected,
         message: tr!(
-            "서버 연결이 끊겼습니다. 다시 연결하세요.",
-            "Lost the connection to the server. Connect again."
+            "연결이 끊겼습니다. 다시 연결하세요.",
+            "The connection was lost. Connect again."
         )
         .into(),
     }
@@ -465,56 +482,106 @@ fn msg_ssh_missing() -> String {
 
 // ───────────────────────── child process plumbing ─────────────────────────
 
-#[cfg(windows)]
 mod job {
-    //! Every ssh child goes into one job object that kills its members when the
-    //! app's handle closes, so a crash never leaves ssh.exe (or askpass) behind.
-    use std::os::windows::io::AsRawHandle;
-    use std::sync::OnceLock;
-    use windows_sys::Win32::Foundation::HANDLE;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
+    //! One job object per session holds ssh and everything it starts
+    //! (askpass, ProxyCommand/ProxyJump helpers). Those descendants inherit
+    //! our stdout pipe, so while any of them lives we would never see EOF;
+    //! terminating the job once ssh has exited closes them all. The job also
+    //! kills its members when its last handle closes, so an app crash leaves
+    //! nothing behind.
 
-    struct Job(HANDLE);
-    // SAFETY: a job handle is a process-wide kernel handle; using it from any thread is fine.
+    #[cfg(windows)]
+    pub struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+    #[cfg(not(windows))]
+    pub struct Job;
+
+    // SAFETY: a job handle is a process-wide kernel handle; any thread may use it.
+    #[cfg(windows)]
     unsafe impl Send for Job {}
+    #[cfg(windows)]
     unsafe impl Sync for Job {}
 
-    fn job() -> Option<&'static Job> {
-        static JOB: OnceLock<Option<Job>> = OnceLock::new();
-        JOB.get_or_init(|| unsafe {
-            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if h.is_null() {
-                return None;
+    #[cfg(windows)]
+    impl Job {
+        pub fn new() -> Option<Job> {
+            use windows_sys::Win32::System::JobObjects::{
+                CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            };
+            // SAFETY: plain Win32 calls with valid arguments; the handle is owned by Job.
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if h.is_null() {
+                    return None;
+                }
+                let job = Job(h);
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const _,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    return None;
+                }
+                Some(job)
             }
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok = SetInformationJobObject(
-                h,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const _,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if ok == 0 {
-                return None;
-            }
-            // The handle is intentionally never closed: it lives as long as the app.
-            Some(Job(h))
-        })
-        .as_ref()
-    }
+        }
 
-    pub fn adopt(child: &std::process::Child) {
-        if let Some(j) = job() {
+        pub fn adopt(&self, child: &std::process::Child) {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
             // SAFETY: both handles are valid for the duration of the call.
             unsafe {
-                AssignProcessToJobObject(j.0, child.as_raw_handle() as HANDLE);
+                AssignProcessToJobObject(self.0, child.as_raw_handle() as _);
+            }
+        }
+
+        /// Kills everything still in the job.
+        pub fn terminate(&self) {
+            use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+            // SAFETY: valid job handle.
+            unsafe {
+                TerminateJobObject(self.0, 1);
             }
         }
     }
+
+    #[cfg(windows)]
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: we own the handle; closing it kills remaining members.
+            unsafe {
+                windows_sys::Win32::Foundation::CloseHandle(self.0);
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    impl Job {
+        pub fn new() -> Option<Job> {
+            None
+        }
+        pub fn adopt(&self, _child: &std::process::Child) {}
+        pub fn terminate(&self) {}
+    }
+}
+
+/// Once ssh exits, ends whatever it left running (see [`job`]).
+fn watch_child(child: Arc<Mutex<Child>>, job: Arc<Option<job::Job>>) {
+    let _ = std::thread::Builder::new().name("ssh-watch".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let exited = !matches!(lock(&child).try_wait(), Ok(None));
+        if exited {
+            if let Some(j) = job.as_ref() {
+                j.terminate();
+            }
+            return;
+        }
+    });
 }
 
 /// Collects ssh's stderr in the background, keeping the tail.
@@ -653,6 +720,11 @@ fn reap(child: &Mutex<Child>, timeout: Duration) -> Option<i32> {
 
 type Reply = Box<dyn FnOnce(RpcResult) + Send>;
 
+struct Pending {
+    reply: Reply,
+    client_id: Option<String>,
+}
+
 /// What we know about the server side, for diagnostics.
 #[derive(Debug, Clone, Default)]
 pub struct SessionMeta {
@@ -664,9 +736,11 @@ pub struct Session {
     pub id: String,
     pub target: String,
     writer: Mutex<Option<ChildStdin>>,
-    pending: Mutex<HashMap<u64, Reply>>,
+    pending: Mutex<HashMap<u64, Pending>>,
     next_id: AtomicU64,
-    child: Mutex<Child>,
+    child: Arc<Mutex<Child>>,
+    /// Keeps the job (and with it ssh's helpers) alive as long as the session.
+    _job: Arc<Option<job::Job>>,
     closed: AtomicBool,
     user_closed: AtomicBool,
     stderr: StderrTail,
@@ -695,12 +769,25 @@ pub fn connect(opts: ConnectOptions, sink: Arc<dyn SessionSink>) -> Result<Conne
     connect_with_id(uuid::Uuid::new_v4().to_string(), opts, sink)
 }
 
+/// Closes the askpass prompts of a connection attempt when dropped.
+struct AbandonPrompts(Option<Arc<askpass::Askpass>>, String);
+
+impl Drop for AbandonPrompts {
+    fn drop(&mut self) {
+        if let Some(a) = &self.0 {
+            a.abandon_session(&self.1);
+        }
+    }
+}
+
 pub fn connect_with_id(
     session_id: String,
     opts: ConnectOptions,
     sink: Arc<dyn SessionSink>,
 ) -> Result<Connected, String> {
     let target = hosts::parse_target(&opts.target)?;
+    // However this attempt ends, prompts it left open can no longer be answered.
+    let _prompts = AbandonPrompts(opts.askpass_server.clone(), session_id.clone());
     let ssh = opts
         .ssh_path
         .clone()
@@ -763,14 +850,17 @@ pub fn connect_with_id(
             )
         }
     })?;
-    #[cfg(windows)]
-    job::adopt(&child);
+    let job = Arc::new(job::Job::new());
+    if let Some(j) = job.as_ref() {
+        j.adopt(&child);
+    }
 
     let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let (stderr_tail, stderr_thread) = StderrTail::spawn(stderr);
-    let child = Mutex::new(child);
+    let child = Arc::new(Mutex::new(child));
+    watch_child(child.clone(), job.clone());
 
     let user_cancelled = |opts: &ConnectOptions| {
         opts.askpass_server
@@ -872,6 +962,7 @@ pub fn connect_with_id(
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
         child,
+        _job: job,
         closed: AtomicBool::new(false),
         user_closed: AtomicBool::new(false),
         stderr: stderr_tail.clone(),
@@ -1012,7 +1103,10 @@ fn reader_loop(
             }
             ServerMsg::Response { id, result } => session.complete(id, result),
             ServerMsg::Event { event } => sink.repo_event(&session.id, event),
-            ServerMsg::Progress { id, line } => sink.progress(&session.id, id, line),
+            ServerMsg::Progress { id, line } => {
+                let client = session.client_id_of(id);
+                sink.progress(&session.id, id, client.as_deref(), line)
+            }
         }
     };
 
@@ -1113,15 +1207,15 @@ impl Session {
     }
 
     /// Sends a request; `reply` runs exactly once (with an error if the connection drops).
-    /// Returns the request id.
-    fn send(&self, req: Request, reply: Reply) -> Result<u64, RpcError> {
+    /// Returns the request id. `client_id` is the UI's own handle for it.
+    fn send(&self, req: Request, client_id: Option<String>, reply: Reply) -> Result<u64, RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         {
             let mut pending = lock(&self.pending);
             if self.is_closed() {
                 return Err(closed_error());
             }
-            pending.insert(id, reply);
+            pending.insert(id, Pending { reply, client_id });
         }
         if let Err(e) = self.write_msg(&ClientMsg::Request { id, req }) {
             // The reply closure may already have been consumed by mark_closed.
@@ -1157,20 +1251,35 @@ impl Session {
     }
 
     fn complete(&self, id: u64, result: RpcResult) {
-        let reply = lock(&self.pending).remove(&id);
-        if let Some(reply) = reply {
-            reply(result);
+        let p = lock(&self.pending).remove(&id);
+        if let Some(p) = p {
+            (p.reply)(result);
         }
     }
 
+    /// The UI's id for a pending request, if it gave one.
+    fn client_id_of(&self, id: u64) -> Option<String> {
+        lock(&self.pending)
+            .get(&id)
+            .and_then(|p| p.client_id.clone())
+    }
+
+    /// The wire id of a pending request the UI tagged with `client_id`.
+    fn wire_id_of(&self, client_id: &str) -> Option<u64> {
+        lock(&self.pending)
+            .iter()
+            .find(|(_, p)| p.client_id.as_deref() == Some(client_id))
+            .map(|(id, _)| *id)
+    }
+
     fn mark_closed(&self) {
-        let drained: Vec<Reply> = {
+        let drained: Vec<Pending> = {
             let mut pending = lock(&self.pending);
             self.closed.store(true, Ordering::SeqCst);
-            pending.drain().map(|(_, r)| r).collect()
+            pending.drain().map(|(_, p)| p).collect()
         };
-        for r in drained {
-            r(RpcResult::Err {
+        for p in drained {
+            (p.reply)(RpcResult::Err {
                 error: closed_error(),
             });
         }
@@ -1178,9 +1287,20 @@ impl Session {
 
     /// Request/response; resolves when the server answers or the connection drops.
     pub async fn rpc(&self, req: Request) -> Result<Response, RpcError> {
+        self.rpc_tagged(req, None).await
+    }
+
+    /// [`rpc`](Self::rpc) with the UI's own id, usable with
+    /// [`cancel_client`](Self::cancel_client) and echoed in progress events.
+    pub async fn rpc_tagged(
+        &self,
+        req: Request,
+        client_id: Option<String>,
+    ) -> Result<Response, RpcError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.send(
             req,
+            client_id,
             Box::new(move |r| {
                 let _ = tx.send(r);
             }),
@@ -1200,6 +1320,7 @@ impl Session {
         let (tx, rx) = mpsc::channel();
         let id = self.send(
             req,
+            None,
             Box::new(move |r| {
                 let _ = tx.send(r);
             }),
@@ -1241,6 +1362,14 @@ impl Session {
     /// Best-effort cancel of a streaming request.
     pub fn cancel(&self, request_id: u64) -> Result<(), RpcError> {
         self.write_msg(&ClientMsg::Cancel { id: request_id })
+    }
+
+    /// Cancel by the UI's id; a no-op when that request already finished.
+    pub fn cancel_client(&self, client_id: &str) -> Result<(), RpcError> {
+        match self.wire_id_of(client_id) {
+            Some(id) => self.cancel(id),
+            None => Ok(()),
+        }
     }
 
     /// Graceful disconnect: closes stdin (the server exits on EOF), then kills
@@ -1484,12 +1613,14 @@ mod tests {
 
     #[test]
     fn drop_messages() {
-        let lost = "서버 연결이 끊겼습니다. 다시 연결하세요.";
+        let lost = "연결이 끊겼습니다. 다시 연결하세요.";
         let not_started = "서버 프로그램을 시작하지 못했습니다. 다시 연결하세요.";
         assert_eq!(describe_drop(Some(-1), "", false), lost);
         assert_eq!(
             describe_drop(Some(255), "Timeout, server localhost not responding.", false),
-            "서버가 응답하지 않습니다. 네트워크와 서버 상태를 확인하세요.\n\nTimeout, server localhost not responding."
+            format!(
+                "{lost}\n\n서버가 응답하지 않습니다. 네트워크와 서버 상태를 확인하세요.\nTimeout, server localhost not responding."
+            )
         );
         assert_eq!(
             describe_drop(Some(0), "something odd", false),

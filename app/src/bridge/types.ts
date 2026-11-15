@@ -1,0 +1,129 @@
+import type { Event, HelloMsg, Request, Response, RpcError } from "../protocol";
+
+/** One `Host` entry from ~/.ssh/config (no wildcards). */
+export interface HostEntry {
+  alias: string;
+  hostname?: string | null;
+  user?: string | null;
+  port?: number | null;
+  proxyJump?: string | null;
+}
+
+export interface ConnectResult {
+  sessionId: string;
+  hello: HelloMsg;
+}
+
+export interface RepoEventPayload {
+  sessionId: string;
+  event: Event;
+}
+
+export interface ProgressPayload {
+  sessionId: string;
+  requestId: number;
+  /** The UI's own id for the request, when it gave one to rpc. */
+  clientId?: string | null;
+  line: string;
+}
+
+export interface PromptClosedPayload {
+  promptId: string;
+}
+
+export type PromptKind = "password" | "otp" | "hostKey" | "passphrase" | "other";
+
+export interface PromptPayload {
+  promptId: string;
+  sessionTarget: string;
+  kind: PromptKind;
+  text: string;
+  secret: boolean;
+}
+
+export type ConnectionState = "connecting" | "uploading" | "ready" | "closed";
+
+export interface ConnectionPayload {
+  sessionId: string;
+  state: ConnectionState;
+  detail?: string | null;
+  latencyMs?: number | null;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  version?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total?: number | null;
+  done?: boolean;
+}
+
+export type WindowAction = "minimize" | "toggleMaximize" | "close";
+
+export type Unlisten = () => void;
+
+export interface Bridge {
+  readonly kind: "tauri" | "mock";
+  listHosts(): Promise<HostEntry[]>;
+  connect(target: string): Promise<ConnectResult>;
+  disconnect(sessionId: string): Promise<void>;
+  /** Rejects with an RpcError-shaped value (normalize with `toRpcError`). */
+  rpc(sessionId: string, req: Request, clientId?: string): Promise<Response>;
+  /** Best effort: stops a streaming request the UI tagged with this clientId. */
+  cancel(sessionId: string, clientId: string): Promise<void>;
+  answerPrompt(promptId: string, answer: string | null): Promise<void>;
+  windowControl(action: WindowAction): Promise<void>;
+  /** Language for backend messages; null follows the OS. */
+  setLanguage(lang: "ko" | "en" | null): Promise<void>;
+  /** Versions, ssh and the log tail, for "copy diagnostics". */
+  diagnostics(): Promise<string>;
+  checkUpdate(): Promise<UpdateInfo>;
+  /** Downloads and installs; the app restarts when it finishes. */
+  installUpdate(): Promise<void>;
+  onUpdateProgress(cb: (p: UpdateProgress) => void): Unlisten;
+
+  onRepoEvent(cb: (p: RepoEventPayload) => void): Unlisten;
+  onProgress(cb: (p: ProgressPayload) => void): Unlisten;
+  onPrompt(cb: (p: PromptPayload) => void): Unlisten;
+  /** The prompt was answered or abandoned elsewhere (ssh gave up, timed out). */
+  onPromptClosed(cb: (p: PromptClosedPayload) => void): Unlisten;
+  onConnection(cb: (p: ConnectionPayload) => void): Unlisten;
+}
+
+const CODES = new Set([
+  "noRepo",
+  "notARepo",
+  "notFound",
+  "gitFailed",
+  "conflict",
+  "badRequest",
+  "cancelled",
+  "internal",
+  "disconnected",
+]);
+
+/** Whatever a rejected bridge call throws, turn it into an RpcError. */
+export function toRpcError(e: unknown): RpcError {
+  if (e && typeof e === "object") {
+    const o = e as Record<string, unknown>;
+    if (typeof o.message === "string" && typeof o.code === "string" && CODES.has(o.code)) {
+      return { code: o.code as RpcError["code"], message: o.message };
+    }
+    if (o.error && typeof o.error === "object") return toRpcError(o.error);
+    if (typeof o.message === "string") return { code: "internal", message: o.message };
+  }
+  if (typeof e === "string") {
+    try {
+      const parsed = JSON.parse(e);
+      if (parsed && typeof parsed === "object") return toRpcError(parsed);
+    } catch {
+      /* plain text */
+    }
+    return { code: "internal", message: e };
+  }
+  return { code: "internal", message: String(e) };
+}

@@ -1,0 +1,21 @@
+// Dev-only screen presets for the mock bridge: open the app at
+// http://localhost:1420/#demo=<name> to land in a given state.
+//   main · commit · picker · prompt · hostkey · password · upload · connecting
+//   error-connect · nohosts · merge · detached · empty · binary · huge
+//   closed · push-error · branch · search · discard · loading · wide
+//   menu · about · bigdiff · connect (add &update to show the update card)
+// Add "&dark" or "&light" to force a theme.
+import { isTauri } from "./bridge";
+
+export interface Demo {
+  name: string;
+}
+
+function parse(): Demo | null {
+  if (isTauri) return null;
+  const m = /demo=([\w-]+)/.exec(location.hash);
+  return m ? { name: m[1] } : null;
+}
+
+export const demo = parse();
+export const isDemo = (...names: string[]) => !!demo && names.includes(demo.name);

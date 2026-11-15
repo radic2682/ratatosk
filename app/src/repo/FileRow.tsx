@@ -1,0 +1,77 @@
+import type { ReactNode } from "react";
+import type { FileChange } from "../protocol";
+import { BADGE, kindLabel } from "../core/changes";
+import { splitPath } from "../core/text";
+import { t } from "../i18n";
+import { cx } from "../ui/util";
+
+export function FileRow({
+  f,
+  selected,
+  flash,
+  flashKey,
+  onClick,
+  onDoubleClick,
+  actions,
+}: {
+  f: FileChange;
+  selected: boolean;
+  flash?: boolean;
+  flashKey?: number;
+  onClick: () => void;
+  onDoubleClick?: () => void;
+  actions?: ReactNode;
+}) {
+  const b = BADGE[f.kind];
+  const { dir, name } = splitPath(f.path);
+  return (
+    <div
+      data-flash={flash ? flashKey : undefined}
+      className={cx("f", selected && "cur", flash && "flash")}
+      role="option"
+      aria-selected={selected}
+      tabIndex={0}
+      onClick={onClick}
+      onDoubleClick={onDoubleClick}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const sib = e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling;
+          if (sib instanceof HTMLElement && sib.classList.contains("f")) {
+            sib.focus();
+            sib.click();
+          }
+        }
+      }}
+      data-tip={dir.length + name.length > 38 ? (f.oldPath ? `${f.oldPath} → ${f.path}` : f.path) : undefined}
+    >
+      <span className={cx("badge", b.cls)} aria-label={kindLabel(f.kind)} data-tip={kindLabel(f.kind)}>
+        {b.letter}
+      </span>
+      <span className="fp">
+        {f.oldPath && <span className="p">{splitPath(f.oldPath).name} → </span>}
+        <span className="p">{dir}</span>
+        <span className="n">{name}</span>
+      </span>
+      <span className="pm mono">
+        {f.added === null ? (
+          <span className="bin">{t("바이너리")}</span>
+        ) : (
+          <>
+            {f.added > 0 && <span className="plus">+{f.added}</span>}
+            {(f.removed ?? 0) > 0 && <span className="minus">-{f.removed}</span>}
+          </>
+        )}
+      </span>
+      {actions && (
+        <span className="f-acts" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          {actions}
+        </span>
+      )}
+    </div>
+  );
+}

@@ -6,7 +6,8 @@
 //!   --version V       version dir on the server (default: app version)
 //!   --repo PATH       repo to open (default: skip OpenRepo/Log)
 //!   --ssh-opt X       extra ssh argument, repeatable (e.g. -oUserKnownHostsFile=...)
-//!   --answer A        auto-answer every askpass prompt with A ("-" = cancel);
+//!   --answer A        auto-answer every askpass prompt with A ("-" = cancel,
+//!                     "never" = leave it open);
 //!                     without it, prompts are read from stdin
 //!   --scenario S      basic (default) | watch | stream | cancel | killmid | many
 //!   --ssh PATH        ssh executable override
@@ -36,8 +37,8 @@ impl SessionSink for PrintSink {
             serde_json::to_string(&event).unwrap()
         );
     }
-    fn progress(&self, _session_id: &str, request_id: u64, line: String) {
-        println!("[event] strata://progress #{request_id} {line}");
+    fn progress(&self, _session_id: &str, request_id: u64, client_id: Option<&str>, line: String) {
+        println!("[event] strata://progress #{request_id} client={client_id:?} {line}");
     }
     fn closed(&self, session_id: &str) {
         println!("[sink] closed {session_id}");
@@ -81,13 +82,24 @@ fn main() {
     let ap_slot: Arc<std::sync::OnceLock<Arc<Askpass>>> = Arc::new(std::sync::OnceLock::new());
     let slot = ap_slot.clone();
     let ap = Askpass::start(move |ev| {
+        let ev = match ev {
+            askpass::AskpassEvent::Prompt(p) => p,
+            askpass::AskpassEvent::Closed(c) => {
+                println!(
+                    "[event] strata://prompt-closed {}",
+                    serde_json::to_string(&c).unwrap()
+                );
+                return;
+            }
+        };
         println!(
             "[event] strata://prompt {}",
             serde_json::to_string(&ev).unwrap()
         );
-        let reply = match &answer {
-            Some(a) if a == "-" => None,
-            Some(a) => Some(a.clone()),
+        let reply = match answer.as_deref() {
+            Some("never") => return, // leave the prompt open
+            Some("-") => None,
+            Some(a) => Some(a.to_string()),
             None => {
                 eprint!("answer (empty line = cancel)> ");
                 let mut l = String::new();
@@ -206,11 +218,12 @@ fn main() {
             }
             "cancel" => {
                 let s2 = s.clone();
-                let h = tokio::spawn(async move { s2.rpc(Request::Fetch { remote: None }).await });
+                let h = tokio::spawn(async move {
+                    s2.rpc_tagged(Request::Fetch { remote: None }, Some("fetch-1".into()))
+                        .await
+                });
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                // The UI learns the id from progress events; here we know the next id
-                // after connect's Ping (1), the example's own calls start at 2.
-                s.cancel(2).unwrap();
+                s.cancel_client("fetch-1").unwrap();
                 show("Fetch (cancelled)", h.await.unwrap());
             }
             "killmid" => {
