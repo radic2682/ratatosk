@@ -338,6 +338,14 @@ pub enum Request {
         /// Also push tags (`--follow-tags`).
         #[serde(default)]
         tags: bool,
+        /// Push this local branch instead of the current one.
+        #[serde(default)]
+        branch: Option<String>,
+    },
+    /// Deletes a branch on a remote (`git push <remote> --delete <name>`).
+    DeleteRemoteBranch {
+        remote: String,
+        name: String,
     },
     StashSave {
         message: Option<String>,
