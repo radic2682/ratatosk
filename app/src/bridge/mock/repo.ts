@@ -352,7 +352,7 @@ export class MockRepo {
     local.sort((a, b) => (a.isHead ? -1 : b.isHead ? 1 : a.name === "main" ? -1 : b.name === "main" ? 1 : a.name.localeCompare(b.name)));
     const remoteBranches = [...this.remote.entries()].map(([n, s]) => mkBranch(n, s, false)).sort((a, b) => a.name.localeCompare(b.name));
     return {
-      head: this.headSha,
+      head: this.headBranch ?? this.headSha,
       local,
       remotes: this.remote.size ? [{ name: "origin", url: `git@git.example.com:team/${this.name}.git`, branches: remoteBranches }] : [],
       tags: [...this.tags.entries()].map(([name, sha]) => ({ name, sha })).reverse(),

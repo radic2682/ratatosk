@@ -113,6 +113,7 @@ export function RepoPicker({
   }, [cursor]);
 
   const crumbs = path ? path.split("/").filter(Boolean) : [];
+  const repoHere = !!entries?.some((e) => e.name === ".git" && e.isDir);
   const shortHome = (p: string) => (home && p.startsWith(home.home) ? "~" + p.slice(home.home.length) : p);
 
   return (
@@ -154,6 +155,17 @@ export function RepoPicker({
 
       <div className="picker-body">
         <div className="picker-list" ref={listRef} tabIndex={0} onKeyDown={onKey} aria-label={t("폴더 목록")} role="listbox">
+          {repoHere && path && (
+            <div className="repo-here">
+              <FolderGit2 size={16} />
+              <span>{t("이 폴더는 저장소입니다")}</span>
+              <span className="flex1" />
+              <Button variant="primary" className="xs" disabled={opening !== null} onClick={() => open(path)}>
+                {opening === path ? <Spinner size={12} /> : null}
+                {t("열기")}
+              </Button>
+            </div>
+          )}
           {openError && (
             <div className="alert error slim" role="alert">
               <CircleAlert size={15} />
@@ -194,7 +206,8 @@ export function RepoPicker({
                   aria-selected={i === cursor}
                   className={cx("entry", i === cursor && "cur", !e.isDir && "file", e.isRepo && "repo")}
                   onMouseDown={() => setCursor(i)}
-                  onClick={() => activate(e)}
+                  onClick={() => (e.isDir && !e.isRepo ? activate(e) : setCursor(i))}
+                  onDoubleClick={() => e.isRepo && activate(e)}
                 >
                   {e.isRepo ? <FolderGit2 size={16} /> : e.isDir ? <Folder size={16} /> : <File size={16} />}
                   <span className="entry-name">{e.name}</span>
@@ -206,7 +219,16 @@ export function RepoPicker({
                       {t("여는 중")}
                     </span>
                   ) : e.isRepo ? (
-                    <span className="entry-hint">{t("열기")}</span>
+                    <button
+                      type="button"
+                      className="entry-open"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        activate(e);
+                      }}
+                    >
+                      {t("열기")}
+                    </button>
                   ) : e.isDir ? (
                     <ChevronRight size={14} className="entry-go" />
                   ) : null}

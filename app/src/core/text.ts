@@ -42,3 +42,20 @@ export function isSshTarget(s: string): boolean {
   if (!m) return false;
   return !m[2] || (Number(m[2]) > 0 && Number(m[2]) < 65536);
 }
+
+/**
+ * Commit bodies are usually hard-wrapped at ~72 columns. Joins the lines of
+ * each paragraph so they reflow to the panel width, but keeps lists,
+ * indented blocks and trailers (`Signed-off-by:`) line by line.
+ */
+export function reflow(body: string): string {
+  const keep = /^(\s|[-*+•]\s|\d+[.)]\s|[A-Z][\w-]+: |>)/;
+  return body
+    .split(/\n{2,}/)
+    .map((para) => {
+      const lines = para.split("\n");
+      if (lines.some((l) => keep.test(l))) return para;
+      return lines.map((l) => l.trim()).join(" ");
+    })
+    .join("\n\n");
+}

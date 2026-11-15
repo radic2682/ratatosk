@@ -70,9 +70,7 @@ export const en: Record<string, string> = {
   "다시 열기": "Reload",
   "다시 열면 대부분 해결됩니다. 계속되면 아래 내용을 알려 주세요.": "Reloading usually fixes it. If it keeps happening, please report the details below.",
   "다시 읽기": "Read again",
-  "다시 하기는 아직 준비 중입니다": "Redo isn't available yet",
   "닫기": "Close",
-  "되돌리기는 아직 준비 중입니다": "Undo isn't available yet",
   "로컬": "Local",
   "마지막 커밋을 읽지 못했습니다": "Couldn't read the last commit",
   "만들고 바로 전환": "Check out after creating",
@@ -300,4 +298,6 @@ export const en: Record<string, string> = {
   "한 줄로": "Inline",
   "사이드바 너비": "Sidebar width",
   "오른쪽 칸 너비": "Right pane width",
+  "이 폴더는 저장소입니다": "This folder is a repository",
+  "더 보기": "Show more",
 };

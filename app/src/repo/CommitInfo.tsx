@@ -3,7 +3,8 @@ import { Check, Copy } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import type { CommitDetail, FileDiff, GraphRow } from "../protocol";
 import { avatarColor } from "../core/graph";
-import { initials } from "../core/text";
+import { initials, reflow } from "../core/text";
+import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
@@ -30,6 +31,7 @@ export function CommitInfo({
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffErr, setDiffErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -75,6 +77,7 @@ export function CommitInfo({
 
   const [summary, ...bodyLines] = (detail?.message ?? row?.summary ?? "").split("\n");
   const body = bodyLines.join("\n").trim();
+  const longBody = body.length > 480 || body.split("\n").length > 12;
   const author = detail?.author ?? row?.author ?? "";
   const email = detail?.email ?? row?.email ?? "";
   const time = detail?.time ?? row?.time ?? 0;
@@ -92,7 +95,16 @@ export function CommitInfo({
             </div>
           )}
           <h2 className="ci-title">{summary}</h2>
-          {body && <p className="ci-body">{body}</p>}
+          {body && (
+            <>
+              <p className={cx("ci-body", longBody && !expanded && "clamped")}>{reflow(body)}</p>
+              {longBody && (
+                <button type="button" className="link-btn ci-more" onClick={() => setExpanded(!expanded)}>
+                  {expanded ? t("접기") : t("더 보기")}
+                </button>
+              )}
+            </>
+          )}
           <div className="ci-author">
             <span className="av lg" style={{ background: avatarColor(email || author) }}>
               {initials(author)}
@@ -141,8 +153,8 @@ export function CommitInfo({
             {t("바뀐 파일")} {detail ? detail.files.length : ""}
             {totals && (
               <span className="pm mono bh-pm">
-                <span className="plus">+{totals.add}</span>
-                <span className="minus">-{totals.del}</span>
+                {totals.add > 0 && <span className="plus">+{totals.add}</span>}
+                {totals.del > 0 && <span className="minus">-{totals.del}</span>}
               </span>
             )}
           </div>

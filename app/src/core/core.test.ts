@@ -78,3 +78,12 @@ describe("errorHint", () => {
     expect(errorHint("conflict")).toContain("충돌");
   });
 });
+
+describe("reflow", () => {
+  it("joins hard-wrapped paragraphs but keeps lists and trailers", async () => {
+    const { reflow } = await import("./text");
+    expect(reflow("one two\nthree four\n\n- a\n- b\n\nSigned-off-by: X <x@example.com>")).toBe(
+      "one two three four\n\n- a\n- b\n\nSigned-off-by: X <x@example.com>",
+    );
+  });
+});

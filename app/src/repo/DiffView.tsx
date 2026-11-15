@@ -104,8 +104,8 @@ function DiffOverlay(p: Props & { onClose: () => void }) {
         </span>
         {total && (
           <span className="pm mono">
-            <span className="plus">+{total.add}</span>
-            <span className="minus">-{total.del}</span>
+            {total.add > 0 && <span className="plus">+{total.add}</span>}
+            {total.del > 0 && <span className="minus">-{total.del}</span>}
           </span>
         )}
         <span className="flex1" />

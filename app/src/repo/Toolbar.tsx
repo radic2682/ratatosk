@@ -9,10 +9,8 @@ import {
   Cloud,
   GitBranch,
   GitBranchPlus,
-  Redo2,
   RefreshCw,
   Search,
-  Undo2,
   Unlink,
   X,
 } from "lucide-react";
@@ -91,7 +89,6 @@ export function Toolbar({
   }, [open]);
 
   const compact = width < 700;
-  const showUndo = width >= 760;
   const detached = !headBranch;
   const busy = busyOp !== null;
   const noBranchTip = t("분리된 HEAD에서는 쓸 수 없습니다");
@@ -169,13 +166,6 @@ export function Toolbar({
           </div>
         )}
       </div>
-
-      {showUndo && (
-        <div className="grpb">
-          <TB icon={<Undo2 size={16} />} tip={t("되돌리기는 아직 준비 중입니다")} disabled />
-          <TB icon={<Redo2 size={16} />} tip={t("다시 하기는 아직 준비 중입니다")} disabled />
-        </div>
-      )}
 
       <div className="grpb">
         <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다")} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />

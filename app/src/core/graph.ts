@@ -24,12 +24,12 @@ export interface Cols {
 /** Column widths for a graph pane `w` px wide. */
 export function columnsFor(w: number): Cols {
   return {
-    ref: w >= 900 ? 200 : w >= 700 ? 160 : 124,
+    ref: w >= 1000 ? 190 : w >= 700 ? 132 : 112,
     graphMax: Math.round(Math.max(64, Math.min(240, w * 0.22))),
-    author: w >= 700 ? 124 : 34,
+    author: w >= 700 ? 140 : 34,
     authorName: w >= 700,
-    date: w >= 600 ? 78 : 64,
-    sha: w >= 740 ? 76 : 0,
+    date: w >= 600 ? 84 : 64,
+    sha: w >= 900 ? 76 : 0,
   };
 }
 

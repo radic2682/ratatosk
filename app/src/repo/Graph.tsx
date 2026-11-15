@@ -120,17 +120,23 @@ export function Graph(p: GraphProps) {
     prevWip.current = p.hasWip;
   }, [p.hasWip]);
 
-  // Widest lane among rows on screen; the column only grows (no jumping).
+  // Graph column follows the widest row on screen: it grows at once and
+  // shrinks only after scrolling has been idle for a moment (no jumping).
+  const shrinkTimer = useRef<number | null>(null);
   useEffect(() => {
-    let m = 0;
-    for (let d = start; d < end; d++) {
+    const visEnd = Math.min(count, first + Math.ceil(height / ROW) + 1);
+    let m = 1;
+    for (let d = first; d < visEnd; d++) {
       const r = p.get(d - wipOff);
       if (!r) continue;
       m = Math.max(m, r.lane + 1);
       for (const s of r.down) m = Math.max(m, s.from + 1, s.to + 1);
     }
+    if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
     if (m > laneMax) setLaneMax(m);
-  }, [start, end, p.version]); // eslint-disable-line react-hooks/exhaustive-deps
+    else if (m < laneMax) shrinkTimer.current = window.setTimeout(() => setLaneMax(m), 400);
+  }, [first, height, count, p.version, wipOff]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => void (shrinkTimer.current && clearTimeout(shrinkTimer.current)), []);
 
   // Draw lanes for the rendered window.
   useLayoutEffect(() => {
@@ -215,7 +221,7 @@ export function Graph(p: GraphProps) {
       if (!r) continue;
       const x = laneX(r.lane);
       const c = col(r.color);
-      const isHead = r.sha === p.headSha;
+      const isHead = r.sha === p.headSha || r.refs.some((x) => x.kind === "head");
       if (isHead) {
         ctx.save();
         ctx.globalAlpha = 0.3;
@@ -291,7 +297,7 @@ export function Graph(p: GraphProps) {
   for (let d = start; d < end; d++) {
     if (d < wipOff) {
       rows.push(
-        <div key="wip" className={cx("grow wip", p.selected === d && "sel")} style={{ top: d * ROW }} onMouseDown={() => p.onSelect(d)}>
+        <div key="wip" className={cx("grow wip", p.selected === d && "sel")} style={{ top: d * ROW }} onClick={() => p.onSelect(d)} role="row" aria-selected={p.selected === d}>
           <div style={{ width: cols.ref + graphW }} />
           <div className="c-msg">
             <b>{t("작업 중")}</b> · {p.wipLabel}
@@ -416,7 +422,7 @@ const Row = memo(function Row({
   const more = chips.length - 1;
   const merge = row.parents.length > 1;
   return (
-    <div className={cx("grow", sel && "sel", !sel && alt && "alt")} style={{ top: d * ROW }} onMouseDown={() => onSelect(d)} role="row" aria-selected={sel}>
+    <div className={cx("grow", sel && "sel", !sel && alt && "alt")} style={{ top: d * ROW }} onClick={() => onSelect(d)} role="row" aria-selected={sel}>
       <div className="c-ref" style={{ width: cols.ref }}>
         {chips.length > 0 && <RefChip r={chips[0]} max={cols.ref - 18 - (more > 0 ? 34 : 0)} />}
         {more > 0 && (
@@ -430,7 +436,7 @@ const Row = memo(function Row({
         {merge && <GitCommitHorizontal size={13} className="merge-ic" />}
         {row.summary}
       </div>
-      <div className="c-auth" style={{ width: cols.author }} data-tip={cols.authorName ? undefined : row.author}>
+      <div className="c-auth" style={{ width: cols.author }} data-tip={row.email ? `${row.author} <${row.email}>` : row.author}>
         <span className="av" style={{ background: avatarColor(row.email || row.author) }}>
           {initials(row.author)}
         </span>

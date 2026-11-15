@@ -2515,16 +2515,6 @@ code,
 .entry.repo .entry-name {
   font-weight: 600;
 }
-.entry-hint {
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0;
-}
-.entry:hover .entry-hint,
-.entry.cur .entry-hint {
-  opacity: 1;
-}
 .entry-go {
   color: var(--text-faint) !important;
 }
@@ -2778,8 +2768,7 @@ code,
 .app-menu.up {
   top: auto;
   bottom: calc(100% + 4px);
-  left: 0;
-  right: auto;
+  right: 0;
 }
 .menu-sep {
   height: 1px;
@@ -2970,4 +2959,56 @@ code,
 .side-split::after {
   top: 0;
   bottom: 0;
+}
+.side-host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.entry-open {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0;
+}
+.entry-open:hover {
+  background: var(--accent-soft);
+}
+.entry:hover .entry-open,
+.entry.cur .entry-open,
+.entry-open:focus-visible {
+  opacity: 1;
+}
+.repo-here {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 6px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.repo-here span {
+  color: var(--text-strong);
+}
+.ci-body.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ci-more {
+  margin-top: 4px;
+  margin-left: -4px;
+}
+.menu-i .dotc {
+  margin: 0 2.5px;
 }

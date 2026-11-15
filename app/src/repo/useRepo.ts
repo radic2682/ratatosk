@@ -146,9 +146,14 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
       const res = await call(sessionId, { type: "refs" }, "refs");
       if (!alive.current) return;
       setRefs(res.refs);
+      // Refs.head is the branch name, or a sha when HEAD is detached.
       const head = res.refs.head;
-      setInfo((i) => ({ ...i, headSha: head, headBranch: res.refs.local.find((b) => b.isHead)?.name ?? null }));
-      setHeadRow(head ? await findRow(head) : null);
+      const onBranch = res.refs.local.find((b) => b.isHead);
+      const detachedSha = head && /^[0-9a-f]{40}$/.test(head) ? head : null;
+      const headSha = onBranch?.sha ?? detachedSha;
+      const headBranch = onBranch?.name ?? (head && !detachedSha ? head : null);
+      setInfo((i) => ({ ...i, headSha, headBranch }));
+      setHeadRow(headSha ? await findRow(headSha) : null);
     } catch (e) {
       readError(t("브랜치 목록을 읽지 못했습니다"), e);
     }

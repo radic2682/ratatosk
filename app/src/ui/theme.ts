@@ -23,7 +23,20 @@ export function useTheme() {
     const mq = matchMedia("(prefers-color-scheme: dark)");
     const on = () => setSys(mq.matches);
     mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    // The desktop shell also reports OS theme switches; use them when available.
+    let unlisten: (() => void) | null = null;
+    let dead = false;
+    if ("__TAURI_INTERNALS__" in window) {
+      import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().onThemeChanged(({ payload }) => setSys(payload === "dark")))
+        .then((fn) => (dead ? fn() : (unlisten = fn)))
+        .catch(() => {});
+    }
+    return () => {
+      dead = true;
+      mq.removeEventListener("change", on);
+      unlisten?.();
+    };
   }, []);
 
   const effective = pref === "system" ? (sys ? "dark" : "light") : pref;

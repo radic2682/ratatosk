@@ -138,7 +138,7 @@ export function Sidebar({
         ) : (
           <>
             <Section icon={<Laptop size={14} />} title={t("로컬")} count={refs.local.length}>
-              {refs.local.length ? refs.local.map((b) => branchRow(b, false)) : <div className="row-s dim">{refs.head ? t("분리된 HEAD") : t("아직 없음")}</div>}
+              {refs.local.length ? refs.local.map((b) => branchRow(b, false)) : <div className="row-s dim">{refs.head && /^[0-9a-f]{40}$/.test(refs.head) ? t("분리된 HEAD") : t("아직 없음")}</div>}
             </Section>
 
             <Section icon={<Cloud size={14} />} title={t("원격")} count={refs.remotes.length}>
@@ -202,12 +202,13 @@ export function Sidebar({
       </div>
 
       <div className="side-foot">
-        <span className={cx("st", conn)} />
-        <span className="ellipsis">
-          {hostLabel} {conn === "ok" ? t("연결됨") : conn === "wait" ? t("연결 중") : t("연결 끊김")}
-          {conn === "ok" && latency != null ? ` · ${latency}ms` : ""}
+        <span
+          className="side-host"
+          data-tip={`${hostLabel} · ${conn === "ok" ? t("연결됨") : conn === "wait" ? t("연결 중") : t("연결 끊김")}${conn === "ok" && latency != null ? ` · ${latency}ms` : ""}`}
+        >
+          <span className={cx("st", conn)} />
+          <span className="ellipsis">{hostLabel}</span>
         </span>
-        <span className="flex1" />
         <AppMenu themePref={themePref} onTheme={onTheme} onUpdate={onUpdate} up />
       </div>
     </aside>
