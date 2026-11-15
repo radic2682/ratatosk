@@ -278,12 +278,18 @@ impl Server {
             R::Refs => Response::Refs {
                 refs: self.repo()?.graph().refs.clone(),
             },
-            R::Log { offset, limit } => {
+            R::Log {
+                offset,
+                limit,
+                compact,
+            } => {
                 let g = self.repo()?.graph();
+                let (rows, lane_colors) = g.page(offset, limit.min(10_000), compact);
                 Response::Log {
                     total: g.total(),
                     offset,
-                    rows: g.page(offset, limit.min(10_000)),
+                    rows,
+                    lane_colors,
                 }
             }
             R::FindCommit { sha } => Response::Found {

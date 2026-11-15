@@ -211,11 +211,13 @@ impl Client {
         match self.ok(Request::Log {
             offset: 0,
             limit: 10_000,
+            compact: false,
         }) {
             Response::Log {
                 rows,
                 total,
                 offset,
+                lane_colors: None,
             } => {
                 assert_eq!(offset, 0);
                 assert_eq!(total as usize, rows.len());
@@ -483,20 +485,50 @@ fn graph_refs_detail_search() {
     match c.ok(Request::Log {
         offset: 4,
         limit: 10,
+        compact: false,
     }) {
         Response::Log {
             total,
             offset,
             rows: page,
+            lane_colors: None,
         } => {
             assert_eq!((total, offset, page.len()), (6, 4, 2));
             assert_eq!(page[0], rows[4]);
         }
         other => panic!("{other:?}"),
     }
+    // compact pages expand back to the full rows, from any offset
+    for start in 0..6u32 {
+        match c.ok(Request::Log {
+            offset: start,
+            limit: 3,
+            compact: true,
+        }) {
+            Response::Log {
+                rows: page,
+                lane_colors: Some(colors),
+                ..
+            } => {
+                let compact: Vec<(u16, &[Segment], &[u16])> = page
+                    .iter()
+                    .map(|r| (r.lane, r.down.as_slice(), r.bends.as_slice()))
+                    .collect();
+                let full = expand_compact_downs(&colors, &compact);
+                let want = &rows[start as usize..(start as usize + 3).min(6)];
+                assert_eq!(page.len(), want.len());
+                for ((got, down), want) in page.iter().zip(full).zip(want) {
+                    assert_eq!(down, want.down, "page at {start}");
+                    assert_eq!(got.sha, want.sha);
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
     match c.ok(Request::Log {
         offset: 100,
         limit: 10,
+        compact: false,
     }) {
         Response::Log { rows, .. } => assert!(rows.is_empty()),
         other => panic!("{other:?}"),

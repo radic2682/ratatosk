@@ -128,6 +128,11 @@ pub enum Request {
     Log {
         offset: u32,
         limit: u32,
+        /// Ask for the compact graph encoding (see [`GraphRow`]): rows leave
+        /// straight pass-through lines out of `down` and the answer carries
+        /// `laneColors`. Off (and the answer unchanged) when left out.
+        #[serde(default)]
+        compact: bool,
     },
     /// Row index of a commit in the current graph, for "jump to".
     FindCommit {
@@ -598,6 +603,11 @@ pub enum Response {
         total: u32,
         offset: u32,
         rows: Vec<GraphRow>,
+        /// Present exactly when the request asked for `compact`: the colors of
+        /// the lines arriving at the first row's centre, indexed by column
+        /// (`null` = no line arrives in that column). See [`GraphRow`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane_colors: Option<Vec<Option<u16>>>,
     },
     Found {
         row: Option<u32>,
@@ -741,6 +751,38 @@ pub struct Stash {
 /// row to column `to` at the next row. That covers the commit's own edges to
 /// its parents and every lane just passing through. The last loaded row's
 /// `down` still describes lines that continue into rows not loaded yet.
+/// `down` is sorted by (`to`, `from`) and has at most one segment per
+/// (`from`, `to`) pair.
+///
+/// # Compact encoding (`Log { compact: true }`)
+///
+/// Most of a deep page is lanes running straight down or shifting left
+/// together, so a compact answer leaves out of `down` the segments a reader
+/// can infer, adds `bends` to rows (left out when empty) and `laneColors` to
+/// the `Log` answer. Rows are otherwise unchanged. When `laneColors` is
+/// absent, rows are full (a server may always answer that way, e.g. an old
+/// one). Decode page by page, top to bottom, keeping one color per column,
+/// `arriving`:
+///
+/// - `arriving[c]` is the color of the line arriving at column `c` at the
+///   current row's centre, or none. For the page's first row it is
+///   `laneColors` (columns past its end: none).
+/// - `bends` is a flat list of runs `[from, to, count, from, to, count, …]`;
+///   each run stands for the segments `{from: from + i, to: to + i, color:
+///   arriving[from + i]}` for `i` in `0..count`.
+/// - A row's full `down` is its compact `down`, plus the segments of its
+///   `bends`, plus one straight segment `{from: c, to: c, color: arriving[c]}`
+///   for every column `c` where a line arrives, except the row's own `lane`
+///   and every column that is the `from` of a segment in the compact `down`
+///   or in `bends`. Sort the result by (`to`, `from`).
+/// - Then `arriving` for the next row is rebuilt from scratch out of this
+///   row's full `down`: for every segment with `from != to`, then for every
+///   segment with `from == to` (so a straight one wins a shared column),
+///   `arriving[to] = color`. Columns no segment reaches are none.
+///
+/// The server leaves a segment out of `down` only when these rules rebuild
+/// it exactly, and keeps everything else. Reference code: [`compact_downs`]
+/// and [`expand_compact_downs`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphRow {
@@ -758,6 +800,10 @@ pub struct GraphRow {
     pub down: Vec<Segment>,
     /// Ref labels pointing here, for drawing chips.
     pub refs: Vec<RefLabel>,
+    /// Compact encoding only: runs of segments `[from, to, count, …]` whose
+    /// colors are those of the lines arriving at their `from` columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bends: Vec<u16>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -766,6 +812,129 @@ pub struct Segment {
     pub from: u16,
     pub to: u16,
     pub color: u16,
+}
+
+/// One row's `down` and `bends` in the compact encoding (see [`GraphRow`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompactDown {
+    pub down: Vec<Segment>,
+    pub bends: Vec<u16>,
+}
+
+/// `arriving` for the row after one whose full `down` this is (see
+/// [`GraphRow`], compact encoding). Trailing empty columns are left out.
+pub fn arriving_colors(down: &[Segment]) -> Vec<Option<u16>> {
+    let width = down.iter().map(|s| s.to as usize + 1).max().unwrap_or(0);
+    let mut out = vec![None; width];
+    for straight in [false, true] {
+        for s in down.iter().filter(|s| (s.from == s.to) == straight) {
+            out[s.to as usize] = Some(s.color);
+        }
+    }
+    out
+}
+
+/// Compact form of consecutive rows. `lane_colors` is `arriving` at the
+/// first row (what the `Log` answer sends as `laneColors`); `lanes[i]` and
+/// `downs[i]` are row `i`'s dot column and full `down`.
+///
+/// `None` when the rows cannot be encoded: a line arrives in a column other
+/// than the dot's and no segment leaves that column. A laid-out graph never
+/// does that (lines end only at dots); the caller then sends full rows.
+pub fn compact_downs(
+    lane_colors: &[Option<u16>],
+    lanes: &[u16],
+    downs: &[Vec<Segment>],
+) -> Option<Vec<CompactDown>> {
+    let mut arriving = lane_colors.to_vec();
+    let mut froms: Vec<u16> = Vec::new();
+    let mut bent: Vec<Segment> = Vec::new();
+    let mut out = Vec::with_capacity(downs.len());
+    for (&lane, down) in lanes.iter().zip(downs) {
+        let width = down
+            .iter()
+            .map(|s| s.from as usize + 1)
+            .max()
+            .unwrap_or(0)
+            .max(arriving.len());
+        froms.clear();
+        froms.resize(width, 0);
+        for s in down {
+            froms[s.from as usize] += 1;
+        }
+        let arrives = |c: u16| arriving.get(c as usize).copied().flatten();
+        if (0..arriving.len() as u16)
+            .any(|c| c != lane && arrives(c).is_some() && froms[c as usize] == 0)
+        {
+            return None;
+        }
+        let mut row = CompactDown::default();
+        bent.clear();
+        for s in down {
+            if s.from == lane || arrives(s.from) != Some(s.color) {
+                row.down.push(*s);
+            } else if s.from != s.to || froms[s.from as usize] > 1 {
+                bent.push(*s);
+            } // else: a straight line, inferred
+        }
+        bent.sort_unstable_by_key(|s| (s.from, s.to));
+        for s in &bent {
+            match row.bends.len() {
+                n if n >= 3
+                    && row.bends[n - 3] + row.bends[n - 1] == s.from
+                    && row.bends[n - 2] + row.bends[n - 1] == s.to =>
+                {
+                    row.bends[n - 1] += 1
+                }
+                _ => row.bends.extend([s.from, s.to, 1]),
+            }
+        }
+        out.push(row);
+        arriving = arriving_colors(down);
+    }
+    Some(out)
+}
+
+/// Full `down` of every row from the compact form (the decoding rule in
+/// [`GraphRow`]); the inverse of [`compact_downs`]. `rows[i]` is row `i`'s
+/// `lane`, compact `down` and `bends`.
+pub fn expand_compact_downs(
+    lane_colors: &[Option<u16>],
+    rows: &[(u16, &[Segment], &[u16])],
+) -> Vec<Vec<Segment>> {
+    let mut arriving = lane_colors.to_vec();
+    let mut out = Vec::with_capacity(rows.len());
+    for &(lane, compact, bends) in rows {
+        let mut down = compact.to_vec();
+        let mut taken: Vec<u16> = compact.iter().map(|s| s.from).collect();
+        for &[from, to, count] in bends.as_chunks::<3>().0 {
+            for i in 0..count {
+                let color = arriving.get((from + i) as usize).copied().flatten();
+                down.push(Segment {
+                    from: from + i,
+                    to: to + i,
+                    color: color.unwrap_or(0),
+                });
+                taken.push(from + i);
+            }
+        }
+        for (c, color) in arriving.iter().enumerate() {
+            let (c, Some(color)) = (c as u16, *color) else {
+                continue;
+            };
+            if c != lane && !taken.contains(&c) {
+                down.push(Segment {
+                    from: c,
+                    to: c,
+                    color,
+                });
+            }
+        }
+        down.sort_unstable_by_key(|s| (s.to, s.from));
+        arriving = arriving_colors(&down);
+        out.push(down);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -983,6 +1152,7 @@ mod tests {
             req: Request::Log {
                 offset: 0,
                 limit: 200,
+                compact: true,
             },
         };
         let mut buf = Vec::new();
@@ -1057,6 +1227,109 @@ mod tests {
         })
         .unwrap();
         assert_eq!(v["ontoSha"], "o");
+    }
+
+    #[test]
+    fn log_compact_is_optional_on_the_wire() {
+        // old clients leave `compact` out and get the full answer shape
+        let r: Request = serde_json::from_str(r#"{"type":"log","offset":5,"limit":9}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::Log {
+                offset: 5,
+                limit: 9,
+                compact: false
+            }
+        );
+        let full = Response::Log {
+            total: 0,
+            offset: 0,
+            rows: vec![],
+            lane_colors: None,
+        };
+        let v = serde_json::to_value(&full).unwrap();
+        assert!(v.get("laneColors").is_none());
+        let compact = Response::Log {
+            total: 0,
+            offset: 0,
+            rows: vec![],
+            lane_colors: Some(vec![Some(2), None]),
+        };
+        let v = serde_json::to_value(&compact).unwrap();
+        assert_eq!(v["laneColors"], serde_json::json!([2, null]));
+        // rows of full answers look exactly as before
+        let row: GraphRow = serde_json::from_str(
+            r#"{"sha":"a","short":"a","parents":[],"summary":"","author":"","email":"",
+                "time":0,"lane":0,"color":0,"down":[],"refs":[]}"#,
+        )
+        .unwrap();
+        assert!(row.bends.is_empty());
+        assert!(serde_json::to_value(&row).unwrap().get("bends").is_none());
+    }
+
+    fn seg(from: u16, to: u16, color: u16) -> Segment {
+        Segment { from, to, color }
+    }
+
+    #[test]
+    fn compact_downs_round_trip_by_hand() {
+        let lane_colors = vec![Some(1), Some(5), None, Some(3), Some(4), Some(2)];
+        let downs = vec![
+            // dot in lane 1; lane 0 passes straight (inferred); lanes 3..=5
+            // shift left by one (one run)
+            vec![
+                seg(0, 0, 1),
+                seg(1, 1, 5),
+                seg(3, 2, 3),
+                seg(4, 3, 4),
+                seg(5, 4, 2),
+            ],
+            // lane 0 straight but recolored, so it stays explicit; a merge
+            // edge leaves the dot; lane 3 forks (two runs of one)
+            vec![
+                seg(0, 0, 6),
+                seg(1, 1, 5),
+                seg(2, 2, 3),
+                seg(3, 3, 4),
+                seg(4, 4, 2),
+                seg(1, 5, 7),
+                seg(3, 6, 4),
+            ],
+            // a root commit in lane 2; lanes 3..=6 shift into it
+            vec![
+                seg(0, 0, 6),
+                seg(1, 1, 5),
+                seg(3, 2, 4),
+                seg(4, 3, 2),
+                seg(5, 4, 7),
+                seg(6, 5, 4),
+            ],
+        ];
+        let lanes = vec![1, 1, 2];
+        let compact = compact_downs(&lane_colors, &lanes, &downs).unwrap();
+        let row = |down: Vec<Segment>, bends: Vec<u16>| CompactDown { down, bends };
+        assert_eq!(
+            compact,
+            vec![
+                row(vec![seg(1, 1, 5)], vec![3, 2, 3]),
+                row(
+                    vec![seg(0, 0, 6), seg(1, 1, 5), seg(1, 5, 7)],
+                    vec![3, 3, 1, 3, 6, 1]
+                ),
+                row(vec![], vec![3, 2, 4]),
+            ]
+        );
+        let rows: Vec<(u16, &[Segment], &[u16])> = lanes
+            .iter()
+            .zip(&compact)
+            .map(|(&l, c)| (l, c.down.as_slice(), c.bends.as_slice()))
+            .collect();
+        assert_eq!(expand_compact_downs(&lane_colors, &rows), downs);
+        // a line stopping outside the dot cannot be encoded
+        assert_eq!(
+            compact_downs(&[Some(1), Some(2)], &[0], &[vec![seg(0, 0, 1)]]),
+            None
+        );
     }
 
     #[test]

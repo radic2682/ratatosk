@@ -208,6 +208,7 @@ fn main() {
                         s.rpc(Request::Log {
                             offset: 0,
                             limit: 5,
+                            compact: false,
                         })
                         .await,
                     );

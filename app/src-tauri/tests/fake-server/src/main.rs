@@ -88,7 +88,7 @@ fn main() {
                     },
                 }))
             }
-            Request::Log { offset, limit } => {
+            Request::Log { offset, limit, .. } => {
                 if repo.is_none() {
                     send(&err(ErrorCode::NoRepo, "no repo open"));
                     continue;
@@ -105,10 +105,16 @@ fn main() {
                         lane: 0,
                         color: 0,
                         down: vec![],
+                        bends: vec![],
                         refs: vec![],
                     })
                     .collect();
-                send(&ok(Response::Log { total: 1, offset, rows }))
+                send(&ok(Response::Log {
+                    total: 1,
+                    offset,
+                    rows,
+                    lane_colors: None,
+                }))
             }
             Request::Status => {
                 send(&ServerMsg::Event { event: Event::WorkTreeChanged { paths: vec!["a.txt".into()] } });

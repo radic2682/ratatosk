@@ -8,6 +8,7 @@
 //!   --exec "ssh -p 2222 user@host ~/.strata/bin/0.1.0/strata serve"
 //!
 //! steps: ping | home | ls:<dir> | open:<path> | refs | log:<offset>:<limit>
+//!        clog:<offset>:<limit> (compact graph encoding)
 //!        find:<sha> | search:<query> | detail:<sha> | detail@<row> | status
 //!        diff:<unstaged|staged>:<path> | fetch | watch:<seconds> | json
 //! ```
@@ -104,8 +105,8 @@ fn main() {
                     } else {
                         let bytes = serde_json::to_vec(&result).map(|v| v.len()).unwrap_or(0);
                         println!(
-                            "{took:>9.1?}  {step} ({} KB): {}",
-                            bytes / 1024,
+                            "{took:>9.1?}  {step} ({:.1} KB): {}",
+                            bytes as f64 / 1024.0,
                             summarize(&result)
                         );
                     }
@@ -142,11 +143,12 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
             remote: None,
             prune: false,
         },
-        "log" => {
+        "log" | "clog" => {
             let (o, l) = rest.split_once(':').unwrap_or((rest, "200"));
             Request::Log {
                 offset: o.parse().ok()?,
                 limit: l.parse().ok()?,
+                compact: head == "clog",
             }
         }
         "find" => Request::FindCommit { sha: rest.into() },
@@ -188,10 +190,16 @@ fn summarize(r: &RpcResult) -> String {
             total,
             offset,
             rows,
+            lane_colors,
         } => {
             let width = rows
                 .iter()
                 .flat_map(|r| r.down.iter().map(|s| s.from.max(s.to)))
+                .chain(
+                    lane_colors
+                        .iter()
+                        .map(|c| (c.len() as u16).saturating_sub(1)),
+                )
                 .max()
                 .unwrap_or(0)
                 + 1;

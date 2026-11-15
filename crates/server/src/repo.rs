@@ -9,8 +9,8 @@ use gix::bstr::ByteSlice;
 use gix::objs::Find as _;
 use gix::ObjectId;
 use strata_protocol::{
-    Branch, ChangeKind, CommitDetail, ErrorCode, FileChange, GraphRow, RefKind, RefLabel, Refs,
-    Remote, RpcError, Stash, Tag,
+    Branch, ChangeKind, CommitDetail, CompactDown, ErrorCode, FileChange, GraphRow, RefKind,
+    RefLabel, Refs, Remote, RpcError, Stash, Tag,
 };
 
 use crate::graph::{self, Layout};
@@ -354,18 +354,55 @@ impl Graph {
         &self.parent_rows[self.parent_start[row] as usize..self.parent_start[row + 1] as usize]
     }
 
-    pub fn page(&self, offset: u32, limit: u32) -> Vec<GraphRow> {
+    /// Rows `offset..offset + limit` (fewer when the JSON would get too big).
+    /// With `compact`, also the page's `laneColors` and rows in the compact
+    /// encoding (see `GraphRow`); `None` means full rows.
+    pub fn page(
+        &self,
+        offset: u32,
+        limit: u32,
+        compact: bool,
+    ) -> (Vec<GraphRow>, Option<Vec<Option<u16>>>) {
         let start = (offset as usize).min(self.rows.len());
         let end = start.saturating_add(limit as usize).min(self.rows.len());
-        let mut downs = self
-            .layout
-            .downs(start, end, |r| self.row_parents(r), |r| self.seeds[r])
-            .into_iter();
+        let parents = |r| self.row_parents(r);
+        let seeds = |r| self.seeds[r];
+        // compact pages also need the row above, for the lines arriving at `start`
+        let from = if compact {
+            start.saturating_sub(1)
+        } else {
+            start
+        };
+        let mut downs = self.layout.downs(from, end, parents, seeds);
+        let above = if from < start {
+            downs.remove(0)
+        } else {
+            Vec::new()
+        };
+        let colors = strata_protocol::arriving_colors(&above);
+        let compacted = if compact {
+            strata_protocol::compact_downs(&colors, &self.layout.lane[start..end], &downs)
+        } else {
+            None
+        };
+        let lane_colors = compacted.is_some().then_some(colors);
+        let mut downs = match compacted {
+            Some(c) => c,
+            None => downs
+                .into_iter()
+                .map(|down| CompactDown {
+                    down,
+                    bends: Vec::new(),
+                })
+                .collect(),
+        }
+        .into_iter();
         let mut size = 0usize;
         let mut rows = Vec::with_capacity(end - start);
         for r in start..end {
             let c = &self.rows[r];
             let sha = c.id.to_string();
+            let CompactDown { down, bends } = downs.next().unwrap_or_default();
             let row = GraphRow {
                 short: sha[..7.min(sha.len())].to_string(),
                 sha,
@@ -376,8 +413,9 @@ impl Graph {
                 time: c.author_time,
                 lane: self.layout.lane[r],
                 color: self.layout.color[r],
-                down: downs.next().unwrap_or_default(),
+                down,
                 refs: self.labels.get(&(r as u32)).cloned().unwrap_or_default(),
+                bends,
             };
             // rough JSON size; a short page is valid (the client pages by row count)
             size += 400
@@ -386,13 +424,14 @@ impl Graph {
                 + row.email.len()
                 + 45 * row.parents.len()
                 + 40 * row.down.len()
+                + 6 * row.bends.len()
                 + row.refs.iter().map(|l| 60 + l.name.len()).sum::<usize>();
             if size > PAGE_BUDGET && !rows.is_empty() {
                 break;
             }
             rows.push(row);
         }
-        rows
+        (rows, lane_colors)
     }
 
     /// Full id, or a unique-enough hex prefix (first match, newest first).

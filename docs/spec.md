@@ -33,6 +33,25 @@ scripts/          build helpers (server musl build runs inside WSL)
   ignoring `.git/objects` churn and gitignored dirs where cheap. Falls back to
   polling `.git/index`/`HEAD`/refs mtimes when inotify watches run out.
 
+### Log pages and the compact graph encoding (protocol)
+
+- `Log { offset, limit, compact? }` → `Log { total, offset, rows: [GraphRow], laneColors? }`.
+  Without `compact` (old clients) the answer is unchanged: every row's `down` lists every segment
+  between its centre and the next row's, lanes passing straight through included. On git.git that
+  is 300–880 KB per 200-row page past the first few thousand rows (up to ~25k segments).
+- With `compact: true` the answer adds `laneColors` (colors of the lines arriving at the first
+  row, by column, `null` = none) and rows leave out what a reader can rebuild: straight
+  pass-throughs, and lines that bend while keeping the color they arrived with, which go into
+  `bends: [from, to, count, …]` runs instead (each run = `count` segments `from+i → to+i`). What
+  stays in `down` is the dot's own edges (and anything the rules would not rebuild exactly). The
+  exact decoding rule is the `GraphRow` doc comment in `crates/protocol`; `expand_compact_downs`
+  is the reference decoder, and tests expand every page of a random-graph corpus and of a
+  1200-row checkpointed graph back to the full form. No `laneColors` in the answer means full rows.
+- Measured on git.git (86k commits, 200-row pages, `drive` example in WSL): row 0 131 → 68 KB,
+  row 10k 318 → 69 KB, row 40k 674 → 75 KB, row 70k 314 → 68 KB; worst of 87 pages sampled every
+  1000 rows 77 KB (full: 883 KB). Server time per page 4–10 ms → 1–2 ms. What is left is mostly
+  commit fields (ids, parents, summary, author), not the graph.
+
 ### Interactive rebase (protocol)
 
 - `RebasePlan { onto }` → `RebasePlan { ontoSha, headSha, branch, commits: [PlanCommit { sha, short,

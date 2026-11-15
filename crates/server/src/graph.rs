@@ -616,6 +616,78 @@ mod tests {
             .is_empty());
     }
 
+    /// Pages of `l` in the compact encoding expand back to the full `down`
+    /// exactly. Returns (full segments, compact segments + bend runs) over all
+    /// pages.
+    fn check_compact(
+        l: &Laid,
+        starts: impl IntoIterator<Item = usize>,
+        len: usize,
+    ) -> (usize, usize) {
+        use strata_protocol::{arriving_colors, compact_downs, expand_compact_downs};
+        let (mut full_n, mut compact_n) = (0, 0);
+        for start in starts {
+            let end = (start + len).min(l.len());
+            let colors = match start {
+                0 => Vec::new(),
+                s => arriving_colors(&l.downs[s - 1]),
+            };
+            let full = &l.downs[start..end];
+            let compact = compact_downs(&colors, &l.lane[start..end], full)
+                .unwrap_or_else(|| panic!("page at {start} cannot be encoded"));
+            for (i, row) in compact.iter().enumerate() {
+                // with this layout only the dot's own edges stay in `down`:
+                // every other line keeps the color it arrived with
+                for s in &row.down {
+                    assert_eq!(s.from, l.lane[start + i], "row {}: {s:?} kept", start + i);
+                }
+                assert_eq!(row.bends.len() % 3, 0);
+            }
+            let rows: Vec<(u16, &[Segment], &[u16])> = l.lane[start..end]
+                .iter()
+                .zip(&compact)
+                .map(|(&lane, c)| (lane, c.down.as_slice(), c.bends.as_slice()))
+                .collect();
+            assert_eq!(
+                expand_compact_downs(&colors, &rows),
+                full,
+                "page at {start}"
+            );
+            full_n += full.iter().map(Vec::len).sum::<usize>();
+            compact_n += compact
+                .iter()
+                .map(|c| c.down.len() + c.bends.len() / 3)
+                .sum::<usize>();
+        }
+        (full_n, compact_n)
+    }
+
+    #[test]
+    fn compact_pages_expand_to_full_downs() {
+        let mut rnd = xorshift(0x1234_5678_9abc_def1);
+        let rows = random_rows(1200, &mut rnd);
+        let full = laid(&rows, |r| r as u64 * 31);
+        // every start, short pages; and the checkpoint-crossing pages
+        let (f, c) = check_compact(&full, 0..rows.len(), 7);
+        assert!(c < f, "compact form is smaller ({c} of {f} segments)");
+        check_compact(&full, [0, 1, 127, 128, 129, 600, 1100, 1199, 1200], 200);
+        // the server's page path replays from checkpoints; same answer
+        for start in [1usize, 300, 1000] {
+            let replayed =
+                full.layout
+                    .downs(start - 1, start + 200, |r| &rows[r], |r| r as u64 * 31);
+            assert_eq!(replayed, full.downs[start - 1..(start + 200).min(1200)]);
+        }
+
+        let mut rnd = xorshift(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..400 {
+            let n = 2 + rnd(80) as usize;
+            let rows = random_rows(n, &mut rnd);
+            let l = laid(&rows, |r| r as u64);
+            check_compact(&l, 0..n, 1 + rnd(n as u64) as usize);
+        }
+    }
+
     /// Builds rows from a list of (name, parent names) already in display
     /// order, lays them out, and checks the drawing invariants.
     fn lay(spec: &[(&str, &[&str])]) -> (Laid, Vec<Vec<u32>>) {
