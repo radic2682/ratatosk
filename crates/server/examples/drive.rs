@@ -10,6 +10,7 @@
 //! steps: ping | home | ls:<dir> | open:<path> | refs | log:<offset>:<limit>
 //!        clog:<offset>:<limit> (compact graph encoding)
 //!        find:<sha> | search:<query> | detail:<sha> | detail@<row> | status
+//!        order:<topo|commitDate|authorDate> (graph row order)
 //!        diff:<unstaged|staged>:<path> | fetch | worktrees | flow | watch:<seconds>
 //!        json
 //! ```
@@ -161,6 +162,9 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
             limit: 100,
         },
         "detail" => Request::CommitDetail { sha: rest.into() },
+        "order" => Request::SetGraphOrder {
+            order: serde_json::from_value(serde_json::Value::String(rest.into())).ok()?,
+        },
         "diff" => {
             let (t, p) = rest.split_once(':')?;
             let target = if t == "staged" {

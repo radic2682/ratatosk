@@ -125,7 +125,7 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_open() { S_x "$1"; S_cd "$S_P"; S_pt g rev-parse --is-bare-repository; S_pt g rev-parse --absolute-git-dir; S_pt S_cdir; S_pt g rev-parse --show-toplevel; S_pt S_cnt; }"#,
     r#"S_o_snap() { S_cd "$1"; S_snap; }"#,
     r#"S_o_poll() { S_cd "$1"; S_snap; S_pt g status --porcelain=v2 -z --untracked-files=all; S_pt g diff --numstat -z --no-ext-diff --no-renames; S_pt S_ick; }"#,
-    r#"S_o_revlist() { S_cd "$1"; g rev-list --parents --timestamp --stdin; }"#,
+    r#"S_o_revlist() { S_cd "$1"; case $2 in a) g rev-list --parents --author-date-order "--format=%at %ct" --stdin;; d) g rev-list --parents --timestamp --date-order --stdin;; *) g rev-list --parents --timestamp --stdin;; esac; }"#,
     r#"S_o_show() { S_cd "$1"; g log --no-walk=unsorted --stdin "--format=%x1e%H%x00%an%x00%ae%x00%at%x00%s"; }"#,
     r#"S_o_meta() { S_cd "$1"; g log --stdin "--format=%x1e%H%x00%an%x00%ae%x00%s"; }"#,
     r#"S_o_detail() { S_cd "$1"; S_pt g show -s "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%B" "$2" --; S_pt S_dtree "$2"; }"#,

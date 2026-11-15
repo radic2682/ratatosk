@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use strata_graph_core as graph;
-use strata_protocol::{Branch, CompactDown, GraphRow, RefKind, RefLabel, Refs, Remote, Stash, Tag};
+use strata_protocol::{
+    Branch, CompactDown, GraphOrder, GraphRow, RefKind, RefLabel, Refs, Remote, Stash, Tag,
+};
 
 use super::wire::Part;
 
@@ -129,11 +131,13 @@ fn short_name(full: &str) -> &str {
         .unwrap_or(full)
 }
 
-/// Which branch tips the graph is built from (for the session only).
+/// Which branch tips the graph is built from, and in what row order (for
+/// the session only).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GraphFilter {
     pub hidden: Vec<String>,
     pub solo: Vec<String>,
+    pub order: GraphOrder,
 }
 
 impl GraphFilter {
@@ -232,26 +236,38 @@ pub struct Graph {
     pub filter: GraphFilter,
 }
 
-/// One `rev-list --parents --timestamp` line: (commit time, id, parent ids).
-fn parse_revlist(data: &[u8]) -> Vec<(i64, String, Vec<String>)> {
+/// One commit of `rev-list`: (commit time, id, parent ids, author time).
+type RevCommit = (i64, String, Vec<String>, i64);
+
+/// `rev-list --parents --timestamp` lines (`<commit time> <id> <parents>`;
+/// author time unknown, so the commit time stands in), or with
+/// `--format=%at %ct` record pairs (`commit <id> <parents>`, `<author time>
+/// <commit time>`).
+fn parse_revlist(data: &[u8]) -> Vec<RevCommit> {
+    let ids = |f: std::str::SplitWhitespace| -> Vec<String> {
+        f.filter(|p| is_hex_id(p))
+            .map(|p| p.to_ascii_lowercase())
+            .collect()
+    };
     let mut out = Vec::new();
+    let mut header: Option<(String, Vec<String>)> = None;
     for line in data.split(|&b| b == b'\n') {
         let line = lossy(line);
         let mut f = line.split_whitespace();
-        let (Some(t), Some(sha)) = (f.next(), f.next()) else {
+        let (Some(a), Some(b)) = (f.next(), f.next()) else {
             continue;
         };
-        let Ok(t) = t.parse::<i64>() else { continue };
-        if !is_hex_id(sha) {
+        if a == "commit" {
+            header = is_hex_id(b).then(|| (b.to_ascii_lowercase(), ids(f)));
             continue;
         }
-        out.push((
-            t,
-            sha.to_ascii_lowercase(),
-            f.filter(|p| is_hex_id(p))
-                .map(|p| p.to_ascii_lowercase())
-                .collect(),
-        ));
+        let Ok(t) = a.parse::<i64>() else { continue };
+        if let Some((sha, parents)) = header.take() {
+            let ct = b.parse::<i64>().unwrap_or(t);
+            out.push((ct, sha, parents, t));
+        } else if is_hex_id(b) {
+            out.push((t, b.to_ascii_lowercase(), ids(f), t));
+        }
     }
     out
 }
@@ -262,12 +278,12 @@ impl Graph {
     pub fn build(snap: Snapshot, filter: GraphFilter, revlist: &[u8]) -> Graph {
         let commits = parse_revlist(revlist);
         let mut slot_of: HashMap<&str, u32> = HashMap::with_capacity(commits.len());
-        for (i, (_, sha, _)) in commits.iter().enumerate() {
+        for (i, (_, sha, _, _)) in commits.iter().enumerate() {
             slot_of.entry(sha.as_str()).or_insert(i as u32);
         }
         let parents: Vec<Vec<u32>> = commits
             .iter()
-            .map(|(_, _, ps)| {
+            .map(|(_, _, ps, _)| {
                 let mut v: Vec<u32> = Vec::with_capacity(ps.len());
                 for p in ps {
                     if let Some(&s) = slot_of.get(p.as_str()) {
@@ -277,7 +293,7 @@ impl Graph {
                 v
             })
             .collect();
-        let time: Vec<i64> = commits.iter().map(|c| c.0).collect();
+        let time: Vec<i64> = commits.iter().map(|c| c.3).collect();
         let nodes: Vec<u32> = (0..commits.len() as u32)
             .filter(|&i| slot_of.get(commits[i as usize].1.as_str()) == Some(&i))
             .collect();
@@ -285,7 +301,7 @@ impl Graph {
             .head_id
             .as_deref()
             .and_then(|h| slot_of.get(h).copied());
-        let order = graph::topo_order(&nodes, &parents, &time, head_slot);
+        let order = graph::order_commits(filter.order, &nodes, &parents, &time, head_slot);
 
         let mut row_of_slot = vec![u32::MAX; commits.len()];
         for (r, &s) in order.iter().enumerate() {
@@ -734,8 +750,43 @@ mod tests {
         let solo = GraphFilter {
             hidden: vec![],
             solo: vec!["topic".into()],
+            ..Default::default()
         };
         assert_eq!(tips(&s, &solo), vec![A, B]);
+    }
+
+    #[test]
+    fn revlist_with_author_dates_orders_by_them() {
+        // A merges B and C (both children of nothing here); by commit time B
+        // comes first, by author time C
+        let plain = format!("30 {A} {B} {C}\n20 {B}\n10 {C}\n");
+        let commits = parse_revlist(plain.as_bytes());
+        assert_eq!(
+            commits[0],
+            (30, A.to_string(), vec![B.into(), C.into()], 30)
+        );
+        let with_author = format!("commit {A} {B} {C}\n7 30\ncommit {B}\n1 20\ncommit {C}\n5 10\n");
+        let commits = parse_revlist(with_author.as_bytes());
+        assert_eq!(commits.len(), 3);
+        assert_eq!(commits[1], (20, B.to_string(), vec![], 1));
+        let by = |order, data: &str| {
+            let filter = GraphFilter {
+                order,
+                ..Default::default()
+            };
+            Graph::build(snapshot(), filter, data.as_bytes()).shas
+        };
+        assert_eq!(by(GraphOrder::CommitDate, &plain), vec![A, B, C]);
+        assert_eq!(by(GraphOrder::AuthorDate, &with_author), vec![A, C, B]);
+        let g = Graph::build(
+            snapshot(),
+            GraphFilter {
+                order: GraphOrder::AuthorDate,
+                ..Default::default()
+            },
+            with_author.as_bytes(),
+        );
+        assert_eq!(g.commit_time, vec![30, 10, 20], "commit times kept");
     }
 
     #[test]

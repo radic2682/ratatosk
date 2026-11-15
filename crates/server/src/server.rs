@@ -144,6 +144,7 @@ impl OpenRepo {
             bare: self.loc.bare,
             submodules: submodule::list(&self.loc.root, self.loc.bare),
             lfs: lfs::info(&self.loc.root, &self.loc.common_dir, self.loc.bare),
+            order: g.filter.order,
             watch_mode: self
                 .watch
                 .lock()
@@ -283,7 +284,17 @@ impl Server {
             }),
             R::SetGraphFilter { hidden, solo } => {
                 let r = self.repo()?;
-                *r.filter.lock().unwrap() = GraphFilter { hidden, solo };
+                {
+                    let mut f = r.filter.lock().unwrap();
+                    f.hidden = hidden;
+                    f.solo = solo;
+                }
+                r.refresh(true)?;
+                Ok(Response::Done { summary: None })
+            }
+            R::SetGraphOrder { order } => {
+                let r = self.repo()?;
+                r.filter.lock().unwrap().order = order;
                 r.refresh(true)?;
                 Ok(Response::Done { summary: None })
             }

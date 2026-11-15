@@ -3,8 +3,9 @@
 //! tested without a repository.
 
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
-use strata_protocol::Segment;
+use strata_protocol::{GraphOrder, Segment};
 
 /// Number of palette entries the app knows about (`color` is always `< PALETTE`).
 pub const PALETTE: u16 = 8;
@@ -63,6 +64,85 @@ pub fn topo_order(
             *slot -= 1;
             if *slot == 0 {
                 stack.push(p);
+            }
+        }
+    }
+    debug_assert_eq!(out.len(), nodes.len(), "commit graph has a cycle");
+    out
+}
+
+/// Orders `nodes` for `order`: [`topo_order`] for [`GraphOrder::Topo`],
+/// [`date_order`] for the date orders. `time` is the key the order sorts by:
+/// author time for [`GraphOrder::AuthorDate`], commit time otherwise (topo
+/// order uses it for its tips only). Same index rules as [`topo_order`].
+pub fn order_commits(
+    order: GraphOrder,
+    nodes: &[u32],
+    parents: &[impl AsRef<[u32]>],
+    time: &[i64],
+    prefer: Option<u32>,
+) -> Vec<u32> {
+    match order {
+        GraphOrder::Topo => topo_order(nodes, parents, time, prefer),
+        GraphOrder::CommitDate | GraphOrder::AuthorDate => date_order(nodes, parents, time, prefer),
+    }
+}
+
+/// Orders `nodes` newest `time` first while still emitting every commit
+/// before all of its parents (like `git log --date-order`, or
+/// `--author-date-order` when `time` holds author times): of the commits whose
+/// children are all out, the newest comes next. Branches interleave by date,
+/// so lines stay open longer and the graph gets wider than [`topo_order`].
+/// Ties go to `prefer` (HEAD), then to the commit that became ready first, as
+/// git's priority queue does. Same index rules as [`topo_order`].
+pub fn date_order(
+    nodes: &[u32],
+    parents: &[impl AsRef<[u32]>],
+    time: &[i64],
+    prefer: Option<u32>,
+) -> Vec<u32> {
+    const ABSENT: u32 = u32::MAX;
+    let n = parents.len();
+    let mut pending = vec![ABSENT; n];
+    for &c in nodes {
+        pending[c as usize] = 0;
+    }
+    for &c in nodes {
+        for &p in parents[c as usize].as_ref() {
+            if pending[p as usize] != ABSENT {
+                pending[p as usize] += 1;
+            }
+        }
+    }
+    let mut tips: Vec<u32> = nodes
+        .iter()
+        .copied()
+        .filter(|&c| pending[c as usize] == 0)
+        .collect();
+    // newest first (HEAD first within a second); ties among tips keep this
+    // order through the queue's insertion sequence
+    tips.sort_by_key(|&c| (Reverse(time[c as usize]), Some(c) != prefer, c));
+    // max-heap on (time, preferred, earliest insertion)
+    let mut ready: BinaryHeap<(i64, bool, Reverse<u64>, u32)> = BinaryHeap::new();
+    let mut seq: u64 = 0;
+    let mut push = |ready: &mut BinaryHeap<_>, c: u32| {
+        ready.push((time[c as usize], Some(c) == prefer, Reverse(seq), c));
+        seq += 1;
+    };
+    for c in tips {
+        push(&mut ready, c);
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    while let Some((_, _, _, c)) = ready.pop() {
+        out.push(c);
+        for &p in parents[c as usize].as_ref() {
+            let slot = &mut pending[p as usize];
+            if *slot == ABSENT {
+                continue;
+            }
+            *slot -= 1;
+            if *slot == 0 {
+                push(&mut ready, p);
             }
         }
     }
@@ -549,8 +629,59 @@ mod tests {
         }
     }
 
+    const ORDERS: [GraphOrder; 3] = [
+        GraphOrder::Topo,
+        GraphOrder::CommitDate,
+        GraphOrder::AuthorDate,
+    ];
+
     /// Random DAG with `n` nodes, returned as row parents in topological order.
     fn random_rows(n: usize, rnd: &mut impl FnMut(u64) -> u64) -> Vec<Vec<u32>> {
+        random_rows_in(GraphOrder::Topo, n, rnd)
+    }
+
+    /// Random DAG with `n` nodes and random times, returned as row parents
+    /// in `order`. Date orders get either times unrelated to the history or
+    /// times that mostly fall from child to parent with some clock skew (as
+    /// in real history, where author dates are older than commit dates).
+    fn random_rows_in(
+        order: GraphOrder,
+        n: usize,
+        rnd: &mut impl FnMut(u64) -> u64,
+    ) -> Vec<Vec<u32>> {
+        let (parents, order) = random_dag_order(order, n, rnd);
+        let mut row_of = vec![0u32; n];
+        for (r, &c) in order.iter().enumerate() {
+            row_of[c as usize] = r as u32;
+        }
+        order
+            .iter()
+            .map(|&c| {
+                parents[c as usize]
+                    .iter()
+                    .map(|&p| row_of[p as usize])
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// (parents by node, node order), with node `i`'s parents all `> i`.
+    fn random_dag_order(
+        order: GraphOrder,
+        n: usize,
+        rnd: &mut impl FnMut(u64) -> u64,
+    ) -> (Vec<Vec<u32>>, Vec<u32>) {
+        let (parents, time) = random_dag(order, n, rnd);
+        let nodes: Vec<u32> = (0..n as u32).collect();
+        let out = order_commits(order, &nodes, &parents, &time, None);
+        (parents, out)
+    }
+
+    fn random_dag(
+        order: GraphOrder,
+        n: usize,
+        rnd: &mut impl FnMut(u64) -> u64,
+    ) -> (Vec<Vec<u32>>, Vec<i64>) {
         let mut parents: Vec<Vec<u32>> = vec![Vec::new(); n];
         for (i, ps) in parents.iter_mut().enumerate() {
             if i + 1 >= n || rnd(10) == 0 {
@@ -575,21 +706,14 @@ mod tests {
             }
         }
         let time: Vec<i64> = (0..n).map(|_| rnd(1000) as i64).collect();
-        let nodes: Vec<u32> = (0..n as u32).collect();
-        let order = topo_order(&nodes, &parents, &time, None);
-        let mut row_of = vec![0u32; n];
-        for (r, &c) in order.iter().enumerate() {
-            row_of[c as usize] = r as u32;
-        }
-        order
-            .iter()
-            .map(|&c| {
-                parents[c as usize]
-                    .iter()
-                    .map(|&p| row_of[p as usize])
-                    .collect()
-            })
-            .collect()
+        let time = match order {
+            GraphOrder::Topo => time,
+            _ if rnd(2) == 0 => time,
+            _ => (0..n)
+                .map(|i| (n - i) as i64 * 10 + rnd(60) as i64 - 30)
+                .collect(),
+        };
+        (parents, time)
     }
 
     fn xorshift(mut state: u64) -> impl FnMut(u64) -> u64 {
@@ -983,6 +1107,131 @@ mod tests {
             let l = laid(&rows, |r| r as u64);
             check(&l, &rows);
         }
+    }
+
+    #[test]
+    fn every_order_holds_invariants_and_encodes_compactly() {
+        for (k, order) in ORDERS.into_iter().enumerate() {
+            let mut rnd = xorshift(0x9e37_79b9_7f4a_7c15 ^ (k as u64 + 1) << 40);
+            for _ in 0..400 {
+                let n = 2 + rnd(80) as usize;
+                let rows = random_rows_in(order, n, &mut rnd);
+                for (r, ps) in rows.iter().enumerate() {
+                    assert!(
+                        ps.iter().all(|&p| p as usize > r),
+                        "{order:?}: parent above"
+                    );
+                }
+                let l = laid(&rows, |r| r as u64);
+                check(&l, &rows);
+                check_compact(&l, 0..n, 1 + rnd(n as u64) as usize);
+            }
+            // a long graph: pages replayed from checkpoints, compact pages
+            let rows = random_rows_in(order, 1500, &mut rnd);
+            let full = laid(&rows, |r| r as u64 * 31);
+            check(&full, &rows);
+            for start in [0usize, 1, 127, 128, 129, 700, 1400] {
+                let page = full
+                    .layout
+                    .downs(start, start + 200, |r| &rows[r], |r| r as u64 * 31);
+                let end = (start + 200).min(rows.len());
+                assert_eq!(
+                    page,
+                    full.downs[start..end].to_vec(),
+                    "{order:?} page {start}"
+                );
+            }
+            let (f, c) = check_compact(&full, (0..rows.len()).step_by(50), 200);
+            assert!(c < f, "{order:?}: compact form is smaller ({c} of {f})");
+        }
+    }
+
+    #[test]
+    fn date_order_is_newest_ready_commit_first() {
+        // checked against the definition: every step takes the newest commit
+        // whose children are all out (ties: the one that became ready first)
+        let mut rnd = xorshift(0x2545_f491_4f6c_dd1d);
+        for _ in 0..300 {
+            let n = 1 + rnd(60) as usize;
+            let (parents, time) = random_dag(GraphOrder::CommitDate, n, &mut rnd);
+            let nodes: Vec<u32> = (0..n as u32).rev().collect();
+            let out = date_order(&nodes, &parents, &time, None);
+            assert_eq!(out.len(), n);
+            let mut emitted = vec![false; n];
+            let children_left = |emitted: &[bool], c: usize| {
+                (0..n).any(|x| !emitted[x] && parents[x].contains(&(c as u32)))
+            };
+            let mut ready_since: Vec<Option<usize>> = (0..n)
+                .map(|c| (!children_left(&emitted, c)).then_some(0))
+                .collect();
+            for (step, &c) in out.iter().enumerate() {
+                let c = c as usize;
+                assert!(!children_left(&emitted, c), "child after parent");
+                for x in 0..n {
+                    if emitted[x] || ready_since[x].is_none() {
+                        continue;
+                    }
+                    assert!(time[x] <= time[c], "step {step}: {x} is newer than {c}");
+                    if time[x] == time[c] {
+                        assert!(
+                            ready_since[x] >= ready_since[c],
+                            "step {step}: {x} was ready before {c}"
+                        );
+                    }
+                }
+                emitted[c] = true;
+                for x in 0..n {
+                    if !emitted[x] && ready_since[x].is_none() && !children_left(&emitted, x) {
+                        ready_since[x] = Some(step + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn date_order_interleaves_branches_by_date() {
+        // same history as the topo test: by date the topic interleaves with main
+        let (m3, t2, m2, t1, m1) = (0u32, 1, 2, 3, 4);
+        let parents = vec![vec![m2, t2], vec![t1], vec![m1], vec![m1], vec![]];
+        let nodes = [0, 1, 2, 3, 4];
+        let time = vec![10, 9, 8, 7, 1];
+        assert_eq!(
+            date_order(&nodes, &parents, &time, None),
+            vec![m3, t2, m2, t1, m1]
+        );
+        assert_eq!(
+            order_commits(GraphOrder::Topo, &nodes, &parents, &time, None),
+            vec![m3, t2, t1, m2, m1]
+        );
+        // author dates can say otherwise; children still come first
+        let author = vec![10, 2, 8, 3, 1];
+        assert_eq!(
+            order_commits(GraphOrder::AuthorDate, &nodes, &parents, &author, None),
+            vec![m3, m2, t2, t1, m1]
+        );
+        // a parent newer than its child (clock skew) still waits for it
+        let (child, parent) = (0u32, 1);
+        let parents = vec![vec![parent], vec![]];
+        assert_eq!(
+            date_order(&[parent, child], &parents, &[5, 50], None),
+            vec![child, parent]
+        );
+        // ties: HEAD first among tips, then whoever became ready first
+        let (a, b, base) = (0u32, 1, 2);
+        let parents = vec![vec![base], vec![base], vec![]];
+        let time = vec![5, 5, 1];
+        assert_eq!(
+            date_order(&[0, 1, 2], &parents, &time, Some(b)),
+            vec![b, a, base]
+        );
+        assert_eq!(
+            date_order(&[0, 1, 2], &parents, &time, None),
+            vec![a, b, base]
+        );
+        // parents outside the set are ignored
+        let parents = vec![vec![1u32, 2], vec![], vec![]];
+        assert_eq!(date_order(&[0, 2], &parents, &[3, 0, 1], None), vec![0, 2]);
     }
 
     #[test]

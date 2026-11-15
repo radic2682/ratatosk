@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use strata_protocol::{
     read_frame, write_frame, ClientMsg, CommitDetail, ConflictSide, DiffTarget, DirEntry,
-    ErrorCode, Event, FileDiff, OperationAction, PullMode, RepoInfo, Request, ResetMode, Response,
-    RpcError, RpcResult, ServerMsg, Status, PROTOCOL_VERSION,
+    ErrorCode, Event, FileDiff, GraphOrder, OperationAction, PullMode, RepoInfo, Request,
+    ResetMode, Response, RpcError, RpcResult, ServerMsg, Status, PROTOCOL_VERSION,
 };
 
 use super::conn::{Control, Loop};
@@ -380,6 +380,7 @@ fn is_read(req: &Request) -> bool {
             | Q::CommitTemplate
             | Q::UndoInfo
             | Q::SetGraphFilter { .. }
+            | Q::SetGraphOrder { .. }
     )
 }
 
@@ -599,8 +600,24 @@ impl Engine {
                 })
             }
             Q::SetGraphFilter { hidden, solo } => {
-                let snap = self.repo()?.graph.snap.clone();
-                self.rebuild(snap, Some(GraphFilter { hidden, solo }))?;
+                let g = &self.repo()?.graph;
+                let (snap, order) = (g.snap.clone(), g.filter.order);
+                let filter = GraphFilter {
+                    hidden,
+                    solo,
+                    order,
+                };
+                self.rebuild(snap, Some(filter))?;
+                done(None)
+            }
+            Q::SetGraphOrder { order } => {
+                let g = &self.repo()?.graph;
+                let snap = g.snap.clone();
+                let filter = GraphFilter {
+                    order,
+                    ..g.filter.clone()
+                };
+                self.rebuild(snap, Some(filter))?;
                 done(None)
             }
             Q::Clone { url, dir } => self.clone_repo(id, &url, &dir),
@@ -1094,6 +1111,7 @@ impl Engine {
                 bare,
                 submodules: vec![],
                 lfs: None,
+                order: r.graph.filter.order,
             },
         })
     }
@@ -1110,7 +1128,12 @@ impl Engine {
         let out = if tips.is_empty() {
             Vec::new()
         } else {
-            let r = self.call("revlist", &[root], payload.as_bytes())?;
+            let order = match filter.order {
+                GraphOrder::Topo => "t",
+                GraphOrder::CommitDate => "d",
+                GraphOrder::AuthorDate => "a",
+            };
+            let r = self.call("revlist", &[root, order], payload.as_bytes())?;
             if !r.ok() {
                 log::warn!("agentless: rev-list failed: {}", r.message());
             }

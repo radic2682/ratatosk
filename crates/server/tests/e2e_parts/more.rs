@@ -983,6 +983,88 @@ fn pull_modes() {
 }
 
 #[test]
+fn graph_order_by_commit_and_author_date() {
+    let env = Env::new();
+    let r = env.base.join("dates");
+    std::fs::create_dir_all(&r).unwrap();
+    env.git(&r, &["init", "-q"]);
+    // runs git with fixed author and committer dates (seconds)
+    let at = |args: &[&str], author: i64, committer: i64| {
+        let mut c = Command::new("git");
+        env.git_env(&mut c);
+        let out = c
+            .current_dir(&r)
+            .env("GIT_AUTHOR_DATE", format!("@{author} +0000"))
+            .env("GIT_COMMITTER_DATE", format!("@{committer} +0000"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    let commit = |msg: &str, author: i64, committer: i64| {
+        env.write(&r.join(format!("{msg}.txt")), msg);
+        env.git(&r, &["add", "."]);
+        at(&["commit", "-q", "-m", msg], author, committer);
+    };
+    commit("base", 1000, 1000);
+    env.git(&r, &["checkout", "-q", "-b", "topic"]);
+    // rebased onto newer commit dates; authored long ago
+    commit("t1", 1500, 3000);
+    commit("t2", 1600, 3500);
+    env.git(&r, &["checkout", "-q", "main"]);
+    commit("m1", 2000, 2000);
+    commit("m2", 3200, 3200);
+    at(&["merge", "-q", "--no-ff", "-m", "merge", "topic"], 4000, 4000);
+
+    let mut c = env.serve(&[]);
+    let info = c.open(&r);
+    assert_eq!(info.order, GraphOrder::Topo);
+    let summaries = |c: &mut Client| -> Vec<String> {
+        c.log().into_iter().map(|row| row.summary).collect()
+    };
+    let git_order = |flag: &str| -> Vec<String> {
+        env.git(&r, &["log", flag, "--format=%s", "--all"])
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    // topo: the merged branch right under its merge
+    assert_eq!(summaries(&mut c), ["merge", "t2", "t1", "m2", "m1", "base"]);
+
+    c.done(Request::SetGraphOrder {
+        order: GraphOrder::CommitDate,
+    });
+    c.event("RefsChanged after order", |e| {
+        matches!(e, Event::RefsChanged { total: 6 })
+    });
+    let by_commit = summaries(&mut c);
+    assert_eq!(by_commit, ["merge", "t2", "m2", "t1", "m1", "base"]);
+    assert_eq!(by_commit, git_order("--date-order"));
+
+    c.done(Request::SetGraphOrder {
+        order: GraphOrder::AuthorDate,
+    });
+    let by_author = summaries(&mut c);
+    assert_eq!(by_author, ["merge", "m2", "m1", "t2", "t1", "base"]);
+    assert_eq!(by_author, git_order("--author-date-order"));
+
+    // the filter keeps the order, and the order survives ref changes
+    c.done(Request::SetGraphFilter {
+        hidden: vec!["topic".into()],
+        solo: vec![],
+    });
+    assert_eq!(summaries(&mut c), by_author);
+    commit("m3", 900, 5000);
+    c.event("RefsChanged after commit", |e| {
+        matches!(e, Event::RefsChanged { total: 7 })
+    });
+    assert_eq!(summaries(&mut c)[0], "m3", "children still come first");
+
+    // a new open starts in topo order again (the order is per open repo)
+    assert_eq!(c.open(&r).order, GraphOrder::Topo);
+}
+
+#[test]
 fn graph_filter_scan_clone_init() {
     let env = Env::new();
     let r = sample_repo(&env);

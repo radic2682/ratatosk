@@ -54,6 +54,29 @@ scripts/          build helpers (server musl build runs inside WSL)
   1000 rows 77 KB (full: 883 KB). Server time per page 4–10 ms → 1–2 ms. What is left is mostly
   commit fields (ids, parents, summary, author), not the graph.
 
+### Graph row order (protocol)
+
+- `SetGraphOrder { order }` with `order` = `"topo"` (default), `"commitDate"` or `"authorDate"`
+  → `Done`; the server rebuilds the graph and sends `RefsChanged`. Like `SetGraphFilter` it holds
+  for the open repository until it is closed or another one is opened (a new `OpenRepo` starts in
+  topo order); the filter and the order are independent, and both survive ref changes.
+  `RepoInfo.order` reports the active one (older servers omit it: topo).
+- Every order lists a commit above all of its parents. `topo` keeps branches together (a
+  branch's first-parent run is unbroken, a merged branch sits right under its merge; tips newest
+  commit date first). `commitDate`/`authorDate` take, of the commits whose children are all
+  listed, the newest by committer/author date next, as `git log --date-order` /
+  `--author-date-order` (ties: HEAD among tips, then the commit that became ready first, as
+  git's queue does). On git.git the first 5000 rows match `git log` exactly in both date orders.
+  Lane layout rules, invariants and the compact encoding are the same for all three
+  (`order_commits` in `crates/graph-core`; the tests fuzz invariants and compact round trips in
+  every order). Agentless runs `rev-list --date-order`, or `--author-date-order` with
+  `--format=%at %ct` for author times, and lays out with the same call.
+- Measured on git.git (86k commits, 200-row compact pages every 1000 rows, release build in
+  WSL): widest row topo 157 lanes, commit date 189, author date 192; compact pages average
+  69.5 / 72.6 / 71.9 KB, worst 77 / 86 / 81 KB. Full (non-compact) pages grow more near the
+  top, where date order keeps many branches open: row 0 131 → 460 / 492 KB, row 40k 674 → 782 /
+  829 KB. Rebuild on switching about 50 ms (commits already decoded).
+
 ### Interactive rebase (protocol)
 
 - `RebasePlan { onto }` → `RebasePlan { ontoSha, headSha, branch, commits: [PlanCommit { sha, short,

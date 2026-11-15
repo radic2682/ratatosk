@@ -360,6 +360,12 @@ pub enum Request {
         hidden: Vec<String>,
         solo: Vec<String>,
     },
+    /// Row order of the graph for the open repository (for the session, like
+    /// the filter; `RepoInfo.order` says which is active). The server rebuilds
+    /// and sends RefsChanged.
+    SetGraphOrder {
+        order: GraphOrder,
+    },
     /// Finds git repos under `path`, at most `depth` levels down.
     ScanRepos {
         path: String,
@@ -765,6 +771,21 @@ pub enum DiffTarget {
     Range { from: String, to: Option<String> },
 }
 
+/// Row order of the commit graph. Every order lists a commit above all of
+/// its parents; they differ in what comes next among the rest.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphOrder {
+    /// Branches kept together: a branch's line runs unbroken and a merged
+    /// branch comes right under its merge (`git log --topo-order`).
+    #[default]
+    Topo,
+    /// Newest committer date first (`git log --date-order`).
+    CommitDate,
+    /// Newest author date first (`git log --author-date-order`).
+    AuthorDate,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum PullMode {
@@ -967,6 +988,9 @@ pub struct RepoInfo {
     /// file, or an LFS object store); None otherwise.
     #[serde(default)]
     pub lfs: Option<LfsInfo>,
+    /// Active graph row order (`SetGraphOrder`); older servers omit it (topo).
+    #[serde(default)]
+    pub order: GraphOrder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1787,6 +1811,29 @@ mod tests {
         )
         .unwrap();
         assert!(info.submodules.is_empty() && info.lfs.is_none());
+        assert_eq!(info.order, GraphOrder::Topo, "older servers mean topo");
+        let v = serde_json::to_value(RepoInfo {
+            order: GraphOrder::AuthorDate,
+            ..info
+        })
+        .unwrap();
+        assert_eq!(v["order"], "authorDate");
+        let v = serde_json::to_value(Request::SetGraphOrder {
+            order: GraphOrder::CommitDate,
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"type": "setGraphOrder", "order": "commitDate"})
+        );
+        let q: Request =
+            serde_json::from_str(r#"{"type":"setGraphOrder","order":"topo"}"#).unwrap();
+        assert_eq!(
+            q,
+            Request::SetGraphOrder {
+                order: GraphOrder::Topo
+            }
+        );
         let v = serde_json::to_value(SignatureInfo {
             status: SignatureStatus::UnknownKey,
             signer: None,

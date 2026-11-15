@@ -9,8 +9,8 @@ use gix::bstr::ByteSlice;
 use gix::objs::Find as _;
 use gix::ObjectId;
 use strata_protocol::{
-    Branch, ChangeKind, CommitDetail, CompactDown, ErrorCode, FileChange, GraphRow, RefKind,
-    RefLabel, Refs, Remote, RpcError, Stash, Tag,
+    Branch, ChangeKind, CommitDetail, CompactDown, ErrorCode, FileChange, GraphOrder, GraphRow,
+    RefKind, RefLabel, Refs, Remote, RpcError, Stash, Tag,
 };
 
 use crate::graph::{self, Layout};
@@ -297,13 +297,16 @@ fn short_name(full: &str) -> &str {
 
 // ───────────────────────── graph ─────────────────────────
 
-/// Which branch tips the graph is built from (for the session only).
+/// Which branch tips the graph is built from, and in what row order (for
+/// the session only).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GraphFilter {
     /// Refs left out of the graph (unless HEAD points there).
     pub hidden: Vec<String>,
     /// When not empty, only these refs (and HEAD) are graph tips.
     pub solo: Vec<String>,
+    /// Row order (`SetGraphOrder`).
+    pub order: GraphOrder,
 }
 
 impl GraphFilter {
@@ -542,15 +545,17 @@ pub fn build_graph(
             _ => empty,
         })
         .collect();
+    let by_author = filter.order == GraphOrder::AuthorDate;
     let time: Vec<i64> = store
         .slots
         .iter()
         .map(|s| match s {
+            Slot::Loaded(c) if by_author => c.author_time,
             Slot::Loaded(c) => c.commit_time,
             _ => 0,
         })
         .collect();
-    let order = graph::topo_order(&nodes, &parents, &time, head_slot);
+    let order = graph::order_commits(filter.order, &nodes, &parents, &time, head_slot);
 
     let mut row_of_slot = vec![u32::MAX; store.len()];
     for (r, &s) in order.iter().enumerate() {

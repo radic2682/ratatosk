@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use strata_app_lib::agentless::ConnectMode;
 use strata_app_lib::session::{self, ConnectOptions, ConnectionEvent, Session, SessionSink};
-use strata_protocol::{ChangeKind, DiffTarget, Event, Request, Response};
+use strata_protocol::{ChangeKind, DiffTarget, Event, GraphOrder, Request, Response};
 
 const TARGET: &str = "dev@localhost:2222";
 const T: Duration = Duration::from_secs(120);
@@ -578,14 +578,25 @@ fn live_agentless_graph_matches_agent() {
         assert_eq!(x, y, "tag #{i}");
     }
     assert_eq!(ra.head, rb.head);
-    for offset in [0, 1000, 40_000, 80_000] {
-        let (ta, ra, ca) = page(&a, offset);
-        let (tb, rb, cb) = page(&b, offset);
-        assert_eq!(ta, tb);
-        assert_eq!(ca, cb, "laneColors at {offset}");
-        assert_eq!(ra.len(), rb.len());
-        for (x, y) in ra.iter().zip(&rb) {
-            assert_eq!(x, y, "row {} at page {offset}", x.sha);
+    for order in [
+        GraphOrder::Topo,
+        GraphOrder::CommitDate,
+        GraphOrder::AuthorDate,
+    ] {
+        if order != GraphOrder::Topo {
+            for s in [&a, &b] {
+                rpc(s, Request::SetGraphOrder { order });
+            }
+        }
+        for offset in [0, 1000, 40_000, 80_000] {
+            let (ta, ra, ca) = page(&a, offset);
+            let (tb, rb, cb) = page(&b, offset);
+            assert_eq!(ta, tb);
+            assert_eq!(ca, cb, "{order:?}: laneColors at {offset}");
+            assert_eq!(ra.len(), rb.len());
+            for (x, y) in ra.iter().zip(&rb) {
+                assert_eq!(x, y, "{order:?}: row {} at page {offset}", x.sha);
+            }
         }
     }
     a.disconnect_blocking(Duration::from_secs(5));
