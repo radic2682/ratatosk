@@ -82,18 +82,11 @@ export const NODE_GAP = 2;
 export const ELBOW = 12;
 
 /** Radius of the hole cut into the edge layer around a node. */
-export function clipRadius(merge: boolean, head: boolean, photo = false): number {
+/** Photo nodes use the same disk radius and gap as initials disks: no border (style B2). */
+export function clipRadius(merge: boolean, head: boolean): number {
   if (head) return (merge ? HEAD_RING_MERGE : HEAD_RING) + 1;
-  if (photo && !merge) return PHOTO_RING + PHOTO_RING_W / 2 + NODE_GAP;
   return (merge ? MERGE_R : NODE_R) + NODE_GAP;
 }
-
-/**
- * Photo nodes: the photo fills NODE_R and hides the lane colour, so a 2px lane-colour ring
- * sits right outside it (10.5..12.5). The HEAD ring (14..16) keeps a 1.5px gap from it.
- */
-export const PHOTO_RING = NODE_R + 1;
-export const PHOTO_RING_W = 2;
 
 /**
  * How a segment from lane `from` (row i) to lane `to` (row i+1) is drawn inside the row band.
@@ -101,10 +94,13 @@ export const PHOTO_RING_W = 2;
  * - top: leaves the row-i node sideways, then turns down into `to` (a merge edge going right).
  * - bottom: runs down `from`, then turns sideways into the row-(i+1) node (a fork edge).
  * - s: a lane shift that touches no node: down, across at mid-band, down.
+ * A join (the line ends on the column of a line running straight through the band) is drawn
+ * like a fork: down its own lane, then a rounded turn into that line at the bottom of the band.
  */
 export type EdgeShape = "straight" | "top" | "bottom" | "s";
-export function edgeShape(from: number, to: number, rowLane: number, nextLane: number | null): EdgeShape {
+export function edgeShape(from: number, to: number, rowLane: number, nextLane: number | null, joins = false): EdgeShape {
   if (from === to) return "straight";
+  if (joins) return "bottom";
   const leaves = from === rowLane;
   const enters = nextLane === null ? !leaves : to === nextLane;
   if (leaves && to > from) return "top";

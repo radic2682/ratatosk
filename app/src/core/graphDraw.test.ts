@@ -14,6 +14,14 @@ describe("graph drawing (style B2)", () => {
     expect(edgeShape(2, 1, 0, null)).toBe("bottom");
   });
 
+  it("draws a line joining another line as an elbow into it, never an S-shift", () => {
+    // lane 3 joins the straight line in lane 1 between nodes (nodes are in lane 0)
+    expect(edgeShape(3, 1, 0, 0, true)).toBe("bottom");
+    expect(edgeShape(3, 1, 0, 0, false)).toBe("s");
+    // even a line leaving a node converges at the bottom of the band when it joins
+    expect(edgeShape(0, 2, 0, 1, true)).toBe("bottom");
+  });
+
   it("cuts holes that clear the node, merge dot and HEAD ring", () => {
     expect(clipRadius(false, false)).toBe(NODE_R + NODE_GAP);
     expect(clipRadius(true, false)).toBe(MERGE_R + NODE_GAP);

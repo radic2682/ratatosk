@@ -20,8 +20,6 @@ import {
   MERGE_R,
   NODE_GAP,
   NODE_R,
-  PHOTO_RING,
-  PHOTO_RING_W,
   ROW,
   shade,
   type Chip,
@@ -244,7 +242,7 @@ export function Graph(p: GraphProps) {
         const r = rowAt(d);
         if (!r) continue;
         x = laneX(r.lane);
-        rad = clipRadius(r.parents.length > 1, isHeadRow(r), !!avatars.bitmap(r.email));
+        rad = clipRadius(r.parents.length > 1, isHeadRow(r));
       }
       const y = yOf(d);
       ctx.moveTo(x + rad, y);
@@ -271,67 +269,55 @@ export function Graph(p: GraphProps) {
     }
 
     // Edges: row d's `down` segments span to row d+1; include the row above the window.
-    for (let d = Math.max(wipOff, start - 1); d < end; d++) {
-      const r = rowAt(d);
-      if (!r) continue;
-      const next = rowAt(d + 1);
-      const y = yOf(d);
-      const yb = y + ROW;
-      for (const s of r.down) {
-        const x1 = laneX(s.from);
-        const x2 = laneX(s.to);
-        const shape = edgeShape(s.from, s.to, r.lane, next ? next.lane : null);
-        const dir = x2 > x1 ? 1 : -1;
-        const rad = Math.min(ELBOW, Math.abs(x2 - x1) / (shape === "s" ? 2 : 1), ROW / (shape === "s" ? 4 : 2));
-        // Horizontal runs pass under other lanes' vertical lines: cut a small gap there.
-        const gaps: [number, number][] = [];
-        if (shape === "top" || shape === "bottom") {
-          const top = shape === "top";
-          const hy = top ? y : yb;
-          const a = Math.min(s.from, s.to);
-          const b = Math.max(s.from, s.to);
-          const lanesHere = new Set<number>();
-          for (const o of r.down) if (o !== s) lanesHere.add(top ? o.from : o.to);
-          for (const o of (top ? rowAt(d - 1)?.down : next?.down) ?? []) lanesHere.add(top ? o.to : o.from);
-          for (const k of lanesHere) if (k > a && k < b) gaps.push([laneX(k), hy]);
-        }
-        ctx.save();
-        if (gaps.length) {
+    // Two passes: straight lines first, then lane changes, so a horizontal run is drawn
+    // over the lanes it crosses as one continuous line.
+    for (const pass of [0, 1])
+      for (let d = Math.max(wipOff, start - 1); d < end; d++) {
+        const r = rowAt(d);
+        if (!r) continue;
+        const next = rowAt(d + 1);
+        const y = yOf(d);
+        const yb = y + ROW;
+        for (const s of r.down) {
+          if ((s.from === s.to) !== (pass === 0)) continue;
+          const x1 = laneX(s.from);
+          const x2 = laneX(s.to);
+          // A join: this line ends on the column of a line that runs straight through the band.
+          const joins = s.from !== s.to && r.down.some((o) => o !== s && o.from === s.to && o.to === s.to);
+          const shape = edgeShape(s.from, s.to, r.lane, next ? next.lane : null, joins);
+          const dir = x2 > x1 ? 1 : -1;
+          const rad = Math.min(ELBOW, Math.abs(x2 - x1) / (shape === "s" ? 2 : 1), ROW / (shape === "s" ? 4 : 2));
+          ctx.save();
+          // A fork edge keeps its own branch colour until it turns into the parent.
+          let c = s.color;
+          if (shape === "bottom") {
+            if (s.from === r.lane) c = r.color;
+            else c = rowAt(d - 1)?.down.find((o) => o.to === s.from)?.color ?? c;
+          }
+          ctx.strokeStyle = col(c);
           ctx.beginPath();
-          ctx.rect(0, -2 * ROW, graphW, h + 4 * ROW);
-          for (const [gx, gy] of gaps) ctx.rect(gx - CROSS_GAP, gy - EDGE_W, CROSS_GAP * 2, EDGE_W * 2);
-          ctx.clip("evenodd");
+          ctx.moveTo(x1, y);
+          if (shape === "straight") ctx.lineTo(x2, yb);
+          else if (shape === "top") {
+            ctx.lineTo(x2 - dir * rad, y);
+            ctx.arcTo(x2, y, x2, y + rad, rad);
+            ctx.lineTo(x2, yb);
+          } else if (shape === "bottom") {
+            ctx.lineTo(x1, yb - rad);
+            ctx.arcTo(x1, yb, x1 + dir * rad, yb, rad);
+            ctx.lineTo(x2, yb);
+          } else {
+            const ym = y + ROW / 2;
+            ctx.lineTo(x1, ym - rad);
+            ctx.arcTo(x1, ym, x1 + dir * rad, ym, rad);
+            ctx.lineTo(x2 - dir * rad, ym);
+            ctx.arcTo(x2, ym, x2, ym + rad, rad);
+            ctx.lineTo(x2, yb);
+          }
+          ctx.stroke();
+          ctx.restore();
         }
-        // A fork edge keeps its own branch colour until it turns into the parent.
-        let c = s.color;
-        if (shape === "bottom") {
-          if (s.from === r.lane) c = r.color;
-          else c = rowAt(d - 1)?.down.find((o) => o.to === s.from)?.color ?? c;
-        }
-        ctx.strokeStyle = col(c);
-        ctx.beginPath();
-        ctx.moveTo(x1, y);
-        if (shape === "straight") ctx.lineTo(x2, yb);
-        else if (shape === "top") {
-          ctx.lineTo(x2 - dir * rad, y);
-          ctx.arcTo(x2, y, x2, y + rad, rad);
-          ctx.lineTo(x2, yb);
-        } else if (shape === "bottom") {
-          ctx.lineTo(x1, yb - rad);
-          ctx.arcTo(x1, yb, x1 + dir * rad, yb, rad);
-          ctx.lineTo(x2, yb);
-        } else {
-          const ym = y + ROW / 2;
-          ctx.lineTo(x1, ym - rad);
-          ctx.arcTo(x1, ym, x1 + dir * rad, ym, rad);
-          ctx.lineTo(x2 - dir * rad, ym);
-          ctx.arcTo(x2, ym, x2, ym + rad, rad);
-          ctx.lineTo(x2, yb);
-        }
-        ctx.stroke();
-        ctx.restore();
       }
-    }
     ctx.restore();
 
     // Connectors from the ref chips (left column) to their node; they pass under lanes.
@@ -341,7 +327,7 @@ export function Graph(p: GraphProps) {
       const chips = chipsOf(r.refs);
       if (!chips.length) continue;
       const y = yOf(d);
-      const xEnd = laneX(r.lane) - CONNECTOR_STOP;
+      const xEnd = laneX(r.lane) - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
       if (xEnd <= 0) continue;
       const prev = rowAt(d - 1);
       ctx.save();
@@ -408,11 +394,6 @@ export function Graph(p: GraphProps) {
         ctx.imageSmoothingQuality = "high";
         ctx.drawImage(photo, x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
         ctx.restore();
-        ctx.lineWidth = PHOTO_RING_W;
-        ctx.strokeStyle = c;
-        ctx.beginPath();
-        ctx.arc(x, y, PHOTO_RING, 0, Math.PI * 2);
-        ctx.stroke();
         continue;
       }
       const g = ctx.createLinearGradient(x, y - NODE_R, x, y + NODE_R);
@@ -457,7 +438,13 @@ export function Graph(p: GraphProps) {
       e.preventDefault();
       const box = e.currentTarget.getBoundingClientRect();
       const y = box.top + p.selected * ROW + offset - e.currentTarget.scrollTop + ROW;
-      p.onRowMenu({ clientX: box.left + cols.ref + graphW + 24, clientY: Math.min(box.bottom - 8, y) }, p.selected);
+      p.onRowMenu(
+        {
+          clientX: box.left + cols.ref + graphW + 24,
+          clientY: Math.min(box.bottom - 8, y),
+        },
+        p.selected,
+      );
       return;
     }
     const page = Math.max(1, Math.floor((height - BOTTOM_SPACE) / ROW) - 1);
@@ -495,7 +482,15 @@ export function Graph(p: GraphProps) {
   for (let d = start; d < end; d++) {
     if (d < wipOff) {
       rows.push(
-        <div key="wip" className={cx("grow wip", p.selected === d && "sel")} style={{ top: d * ROW + offset }} onClick={() => p.onSelect(d)} role="row" aria-rowindex={d + 1} aria-selected={p.selected === d}>
+        <div
+          key="wip"
+          className={cx("grow wip", p.selected === d && "sel")}
+          style={{ top: d * ROW + offset }}
+          onClick={() => p.onSelect(d)}
+          role="row"
+          aria-rowindex={d + 1}
+          aria-selected={p.selected === d}
+        >
           <div style={{ width: cols.ref + graphW }} />
           <div className="c-msg">
             <b>{t("작업 중")}</b> · {p.wipLabel}
@@ -510,18 +505,7 @@ export function Graph(p: GraphProps) {
       continue;
     }
     rows.push(
-      <Row
-        key={d}
-        d={d}
-        y={d * ROW + offset}
-        onMenu={p.onRowMenu}
-        row={p.get(d - wipOff)}
-        sel={p.selected === d}
-        alt={(d - wipOff) % 2 === 1}
-        cols={cols}
-        graphW={graphW}
-        onSelect={p.onSelect}
-      />,
+      <Row key={d} d={d} y={d * ROW + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} graphW={graphW} onSelect={p.onSelect} />,
     );
   }
 
@@ -548,21 +532,16 @@ export function Graph(p: GraphProps) {
         <div style={{ width: cols.date }}>{t("날짜")}</div>
         {cols.sha > 0 && <div style={{ width: cols.sha }}>SHA</div>}
       </div>
-      <div
-        className="grows"
-        ref={scrollRef}
-        tabIndex={0}
-        role="grid"
-        aria-label={t("커밋 그래프")}
-        aria-rowcount={count}
-        onKeyDown={onKey}
-        onScroll={(e) => setTop(e.currentTarget.scrollTop)}
-      >
+      <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
           <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW + offset, left: cols.ref }} aria-hidden="true" />
         </div>
-        {p.total === 0 && !p.loading && <div className="graph-empty" style={{ top: wipOff * ROW }}>{p.empty}</div>}
+        {p.total === 0 && !p.loading && (
+          <div className="graph-empty" style={{ top: wipOff * ROW }}>
+            {p.empty}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -570,7 +549,12 @@ export function Graph(p: GraphProps) {
 
 // ───────────── one row ─────────────
 
-const CHIP_IC = { head: Check, local: null, remote: Cloud, tag: Diamond } as const;
+const CHIP_IC = {
+  head: Check,
+  local: null,
+  remote: Cloud,
+  tag: Diamond,
+} as const;
 
 export function RefChip({ r, max }: { r: Chip; max?: number }) {
   const Icon = CHIP_IC[r.kind];
@@ -626,11 +610,26 @@ const Row = memo(function Row({
   const more = chips.length - 1;
   const merge = row.parents.length > 1;
   return (
-    <div className={cx("grow", sel && "sel", !sel && alt && "alt")} style={{ top: y }} onClick={() => onSelect(d)} onContextMenu={onMenu ? (e) => (onSelect(d), onMenu(e, d)) : undefined} role="row" aria-rowindex={d + 1} aria-selected={sel}>
+    <div
+      className={cx("grow", sel && "sel", !sel && alt && "alt")}
+      style={{ top: y }}
+      onClick={() => onSelect(d)}
+      onContextMenu={onMenu ? (e) => (onSelect(d), onMenu(e, d)) : undefined}
+      role="row"
+      aria-rowindex={d + 1}
+      aria-selected={sel}
+    >
       <div className="c-ref" style={{ width: cols.ref }}>
         {chips.length > 0 && <RefChip r={chips[0]} max={cols.ref - 30 - (more > 0 ? 40 : 0)} />}
         {more > 0 && (
-          <span className="ref more" style={{ ["--c" as string]: laneVar(chips[0].color) }} data-tip={chips.slice(1).map((c) => c.name).join(", ")}>
+          <span
+            className="ref more"
+            style={{ ["--c" as string]: laneVar(chips[0].color) }}
+            data-tip={chips
+              .slice(1)
+              .map((c) => c.name)
+              .join(", ")}
+          >
             +{more}
           </span>
         )}
