@@ -22,7 +22,7 @@ These are promises. A change that breaks one of them is a security bug.
 
 **The server binary**
 
-- The app uploads only the `strata` binary bundled with the installed version, to `~/.strata/bin/<version>/strata` in your home folder. Its SHA-256 is checked on the server before it is made executable and moved into place; a mismatch stops the connection.
+- The app uploads only the `strata` binary bundled with the installed version for the server's architecture (Linux x86_64 or aarch64, from `uname -m`), to `~/.strata/bin/<version>/strata` in your home folder. Its SHA-256 is checked on the server before it is made executable and moved into place; a mismatch stops the connection.
 - `strata serve` opens no ports and makes no network connections itself. It talks only over the stdin and stdout of the SSH session. Fetch, Pull and Push run only when you ask for them, and they run the server's own `git` with its configuration and credentials, exactly as in a terminal.
 - It runs as your user, with your permissions, and exits when the SSH connection closes. It installs nothing system-wide and leaves no background process.
 - It reads and changes only repositories you open, using git's own commands for every write so hooks and configuration behave as usual.

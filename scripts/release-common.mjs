@@ -5,9 +5,17 @@ import { join, resolve } from 'node:path'
 export const REPOSITORY = 'radic2682/strata'
 export const UPDATER_ENDPOINT = `https://github.com/${REPOSITORY}/releases/latest/download/latest.json`
 
-/** Where the bundled Linux server binary must sit before `tauri build` (repo-relative, forward slashes). */
-export const SERVER_BIN = 'app/src-tauri/resources/server/x86_64/strata'
-export const SERVER_TARGET = 'x86_64-unknown-linux-musl'
+/**
+ * The Linux server builds a release ships. `arch` is the resource directory the app picks from
+ * `uname -m`; `machine` is the ELF e_machine value the binary must carry.
+ */
+export const SERVER_ARCHES = [
+  { arch: 'x86_64', target: 'x86_64-unknown-linux-musl', machine: 0x3e },
+  { arch: 'aarch64', target: 'aarch64-unknown-linux-musl', machine: 0xb7 },
+]
+
+/** Where a bundled Linux server binary must sit before `tauri build` (repo-relative, forward slashes). */
+export const serverBinPath = (arch) => `app/src-tauri/resources/server/${arch}/strata`
 
 /** Generated, gitignored Tauri config override that carries the updater endpoint and public key. */
 export const UPDATER_CONFIG = 'app/src-tauri/tauri.updater.conf.json'

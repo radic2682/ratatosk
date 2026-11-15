@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkServerBinary, validateReleaseConfiguration } from './release-preflight.mjs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkServerBinary, preflight, validateReleaseConfiguration } from './release-preflight.mjs'
 
 const config = { app: { security: { csp: "default-src 'self'" } }, bundle: { resources: { 'resources/server/': 'server/' } } }
 
@@ -37,11 +40,40 @@ test('a required updater needs real key material and a real generated config', (
   assert.equal(validateReleaseConfiguration({ env, config, requireUpdater: true, updaterConfig: http }).length, 1)
 })
 
-test('the server binary must be a 64-bit x86_64 ELF', () => {
+test('the x86_64 server binary must be a 64-bit x86_64 ELF', () => {
   assert.deepEqual(checkServerBinary(elf()), [])
+  assert.deepEqual(checkServerBinary(elf(), 'x86_64'), [])
   assert.match(checkServerBinary(null)[0], /missing/u)
   assert.match(checkServerBinary(new Uint8Array(10))[0], /too small/u)
   assert.match(checkServerBinary(new Uint8Array(64).fill(0x4d))[0], /not an ELF/u)
   assert.match(checkServerBinary(elf({ machine: 0xb7 })).join(), /x86_64/u, 'aarch64 rejected')
   assert.match(checkServerBinary(elf({ bits: 1 })).join(), /64-bit/u)
+})
+
+test('the aarch64 server binary must be a 64-bit aarch64 ELF at its own path', () => {
+  assert.deepEqual(checkServerBinary(elf({ machine: 0xb7 }), 'aarch64'), [])
+  assert.match(checkServerBinary(null, 'aarch64')[0], /server\/aarch64\/strata is missing/u)
+  assert.match(checkServerBinary(elf(), 'aarch64').join(), /aarch64.*e_machine 0x3e/u, 'x86_64 rejected')
+  assert.match(checkServerBinary(elf({ machine: 0xb7, bits: 1 }), 'aarch64').join(), /64-bit/u)
+  assert.throws(() => checkServerBinary(elf(), 'riscv64'), /unknown server arch/u)
+})
+
+test('preflight requires both server binaries', () => {
+  const root = mkdtempSync(join(tmpdir(), 'strata-preflight-'))
+  try {
+    mkdirSync(join(root, 'app', 'src-tauri'), { recursive: true })
+    writeFileSync(join(root, 'app', 'src-tauri', 'tauri.conf.json'), JSON.stringify(config))
+    const serverErrors = () => preflight(root, {}).filter((e) => e.includes('resources/server/'))
+    assert.equal(serverErrors().length, 2)
+    for (const [arch, machine] of [['x86_64', 0x3e], ['aarch64', 0xb7]]) {
+      mkdirSync(join(root, 'app', 'src-tauri', 'resources', 'server', arch), { recursive: true })
+      writeFileSync(join(root, 'app', 'src-tauri', 'resources', 'server', arch, 'strata'), elf({ machine }))
+    }
+    assert.deepEqual(serverErrors(), [])
+    writeFileSync(join(root, 'app', 'src-tauri', 'resources', 'server', 'aarch64', 'strata'), elf())
+    assert.match(serverErrors().join(), /aarch64\/strata is not built for aarch64/u)
+    assert.deepEqual(preflight(root, {}, { skipServer: true }).filter((e) => e.includes('resources/server/')), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

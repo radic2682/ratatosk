@@ -39,7 +39,7 @@ Your code lives on a build server, a lab machine or a cloud VM. Terminal git wor
 ## How it works
 
 ```
- Your PC (Windows)                                   SSH server (Linux x86_64)
+ Your PC (Windows)                                   SSH server (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
 | Strata app        | ---> | ssh.exe   | ==SSH==>  | sh (bootstrap, first time only)|
 | (Tauri + React)   | <--- | (OpenSSH) |           |   -> strata serve              |
@@ -61,9 +61,10 @@ Your code lives on a build server, a lab machine or a cloud VM. Terminal git wor
 rm -rf ~/.strata
 ```
 
-**Pre-installing (for administrators):** if users may not upload programs, place the binary for them ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` and a `.sha256` file next to the installers. Check the hash, then install it into each user's home folder:
+**Pre-installing (for administrators):** if users may not upload programs, place the binary for them ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` and `strata-<version>-aarch64-unknown-linux-musl` (pick the one matching `uname -m`), each with a `.sha256` file, next to the installers. Check the hash, then install it into each user's home folder:
 
 ```sh
+# x86_64 server; on ARM64 (uname -m: aarch64) use the aarch64-unknown-linux-musl files
 sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
 install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
 ```
@@ -108,21 +109,21 @@ Right-click works on graph rows, branches, remote branches, tags, stashes, remot
 ## Requirements
 
 - **Your PC:** Windows 10 or 11 (x64) with the built-in OpenSSH client (`C:\Windows\System32\OpenSSH\ssh.exe`; it is installed by default on current Windows versions, or under Settings > System > Optional features).
-- **The server:** Linux on x86_64 with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. The uploaded binary is checked with `sha256sum`, `shasum`, `openssl` or `busybox`, whichever the server has.
+- **The server:** Linux on x86_64 or ARM64 (aarch64) with `git` 2.20 or newer and a POSIX shell. No root access, no extra packages, no open ports and no internet access are needed. The uploaded binary is checked with `sha256sum`, `shasum`, `openssl` or `busybox`, whichever the server has.
 
-macOS and Linux desktops and ARM servers are not supported yet.
+macOS and Linux desktops, 32-bit ARM and non-Linux servers are not supported yet.
 
 ## Install
 
 Installers are published on the [Releases](https://github.com/radic2682/strata/releases) page.
 
 - `Strata_<version>_x64-setup.exe`: the Windows installer. Installs for the current user.
-- `strata-<version>-x86_64-unknown-linux-musl` and its `.sha256`: the server binary, for administrators who pre-install it. The app already contains it.
+- `strata-<version>-x86_64-unknown-linux-musl`, `strata-<version>-aarch64-unknown-linux-musl` and their `.sha256` files: the server binaries, for administrators who pre-install them. The app already contains both.
 - The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC" on the first run. Click **More info**, then **Run anyway**. Updates are still checked against Strata's own signature before they install. See the [FAQ](docs/FAQ.md#windows-says-windows-protected-your-pc) and [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 
 ## Build from source
 
-You need Node.js 22 or newer, the Rust stable toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) (on Windows: Microsoft C++ Build Tools and WebView2). Building the Linux server binary needs WSL or a Linux machine with the `x86_64-unknown-linux-musl` target. [CONTRIBUTING.md](CONTRIBUTING.md) has the details and a local SSH test server recipe.
+You need Node.js 22 or newer, the Rust stable toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) (on Windows: Microsoft C++ Build Tools and WebView2). Building the Linux server binary needs WSL or a Linux machine with the `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets. [CONTRIBUTING.md](CONTRIBUTING.md) has the details and a local SSH test server recipe.
 
 ```bash
 git clone https://github.com/radic2682/strata.git
@@ -139,7 +140,7 @@ npm run tauri dev
 | `cd app && npm run build` | Type-check and build the frontend |
 | `cargo test --workspace` | Rust tests (protocol, server, app backend) |
 | `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` | Formatting and lints |
-| `scripts/build-server.sh` | Build the static Linux server binary (musl, in WSL) into `app/src-tauri/resources/server/x86_64/strata` |
+| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | Build the static Linux server binaries (musl, in WSL) into `app/src-tauri/resources/server/<arch>/strata` (default: both) |
 | `node --test scripts/` | Tests for the release scripts |
 | `node scripts/release-scan.mjs` | Check tracked files for personal paths, emails and denylisted words |
 | `node scripts/bump-version.mjs --check` | Show every place that carries the version; fail if they disagree |
@@ -153,7 +154,7 @@ Releases are built on a Windows PC and uploaded with the GitHub CLI. The release
 1. `node scripts/bump-version.mjs <version>` sets the version in every package file, `Cargo.lock` and the README badges, and creates `docs/releases/v<version>.md`. Fill in the notes (English only), commit, then tag and push the tag yourself: `git tag v<version>` and `git push origin v<version>`. The release script never creates or pushes tags.
 2. Provide the signing secrets in the environment or in an env file outside the repository (default `C:\Workspace\.strata-release\release.env`, or the path in `STRATA_RELEASE_ENV`), one `KEY=VALUE` per line: `TAURI_SIGNING_PRIVATE_KEY` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (may be empty) and `STRATA_UPDATER_PUBLIC_KEY`. Values already in the environment win. Secrets are never printed.
 3. `node scripts/release-local.mjs` (a dry run) prints the plan and what is missing.
-4. `node scripts/release-local.mjs --build` runs the tests, lints and release scan, builds the server binary (`scripts/build-server.sh`, or `--server-bin <file>`), checks the release configuration, builds the installers with the updater configuration and collects everything into `dist-release/v<version>/` with `latest.json`.
+4. `node scripts/release-local.mjs --build` runs the tests, lints and release scan, builds both server binaries (`scripts/build-server.sh`, or `--server-bin <arch>=<file>`), checks the release configuration, builds the installers with the updater configuration and collects everything into `dist-release/v<version>/` with `latest.json`.
 5. `node scripts/release-local.mjs --build --publish` also creates the GitHub release with `gh release create --verify-tag`, using `docs/releases/v<version>.md` as the notes. Add `--draft` to review it first, or `--clobber` to replace the files of an existing release.
 
 ## Security and privacy

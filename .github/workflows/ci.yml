@@ -42,28 +42,40 @@ jobs:
       - name: Placeholder for the bundled server binary
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force app/src-tauri/resources/server/x86_64 | Out-Null
-          Set-Content -Path app/src-tauri/resources/server/README.txt -Value 'CI placeholder; release builds put the Linux server binary in x86_64/.'
+          New-Item -ItemType Directory -Force app/src-tauri/resources/server/x86_64, app/src-tauri/resources/server/aarch64 | Out-Null
+          Set-Content -Path app/src-tauri/resources/server/README.txt -Value 'CI placeholder; release builds put the Linux server binaries in x86_64/ and aarch64/.'
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
   server-linux:
-    name: Server (Linux musl)
+    name: Server (Linux musl, x86_64 + aarch64)
     runs-on: ubuntu-latest
+    env:
+      # aarch64 is cross-linked with Rust's bundled musl CRT and rust-lld (no C cross toolchain)
+      # and its tests run under qemu-user.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64-static
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user-static
       - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl
+      - run: cargo build -p strata-server --release --target aarch64-unknown-linux-musl
       - run: cargo test -p strata-protocol -p strata-server
-      - name: Check the binary is static
+      # The polling-fallback watch test races its own timing under emulation; it runs natively above.
+      - run: cargo test -p strata-protocol -p strata-server --target aarch64-unknown-linux-musl -- --skip falls_back_to_polling_when_out_of_watches
+      - name: Check the binaries are static and built for their arch
         run: |
-          file target/x86_64-unknown-linux-musl/release/strata
-          file target/x86_64-unknown-linux-musl/release/strata | grep -Eq 'statically linked|static-pie linked'
+          x86=target/x86_64-unknown-linux-musl/release/strata
+          arm=target/aarch64-unknown-linux-musl/release/strata
+          file "$x86" "$arm"
+          file "$x86" | grep -q 'x86-64' && file "$x86" | grep -Eq 'statically linked|static-pie linked'
+          file "$arm" | grep -q 'ARM aarch64' && file "$arm" | grep -Eq 'statically linked|static-pie linked'
+          qemu-aarch64-static "$arm" --version
 
   frontend:
     name: Frontend

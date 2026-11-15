@@ -8,7 +8,7 @@ Thank you for helping. Strata is in alpha, so small, focused changes with the ch
 2. For the server binary you need Linux: WSL (Ubuntu works well) or any Linux machine with Rust, the musl target and `musl-tools`:
 
    ```sh
-   rustup target add x86_64-unknown-linux-musl
+   rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
    sudo apt install musl-tools
    ```
 
@@ -22,11 +22,14 @@ Thank you for helping. Strata is in alpha, so small, focused changes with the ch
 
    `npm run dev` starts a browser-only preview of the interface backed by a mock server, which is handy for UI work.
 
-4. Build the server binary that the app bundles and uploads. `scripts/build-server.sh` does this in WSL. By hand, on Linux:
+4. Build the server binary that the app bundles and uploads. `scripts/build-server.sh` builds both (x86_64 and aarch64; `--arch` picks one) in WSL. By hand, on Linux:
 
    ```sh
    cargo build -p strata-server --release --target x86_64-unknown-linux-musl
    install -D -m 755 target/x86_64-unknown-linux-musl/release/strata app/src-tauri/resources/server/x86_64/strata
+   # aarch64 links with Rust's bundled musl and rust-lld, no cross C toolchain needed
+   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build -p strata-server --release --target aarch64-unknown-linux-musl
+   install -D -m 755 target/aarch64-unknown-linux-musl/release/strata app/src-tauri/resources/server/aarch64/strata
    ```
 
    In WSL, set `CARGO_TARGET_DIR` to a folder inside the Linux file system (for example `~/strata-target`); building under `/mnt/c` is much slower.

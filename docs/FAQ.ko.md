@@ -15,9 +15,9 @@
 ### 어떤 환경을 지원하나요?
 
 - **내 PC:** x64 Windows 10과 11, 기본 OpenSSH 클라이언트.
-- **서버:** x86_64 Linux와 git 2.20 이상. 서버 실행 파일은 정적으로 링크(musl)되어 시스템 라이브러리가 필요 없으므로, 오래된 배포판을 포함해 흔한 배포판에서 모두 동작합니다.
+- **서버:** x86_64 또는 ARM64(aarch64) Linux와 git 2.20 이상. 서버 실행 파일은 정적으로 링크(musl)되어 시스템 라이브러리가 필요 없으므로, 오래된 배포판을 포함해 흔한 배포판에서 모두 동작합니다.
 
-아직 지원하지 않는 것: macOS와 Linux 데스크톱, ARM(aarch64) 서버, BSD 같은 Linux가 아닌 서버. 실행 파일이 없는 서버에 연결하면 Strata가 알려 줍니다.
+아직 지원하지 않는 것: macOS와 Linux 데스크톱, 32비트 ARM 서버, BSD 같은 Linux가 아닌 서버. 실행 파일이 없는 서버에 연결하면 Strata가 알려 줍니다.
 
 ## 서버 쪽
 
@@ -43,14 +43,15 @@ rm -rf ~/.strata
 
 ### 회사에서 서버에 프로그램을 올리지 못하게 합니다
 
-관리자가 미리 설치해 둘 수 있습니다. 릴리스마다 `strata-<버전>-x86_64-unknown-linux-musl`과 `.sha256` 파일을 올립니다. 해시를 확인하고 각 사용자의 자리에 넣습니다.
+관리자가 미리 설치해 둘 수 있습니다. 릴리스마다 `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256` 파일을 올립니다. `uname -m`에 맞는 것을 고릅니다. 해시를 확인하고 각 사용자의 자리에 넣습니다.
 
 ```sh
+# x86_64 서버 기준입니다. ARM64 서버(uname -m이 aarch64)는 aarch64-unknown-linux-musl 파일을 씁니다.
 sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
 install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
 ```
 
-파일이 있으면 Strata는 그것을 쓰고 아무것도 올리지 않습니다. 정책상 필요하면 소스에서 직접 빌드해도 됩니다(`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`).
+파일이 있으면 Strata는 그것을 쓰고 아무것도 올리지 않습니다. 정책상 필요하면 소스에서 직접 빌드해도 됩니다(`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`, ARM64는 `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`를 주고 `aarch64-unknown-linux-musl`).
 
 버전 1에는 실행 파일 없이 동작하는 방식이 없습니다. 이력을 읽고 파일을 지켜보려면 서버 실행 파일이 있어야 합니다. 홈 폴더에 실행 파일을 전혀 둘 수 없는 서버에서는 Strata를 쓸 수 없습니다.
 

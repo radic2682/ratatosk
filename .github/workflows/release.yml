@@ -1,7 +1,8 @@
 name: Release
 
 # Releases are normally built on a Windows PC with scripts/release-local.mjs.
-# This workflow is a fallback and only runs when started by hand. It builds the Linux server binary,
+# This workflow is a fallback and only runs when started by hand. It builds the Linux server binaries
+# (x86_64 and aarch64),
 # builds the signed Windows installers around it, and uploads everything as a DRAFT release.
 # Publish the draft by hand after checking it. Tags are created when the draft is published.
 on:
@@ -15,22 +16,38 @@ env:
 
 jobs:
   server:
-    name: Server binary (x86_64-unknown-linux-musl)
+    name: Server binaries (x86_64 + aarch64 linux-musl)
     runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64-static
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user-static
       - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl --locked
+      - run: cargo build -p strata-server --release --target aarch64-unknown-linux-musl --locked
       - run: cargo test -p strata-protocol -p strata-server --locked
-      - name: Check the binary is static
-        run: file target/x86_64-unknown-linux-musl/release/strata | grep -Eq 'statically linked|static-pie linked'
+      - run: cargo test -p strata-protocol -p strata-server --target aarch64-unknown-linux-musl --locked -- --skip falls_back_to_polling_when_out_of_watches
+      - name: Check the binaries are static and built for their arch
+        run: |
+          x86=target/x86_64-unknown-linux-musl/release/strata
+          arm=target/aarch64-unknown-linux-musl/release/strata
+          file "$x86" | grep -q 'x86-64' && file "$x86" | grep -Eq 'statically linked|static-pie linked'
+          file "$arm" | grep -q 'ARM aarch64' && file "$arm" | grep -Eq 'statically linked|static-pie linked'
+          qemu-aarch64-static "$arm" --version
       - uses: actions/upload-artifact@v4
         with:
           name: strata-server-x86_64
           path: target/x86_64-unknown-linux-musl/release/strata
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strata-server-aarch64
+          path: target/aarch64-unknown-linux-musl/release/strata
           if-no-files-found: error
           retention-days: 7
 
@@ -54,6 +71,10 @@ jobs:
         with:
           name: strata-server-x86_64
           path: app/src-tauri/resources/server/x86_64
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-server-aarch64
+          path: app/src-tauri/resources/server/aarch64
       - run: node --test "scripts/*.test.mjs"
       - run: node scripts/release-scan.mjs
       - name: Install frontend dependencies and test
@@ -88,10 +109,12 @@ jobs:
           if (-not (Test-Path "$($setup.FullName).sig")) { throw 'Updater signature (.sig) was not generated.' }
           Copy-Item $setup.FullName, "$($setup.FullName).sig" $out
           Get-ChildItem "$bundle/msi/*_${version}_*.msi*" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
-          $server = "strata-$version-x86_64-unknown-linux-musl"
-          Copy-Item app/src-tauri/resources/server/x86_64/strata "$out/$server"
-          $hash = (Get-FileHash "$out/$server" -Algorithm SHA256).Hash.ToLower()
-          [IO.File]::WriteAllText("$out/$server.sha256", "$hash  $server`n")
+          foreach ($arch in 'x86_64', 'aarch64') {
+            $server = "strata-$version-$arch-unknown-linux-musl"
+            Copy-Item "app/src-tauri/resources/server/$arch/strata" "$out/$server"
+            $hash = (Get-FileHash "$out/$server" -Algorithm SHA256).Hash.ToLower()
+            [IO.File]::WriteAllText("$out/$server.sha256", "$hash  $server`n")
+          }
           $env:STRATA_UPDATER_BUNDLE = Join-Path $out $setup.Name
           $env:STRATA_RELEASE_TAG = $tag
           $env:STRATA_UPDATE_MANIFEST = "$out/latest.json"

@@ -2,7 +2,8 @@
 //
 // - app/src-tauri/tauri.conf.json has a CSP (not null) and bundles resources/server/
 // - every version location agrees (scripts/bump-version.mjs)
-// - the Linux server binary is at app/src-tauri/resources/server/x86_64/strata and is an x86_64 ELF
+// - both Linux server binaries are in place: app/src-tauri/resources/server/x86_64/strata (an x86_64
+//   ELF) and app/src-tauri/resources/server/aarch64/strata (an aarch64 ELF)
 // - with STRATA_REQUIRE_UPDATER set: STRATA_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY are real
 //   values, and a generated tauri.updater.conf.json (if present) points at HTTPS with a public key
 //
@@ -10,17 +11,20 @@
 // Errors name what is missing; secret values are never printed.
 import { existsSync, readFileSync } from 'node:fs'
 import { agreedVersion, collectVersions } from './bump-version.mjs'
-import { SERVER_BIN, UPDATER_CONFIG, enabled, isMain, realHttpsEndpoint, realValue, repoPath, repoRoot, runMain } from './release-common.mjs'
+import { SERVER_ARCHES, UPDATER_CONFIG, enabled, isMain, realHttpsEndpoint, realValue, repoPath, repoRoot, runMain, serverBinPath } from './release-common.mjs'
 
-/** Problems with an ELF header for the bundled x86_64 server, as strings; [] when fine. */
-export function checkServerBinary(bytes) {
-  if (bytes === null) return [`${SERVER_BIN} is missing (build it with scripts/build-server.sh or pass --server-bin to release-local)`]
-  if (bytes.length < 64) return [`${SERVER_BIN} is too small to be a program`]
-  if (bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) return [`${SERVER_BIN} is not an ELF (Linux) binary`]
+/** Problems with the ELF header of the bundled server for `arch` (x86_64 or aarch64), as strings; [] when fine. */
+export function checkServerBinary(bytes, arch = 'x86_64') {
+  const spec = SERVER_ARCHES.find((a) => a.arch === arch)
+  if (spec === undefined) throw new Error(`unknown server arch: ${arch}`)
+  const path = serverBinPath(arch)
+  if (bytes === null) return [`${path} is missing (build it with scripts/build-server.sh or pass --server-bin ${arch}=<file> to release-local)`]
+  if (bytes.length < 64) return [`${path} is too small to be a program`]
+  if (bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) return [`${path} is not an ELF (Linux) binary`]
   const errors = []
-  if (bytes[4] !== 2) errors.push(`${SERVER_BIN} is not a 64-bit ELF`)
+  if (bytes[4] !== 2) errors.push(`${path} is not a 64-bit ELF`)
   const machine = bytes[5] === 1 ? bytes[18] | (bytes[19] << 8) : (bytes[18] << 8) | bytes[19]
-  if (machine !== 0x3e) errors.push(`${SERVER_BIN} is not built for x86_64 (e_machine 0x${machine.toString(16)})`)
+  if (machine !== spec.machine) errors.push(`${path} is not built for ${arch} (e_machine 0x${machine.toString(16)})`)
   return errors
 }
 
@@ -57,8 +61,10 @@ export function preflight(root, env, { skipServer = false } = {}) {
     errors.push(error.message)
   }
   if (!skipServer) {
-    const bin = repoPath(root, SERVER_BIN)
-    errors.push(...checkServerBinary(existsSync(bin) ? readFileSync(bin) : null))
+    for (const { arch } of SERVER_ARCHES) {
+      const bin = repoPath(root, serverBinPath(arch))
+      errors.push(...checkServerBinary(existsSync(bin) ? readFileSync(bin) : null, arch))
+    }
   }
   return errors
 }

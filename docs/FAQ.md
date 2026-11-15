@@ -15,9 +15,9 @@ This only concerns the first install. Updates are verified with Strata's own min
 ### Which systems are supported?
 
 - **Your PC:** Windows 10 and 11 on x64, with the built-in OpenSSH client.
-- **The server:** Linux on x86_64 with git 2.20 or newer. Any common distribution works, including old ones, because the server binary is statically linked (musl) and needs no system libraries.
+- **The server:** Linux on x86_64 or ARM64 (aarch64) with git 2.20 or newer. Any common distribution works, including old ones, because the server binary is statically linked (musl) and needs no system libraries.
 
-Not yet supported: macOS and Linux desktops, ARM (aarch64) servers, and BSD or other non-Linux servers. Strata tells you when it connects to a server it has no binary for.
+Not yet supported: macOS and Linux desktops, 32-bit ARM servers, and BSD or other non-Linux servers. Strata tells you when it connects to a server it has no binary for.
 
 ## The server side
 
@@ -43,14 +43,15 @@ Your PC also needs no internet access to work with servers. By default the only 
 
 ### My company does not allow uploading programs to servers
 
-An administrator can install the binary ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` with a `.sha256` file. Check it and put it in place for each user:
+An administrator can install the binary ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` and `strata-<version>-aarch64-unknown-linux-musl` (pick the one matching `uname -m`), each with a `.sha256` file. Check it and put it in place for each user:
 
 ```sh
+# x86_64 server; on ARM64 (uname -m: aarch64) use the aarch64-unknown-linux-musl files
 sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
 install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
 ```
 
-When the file exists, Strata uses it and uploads nothing. The binary can also be built from source (`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`) if your policy requires that.
+When the file exists, Strata uses it and uploads nothing. The binary can also be built from source (`cargo build -p strata-server --release --target x86_64-unknown-linux-musl`, or `aarch64-unknown-linux-musl` with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`) if your policy requires that.
 
 Version 1 has no agentless mode: Strata needs its server binary to read history and watch files. If no binary can be placed in the home folder at all, Strata cannot work on that server.
 

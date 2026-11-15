@@ -39,7 +39,7 @@
 ## 동작 방식
 
 ```
- 내 PC (Windows)                                     SSH 서버 (Linux x86_64)
+ 내 PC (Windows)                                     SSH 서버 (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
 | Strata 앱         | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
 | (Tauri + React)   | <--- | (OpenSSH) |           |   -> strata serve              |
@@ -61,9 +61,10 @@
 rm -rf ~/.strata
 ```
 
-**미리 설치하기 (관리자용):** 사용자가 프로그램을 올릴 수 없는 곳이라면 관리자가 미리 넣어 둘 수 있습니다. 릴리스마다 설치 파일 옆에 `strata-<버전>-x86_64-unknown-linux-musl`과 `.sha256` 파일을 올립니다. 해시를 확인한 뒤 각 사용자의 홈 폴더에 넣습니다.
+**미리 설치하기 (관리자용):** 사용자가 프로그램을 올릴 수 없는 곳이라면 관리자가 미리 넣어 둘 수 있습니다. 릴리스마다 설치 파일 옆에 `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256` 파일을 올립니다. `uname -m`에 맞는 것을 고릅니다. 해시를 확인한 뒤 각 사용자의 홈 폴더에 넣습니다.
 
 ```sh
+# x86_64 서버 기준입니다. ARM64 서버(uname -m이 aarch64)는 aarch64-unknown-linux-musl 파일을 씁니다.
 sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
 install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
 ```
@@ -108,21 +109,21 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 ## 필요한 것
 
 - **내 PC:** Windows 10 또는 11 (x64)과 기본 OpenSSH 클라이언트(`C:\Windows\System32\OpenSSH\ssh.exe`)가 필요합니다. 요즘 Windows에는 기본으로 깔려 있고, 없으면 설정 > 시스템 > 선택적 기능에서 설치합니다.
-- **서버:** x86_64 Linux에 `git` 2.20 이상과 POSIX 셸이 있으면 됩니다. root 권한, 추가 패키지, 열린 포트, 인터넷 연결은 필요 없습니다. 올린 실행 파일은 서버에 있는 `sha256sum`, `shasum`, `openssl`, `busybox` 중 하나로 확인합니다.
+- **서버:** x86_64 또는 ARM64(aarch64) Linux에 `git` 2.20 이상과 POSIX 셸이 있으면 됩니다. root 권한, 추가 패키지, 열린 포트, 인터넷 연결은 필요 없습니다. 올린 실행 파일은 서버에 있는 `sha256sum`, `shasum`, `openssl`, `busybox` 중 하나로 확인합니다.
 
-macOS와 Linux 데스크톱, ARM 서버는 아직 지원하지 않습니다.
+macOS와 Linux 데스크톱, 32비트 ARM 서버, Linux가 아닌 서버는 아직 지원하지 않습니다.
 
 ## 설치
 
 설치 파일은 [Releases](https://github.com/radic2682/strata/releases) 페이지에 있습니다.
 
 - `Strata_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 현재 사용자에게만 설치합니다.
-- `strata-<버전>-x86_64-unknown-linux-musl`과 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 이미 들어 있습니다.
+- `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 둘 다 들어 있습니다.
 - 설치 파일에 아직 코드 서명이 없어서, 처음 실행할 때 Windows SmartScreen이 "Windows의 PC 보호"를 띄울 수 있습니다. **추가 정보**를 누르고 **실행**을 누르세요. 업데이트는 설치 전에 Strata 자체 서명으로 확인합니다. [FAQ](docs/FAQ.ko.md)와 [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)를 참고하세요.
 
 ## 소스에서 빌드하기
 
-Node.js 22 이상, Rust stable 툴체인, [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/)(Windows에서는 Microsoft C++ Build Tools와 WebView2)이 필요합니다. Linux 서버 실행 파일을 빌드하려면 WSL이나 `x86_64-unknown-linux-musl` 대상이 있는 Linux 장비가 필요합니다. 자세한 준비와 로컬 SSH 시험 서버 만드는 법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+Node.js 22 이상, Rust stable 툴체인, [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/)(Windows에서는 Microsoft C++ Build Tools와 WebView2)이 필요합니다. Linux 서버 실행 파일을 빌드하려면 WSL이나 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` 대상이 있는 Linux 장비가 필요합니다. 자세한 준비와 로컬 SSH 시험 서버 만드는 법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
 
 ```bash
 git clone https://github.com/radic2682/strata.git
@@ -139,7 +140,7 @@ npm run tauri dev
 | `cd app && npm run build` | 타입 검사와 프런트엔드 빌드 |
 | `cargo test --workspace` | Rust 시험 (프로토콜, 서버, 앱 백엔드) |
 | `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` | 서식과 린트 |
-| `scripts/build-server.sh` | 정적 Linux 서버 실행 파일(musl, WSL)을 `app/src-tauri/resources/server/x86_64/strata`에 빌드 |
+| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | 정적 Linux 서버 실행 파일(musl, WSL)을 `app/src-tauri/resources/server/<arch>/strata`에 빌드 (기본: 둘 다) |
 | `node --test scripts/` | 릴리스 스크립트 시험 |
 | `node scripts/release-scan.mjs` | 추적 파일에 개인 경로, 이메일, 금지어가 없는지 검사 |
 | `node scripts/bump-version.mjs --check` | 버전이 적힌 곳을 모두 보여 주고, 서로 다르면 실패 |
@@ -153,7 +154,7 @@ npm run tauri dev
 1. `node scripts/bump-version.mjs <버전>`을 실행하면 패키지 파일, `Cargo.lock`, README 배지의 버전이 모두 바뀌고 `docs/releases/v<버전>.md`가 생깁니다. 릴리스 노트를 영어로 채우고 커밋한 뒤, 태그는 직접 만들어 올립니다: `git tag v<버전>`, `git push origin v<버전>`. 릴리스 스크립트는 태그를 만들거나 올리지 않습니다.
 2. 서명용 비밀 값은 환경 변수나 저장소 밖의 env 파일(기본 `C:\Workspace\.strata-release\release.env`, 다른 곳이면 `STRATA_RELEASE_ENV`)에 한 줄에 하나씩 `KEY=VALUE`로 둡니다: `TAURI_SIGNING_PRIVATE_KEY`(또는 `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비어 있어도 됩니다), `STRATA_UPDATER_PUBLIC_KEY`. 환경 변수에 이미 있는 값이 먼저입니다. 비밀 값은 출력하지 않습니다.
 3. `node scripts/release-local.mjs`는 실제로 빌드하지 않고 계획과 빠진 것만 보여 줍니다.
-4. `node scripts/release-local.mjs --build`는 시험, 린트, 배포 검사를 돌리고, 서버 실행 파일을 빌드하고(`scripts/build-server.sh` 또는 `--server-bin <파일>`), 릴리스 설정을 확인하고, 업데이트 설정으로 설치 파일을 빌드해 `dist-release/v<버전>/`에 `latest.json`과 함께 모읍니다.
+4. `node scripts/release-local.mjs --build`는 시험, 린트, 배포 검사를 돌리고, 서버 실행 파일 두 개를 빌드하고(`scripts/build-server.sh` 또는 `--server-bin <arch>=<파일>`), 릴리스 설정을 확인하고, 업데이트 설정으로 설치 파일을 빌드해 `dist-release/v<버전>/`에 `latest.json`과 함께 모읍니다.
 5. `node scripts/release-local.mjs --build --publish`는 여기에 더해 `gh release create --verify-tag`로 GitHub 릴리스를 만들고, `docs/releases/v<버전>.md`를 노트로 씁니다. 먼저 살펴보려면 `--draft`를, 이미 있는 릴리스의 파일을 바꾸려면 `--clobber`를 붙입니다.
 
 ## 보안과 개인 정보

@@ -3,7 +3,9 @@
 //   node scripts/release-local.mjs                    dry run: print the plan and what is missing (default)
 //   node scripts/release-local.mjs --build            checks, server binary, tauri build, collect dist-release/v<version>/
 //   node scripts/release-local.mjs --build --publish  the same, then `gh release create --verify-tag`
-//   --server-bin <file>   use this Linux x86_64 musl server binary instead of running scripts/build-server.sh
+//   --server-bin <arch>=<file>  use this Linux musl server binary for <arch> (x86_64 or aarch64) instead of
+//                         running scripts/build-server.sh; repeatable. An arch not given must already be in
+//                         app/src-tauri/resources/server/<arch>/strata (the preflight checks both).
 //   --skip-checks         skip tests, lint and the release scan (only for re-running a build you just checked)
 //   --draft               create the GitHub release as a draft
 //   --clobber             with --publish: upload over an existing release's files
@@ -15,7 +17,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { REPOSITORY, SERVER_BIN, SERVER_TARGET, UPDATER_CONFIG, isMain, repoPath, repoRoot, runMain } from './release-common.mjs'
+import { REPOSITORY, SERVER_ARCHES, UPDATER_CONFIG, isMain, repoPath, repoRoot, runMain, serverBinPath } from './release-common.mjs'
 
 export const DEFAULT_ENV_FILE = 'C:\\Workspace\\.strata-release\\release.env'
 export const SECRET_KEYS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'STRATA_UPDATER_PUBLIC_KEY']
@@ -69,7 +71,7 @@ export function resolveSecrets(fileEnv, processEnv, readKeyFile = (path) => read
 }
 
 export function parseArgs(argv) {
-  const options = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBin: null }
+  const options = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {} }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--dry-run') options.build = false
@@ -80,8 +82,15 @@ export function parseArgs(argv) {
     else if (arg === '--skip-checks') options.skipChecks = true
     else if (arg === '--server-bin' || arg.startsWith('--server-bin=')) {
       const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : argv[(i += 1)]
-      if (value === undefined || value === '' || value.startsWith('--')) throw new Error('--server-bin needs a file.')
-      options.serverBin = value
+      if (value === undefined || value === '' || value.startsWith('--')) throw new Error('--server-bin needs <arch>=<file>.')
+      const eq = value.indexOf('=')
+      const arch = eq < 0 ? '' : value.slice(0, eq)
+      const file = eq < 0 ? '' : value.slice(eq + 1)
+      if (!SERVER_ARCHES.some((a) => a.arch === arch) || file === '') {
+        throw new Error(`--server-bin needs <arch>=<file> with arch ${SERVER_ARCHES.map((a) => a.arch).join(' or ')} (got: ${value}).`)
+      }
+      if (arch in options.serverBins) throw new Error(`--server-bin given twice for ${arch}.`)
+      options.serverBins[arch] = file
     } else throw new Error(`Unknown argument: ${arg}`)
   }
   if (argv.includes('--dry-run') && argv.includes('--build')) throw new Error('--dry-run and --build exclude each other.')
@@ -97,7 +106,12 @@ export function fixedEnv() {
 
 export const tagFor = (version) => `v${version}`
 export const distDir = (root, version) => join(root, 'dist-release', tagFor(version))
-export const serverAssetName = (version) => `strata-${version}-${SERVER_TARGET}`
+/** Release asset name of the server binary for `arch` (x86_64 or aarch64). */
+export function serverAssetName(version, arch) {
+  const spec = SERVER_ARCHES.find((a) => a.arch === arch)
+  if (spec === undefined) throw new Error(`unknown server arch: ${arch}`)
+  return `strata-${version}-${spec.target}`
+}
 export const sha256Line = (bytes, name) => `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`
 
 /** Picks the NSIS (with its updater .sig) and MSI artifacts for `version` from file names. */
@@ -121,7 +135,8 @@ export function uploadList({ windows, version }) {
   const files = [windows.nsis, windows.nsisSig]
   if (windows.msi) files.push(windows.msi)
   if (windows.msiSig) files.push(windows.msiSig)
-  files.push(serverAssetName(version), `${serverAssetName(version)}.sha256`, 'latest.json')
+  for (const { arch } of SERVER_ARCHES) files.push(serverAssetName(version, arch), `${serverAssetName(version, arch)}.sha256`)
+  files.push('latest.json')
   return files
 }
 
@@ -148,7 +163,7 @@ export function ghUploadArgs({ tag, dir, files }) {
   return ['release', 'upload', tag, '--repo', REPOSITORY, '--clobber', ...files.map((name) => join(dir, name))]
 }
 
-export function buildSteps({ publish, clobber, skipChecks, serverBin, hasBuildScript }) {
+export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildScript }) {
   const steps = []
   if (!skipChecks) {
     steps.push(
@@ -158,15 +173,23 @@ export function buildSteps({ publish, clobber, skipChecks, serverBin, hasBuildSc
       'cargo fmt --check, cargo clippy --workspace --all-targets -- -D warnings, cargo test --workspace',
     )
   }
-  if (serverBin !== null) steps.push(`copy server binary from ${serverBin} to ${SERVER_BIN}`)
-  else if (hasBuildScript) steps.push(`bash scripts/build-server.sh (must leave the binary at ${SERVER_BIN})`)
-  else steps.push(`use the server binary already at ${SERVER_BIN} (no scripts/build-server.sh, no --server-bin)`)
+  const given = Object.keys(serverBins)
+  if (given.length > 0) {
+    for (const { arch } of SERVER_ARCHES) {
+      if (arch in serverBins) steps.push(`copy ${arch} server binary from ${serverBins[arch]} to ${serverBinPath(arch)}`)
+      else steps.push(`use the ${arch} server binary already at ${serverBinPath(arch)}`)
+    }
+  } else if (hasBuildScript) {
+    steps.push(`bash scripts/build-server.sh --arch all (must leave ${SERVER_ARCHES.map((a) => serverBinPath(a.arch)).join(' and ')})`)
+  } else {
+    steps.push(`use the server binaries already at ${SERVER_ARCHES.map((a) => serverBinPath(a.arch)).join(' and ')} (no scripts/build-server.sh, no --server-bin)`)
+  }
   steps.push(
     'node scripts/release-preflight.mjs (STRATA_REQUIRE_UPDATER=1)',
     `node scripts/write-updater-config.mjs -> ${UPDATER_CONFIG}`,
     'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json',
     'check NSIS -setup.exe and its .sig',
-    'collect installers, server binary + .sha256 into dist-release/v<version>/',
+    'collect installers, server binaries (x86_64, aarch64) + .sha256 into dist-release/v<version>/',
     'write latest.json',
   )
   if (publish) steps.push(clobber ? 'gh release upload --clobber (create if missing)' : 'gh release create --verify-tag (fails if it already exists)')
@@ -245,13 +268,20 @@ async function main() {
   const dir = distDir(root, version)
   const secrets = loadSecrets()
   const hasBuildScript = existsSync(repoPath(root, 'scripts/build-server.sh'))
-  const serverBin = options.serverBin === null ? null : resolve(options.serverBin)
+  const serverBins = Object.fromEntries(Object.entries(options.serverBins).map(([arch, file]) => [arch, resolve(file)]))
+  const useBuildScript = Object.keys(serverBins).length === 0 && hasBuildScript
   const problems = []
   const secretIssue = secretsProblem(secrets)
   if (secretIssue !== null) problems.push(secretIssue)
-  if (serverBin !== null && !existsSync(serverBin)) problems.push(`--server-bin file not found: ${serverBin}`)
-  if (serverBin === null && !hasBuildScript && !existsSync(repoPath(root, SERVER_BIN))) {
-    problems.push(`No server binary: add scripts/build-server.sh, pass --server-bin, or place it at ${SERVER_BIN}.`)
+  for (const [arch, file] of Object.entries(serverBins)) {
+    if (!existsSync(file)) problems.push(`--server-bin file for ${arch} not found: ${file}`)
+  }
+  if (!useBuildScript) {
+    for (const { arch } of SERVER_ARCHES) {
+      if (!(arch in serverBins) && !existsSync(repoPath(root, serverBinPath(arch)))) {
+        problems.push(`No ${arch} server binary: run scripts/build-server.sh, pass --server-bin ${arch}=<file>, or place it at ${serverBinPath(arch)}.`)
+      }
+    }
   }
   const gitProblems = gitState(root, version)
   if (options.publish) problems.push(...gitProblems)
@@ -262,10 +292,14 @@ async function main() {
     console.log(`  env file: ${secrets.envFile} (${secrets.fileFound ? 'found' : 'not found'})`)
     for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'STRATA_UPDATER_PUBLIC_KEY']) console.log(`  ${key}: ${has(key) ? 'set' : 'MISSING'}`)
     console.log(`  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${secrets.values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === '' ? 'empty' : 'set'}`)
-    console.log(`  server binary: ${serverBin ?? (hasBuildScript ? 'scripts/build-server.sh' : `${SERVER_BIN} (${existsSync(repoPath(root, SERVER_BIN)) ? 'present' : 'missing'})`)}`)
+    for (const { arch } of SERVER_ARCHES) {
+      const source = serverBins[arch]
+        ?? (useBuildScript ? 'scripts/build-server.sh' : `${serverBinPath(arch)} (${existsSync(repoPath(root, serverBinPath(arch))) ? 'present' : 'missing'})`)
+      console.log(`  server binary ${arch}: ${source}`)
+    }
     console.log(`  output: ${dir}`)
     console.log('  steps:')
-    buildSteps({ ...options, serverBin, hasBuildScript }).forEach((step, i) => console.log(`    ${i + 1}. ${step}`))
+    buildSteps({ ...options, serverBins, hasBuildScript }).forEach((step, i) => console.log(`    ${i + 1}. ${step}`))
     if (gitProblems.length > 0 && !options.publish) console.log(`\nBefore --publish:\n${gitProblems.map((p) => `- ${p}`).join('\n')}`)
     if (problems.length > 0) {
       console.error(`\nProblems that would stop a real run:\n${problems.map((p) => `- ${p}`).join('\n')}`)
@@ -294,12 +328,14 @@ async function main() {
     run('cargo', ['test', '--workspace'], { cwd: root })
   }
 
-  const bundledServer = repoPath(root, SERVER_BIN)
-  if (serverBin !== null) {
-    mkdirSync(dirname(bundledServer), { recursive: true })
-    copyFileSync(serverBin, bundledServer)
-  } else if (hasBuildScript) {
-    run(bashCommand(process.env, existsSync), ['scripts/build-server.sh'], { cwd: root })
+  if (useBuildScript) {
+    run(bashCommand(process.env, existsSync), ['scripts/build-server.sh', '--arch', 'all'], { cwd: root })
+  } else {
+    for (const [arch, file] of Object.entries(serverBins)) {
+      const bundled = repoPath(root, serverBinPath(arch))
+      mkdirSync(dirname(bundled), { recursive: true })
+      copyFileSync(file, bundled)
+    }
   }
 
   run('node', [join(root, 'scripts', 'release-preflight.mjs')], { env, cwd: root })
@@ -316,10 +352,12 @@ async function main() {
   copyFileSync(join(bundle, 'nsis', windows.nsisSig), join(dir, windows.nsisSig))
   if (windows.msi) copyFileSync(join(bundle, 'msi', windows.msi), join(dir, windows.msi))
   if (windows.msiSig) copyFileSync(join(bundle, 'msi', windows.msiSig), join(dir, windows.msiSig))
-  const serverName = serverAssetName(version)
-  const serverBytes = readFileSync(bundledServer)
-  writeFileSync(join(dir, serverName), serverBytes)
-  writeFileSync(join(dir, `${serverName}.sha256`), sha256Line(serverBytes, serverName))
+  for (const { arch } of SERVER_ARCHES) {
+    const serverName = serverAssetName(version, arch)
+    const serverBytes = readFileSync(repoPath(root, serverBinPath(arch)))
+    writeFileSync(join(dir, serverName), serverBytes)
+    writeFileSync(join(dir, `${serverName}.sha256`), sha256Line(serverBytes, serverName))
+  }
 
   const pubDate = new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z')
   run('node', [join(root, 'scripts', 'write-update-manifest.mjs')], {

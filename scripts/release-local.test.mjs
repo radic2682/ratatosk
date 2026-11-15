@@ -46,12 +46,17 @@ test('the default env file sits outside the repo', () => {
 })
 
 test('dry run is the default; publishing needs --build', () => {
-  const base = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBin: null }
+  const base = { build: false, publish: false, clobber: false, draft: false, skipChecks: false, serverBins: {} }
   assert.deepEqual(parseArgs([]), base)
   assert.deepEqual(parseArgs(['--dry-run']), base)
-  assert.deepEqual(parseArgs(['--build', '--publish', '--clobber', '--draft', '--skip-checks', '--server-bin', 'out/strata']),
-    { build: true, publish: true, clobber: true, draft: true, skipChecks: true, serverBin: 'out/strata' })
-  assert.equal(parseArgs(['--server-bin=/tmp/strata']).serverBin, '/tmp/strata')
+  assert.deepEqual(parseArgs(['--build', '--publish', '--clobber', '--draft', '--skip-checks', '--server-bin', 'x86_64=out/strata']),
+    { build: true, publish: true, clobber: true, draft: true, skipChecks: true, serverBins: { x86_64: 'out/strata' } })
+  assert.deepEqual(parseArgs(['--server-bin=aarch64=/tmp/strata', '--server-bin', 'x86_64=C:\\out\\strata']).serverBins,
+    { aarch64: '/tmp/strata', x86_64: 'C:\\out\\strata' })
+  assert.throws(() => parseArgs(['--server-bin', 'out/strata']), /<arch>=<file>/u)
+  assert.throws(() => parseArgs(['--server-bin', 'riscv64=out/strata']), /x86_64 or aarch64/u)
+  assert.throws(() => parseArgs(['--server-bin', 'aarch64=']), /<arch>=<file>/u)
+  assert.throws(() => parseArgs(['--server-bin', 'aarch64=a', '--server-bin', 'aarch64=b']), /twice/u)
   assert.throws(() => parseArgs(['--publish']), /--build/u)
   assert.throws(() => parseArgs(['--build', '--clobber']), /--publish/u)
   assert.throws(() => parseArgs(['--dry-run', '--build']), /exclude/u)
@@ -79,13 +84,17 @@ test('selects Windows artifacts for the exact version and requires the updater s
   assert.equal(selectWindowsArtifacts(['Strata_0.1.0_x64-setup.exe', 'Strata_0.1.0_x64-setup.exe.sig'], [], '0.1.0').msi, null)
 })
 
-test('upload list carries the server binary with its checksum and ends with latest.json', () => {
+test('upload list carries both server binaries with their checksums and ends with latest.json', () => {
   const windows = { nsis: 'a-setup.exe', nsisSig: 'a-setup.exe.sig', msi: 'a.msi', msiSig: null }
   assert.deepEqual(uploadList({ windows, version: '0.1.0' }), [
     'a-setup.exe', 'a-setup.exe.sig', 'a.msi',
-    'strata-0.1.0-x86_64-unknown-linux-musl', 'strata-0.1.0-x86_64-unknown-linux-musl.sha256', 'latest.json',
+    'strata-0.1.0-x86_64-unknown-linux-musl', 'strata-0.1.0-x86_64-unknown-linux-musl.sha256',
+    'strata-0.1.0-aarch64-unknown-linux-musl', 'strata-0.1.0-aarch64-unknown-linux-musl.sha256',
+    'latest.json',
   ])
-  assert.equal(serverAssetName('0.1.0'), 'strata-0.1.0-x86_64-unknown-linux-musl')
+  assert.equal(serverAssetName('0.1.0', 'x86_64'), 'strata-0.1.0-x86_64-unknown-linux-musl')
+  assert.equal(serverAssetName('0.1.0', 'aarch64'), 'strata-0.1.0-aarch64-unknown-linux-musl')
+  assert.throws(() => serverAssetName('0.1.0', 'arm'), /unknown server arch/u)
   assert.equal(sha256Line(Buffer.from('abc'), 'x'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  x\n')
 })
 
@@ -109,13 +118,15 @@ test('builds manifest env and gh arguments', () => {
 })
 
 test('plan lists checks, the server source and the publish step', () => {
-  const plain = buildSteps({ publish: false, clobber: false, skipChecks: false, serverBin: null, hasBuildScript: true })
+  const plain = buildSteps({ publish: false, clobber: false, skipChecks: false, serverBins: {}, hasBuildScript: true })
   assert.ok(plain.some((s) => s.includes('release-scan')))
-  assert.ok(plain.some((s) => s.includes('build-server.sh')))
+  assert.ok(plain.some((s) => s.includes('build-server.sh --arch all') && s.includes('server/aarch64/strata')))
   assert.ok(plain.at(-1).includes('no --publish'))
-  const pub = buildSteps({ publish: true, clobber: false, skipChecks: true, serverBin: 'x', hasBuildScript: false })
+  const pub = buildSteps({ publish: true, clobber: false, skipChecks: true, serverBins: { aarch64: 'x' }, hasBuildScript: true })
   assert.equal(pub.some((s) => s.includes('release-scan')), false)
-  assert.ok(pub.some((s) => s.includes('copy server binary from x')))
+  assert.equal(pub.some((s) => s.includes('build-server.sh')), false)
+  assert.ok(pub.some((s) => s.includes('copy aarch64 server binary from x')))
+  assert.ok(pub.some((s) => s.includes('use the x86_64 server binary already at app/src-tauri/resources/server/x86_64/strata')))
   assert.ok(pub.at(-1).includes('--verify-tag'))
 })
 
