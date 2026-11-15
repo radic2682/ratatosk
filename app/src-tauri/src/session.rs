@@ -419,8 +419,7 @@ pub fn describe_drop(exit_code: Option<i32>, stderr: &str, before_hello: bool) -
         let mut details = if f.generic {
             f.detail.clone()
         } else {
-            format!("{}
-{}", f.summary, f.detail)
+            format!("{}\n{}", f.summary, f.detail)
         };
         if details.trim().is_empty() {
             if let Some(c) = exit_code {
@@ -572,16 +571,18 @@ mod job {
 
 /// Once ssh exits, ends whatever it left running (see [`job`]).
 fn watch_child(child: Arc<Mutex<Child>>, job: Arc<Option<job::Job>>) {
-    let _ = std::thread::Builder::new().name("ssh-watch".into()).spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(200));
-        let exited = !matches!(lock(&child).try_wait(), Ok(None));
-        if exited {
-            if let Some(j) = job.as_ref() {
-                j.terminate();
+    let _ = std::thread::Builder::new()
+        .name("ssh-watch".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let exited = !matches!(lock(&child).try_wait(), Ok(None));
+            if exited {
+                if let Some(j) = job.as_ref() {
+                    j.terminate();
+                }
+                return;
             }
-            return;
-        }
-    });
+        });
 }
 
 /// Collects ssh's stderr in the background, keeping the tail.
@@ -1615,7 +1616,11 @@ mod tests {
     fn drop_messages() {
         let lost = "연결이 끊겼습니다. 다시 연결하세요.";
         let not_started = "서버 프로그램을 시작하지 못했습니다. 다시 연결하세요.";
-        assert_eq!(describe_drop(Some(-1), "", false), lost);
+        assert_eq!(
+            describe_drop(Some(-1), "", false),
+            format!("{lost}\n\nssh 종료 코드 -1")
+        );
+        assert_eq!(describe_drop(None, "", false), lost);
         assert_eq!(
             describe_drop(Some(255), "Timeout, server localhost not responding.", false),
             format!(
