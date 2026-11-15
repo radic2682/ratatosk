@@ -155,3 +155,40 @@ export function layoutRows(
   }
   return rows;
 }
+
+/**
+ * Compact form of consecutive rows (port of `compact_downs` in crates/protocol), so the mock
+ * answers `Log { compact: true }` like the real server. `laneColors` is the arriving colors at
+ * the first row. Returns null when the rows can't be encoded (the caller sends full rows).
+ */
+export function compactDowns(laneColors: (number | null)[], lanes: number[], downs: Segment[][]): { down: Segment[]; bends: number[] }[] | null {
+  let arriving: (number | null)[] = laneColors.slice();
+  const out: { down: Segment[]; bends: number[] }[] = [];
+  for (let r = 0; r < downs.length; r++) {
+    const lane = lanes[r];
+    const down = downs[r];
+    const froms = new Map<number, number>();
+    for (const s of down) froms.set(s.from, (froms.get(s.from) ?? 0) + 1);
+    const arrives = (c: number) => arriving[c] ?? null;
+    for (let c = 0; c < arriving.length; c++) if (c !== lane && arrives(c) !== null && !froms.get(c)) return null;
+    const row = { down: [] as Segment[], bends: [] as number[] };
+    const bent: Segment[] = [];
+    for (const s of down) {
+      if (s.from === lane || arrives(s.from) !== s.color) row.down.push(s);
+      else if (s.from !== s.to || (froms.get(s.from) ?? 0) > 1) bent.push(s);
+    }
+    bent.sort((a, b) => a.from - b.from || a.to - b.to);
+    for (const s of bent) {
+      const n = row.bends.length;
+      if (n >= 3 && row.bends[n - 3] + row.bends[n - 1] === s.from && row.bends[n - 2] + row.bends[n - 1] === s.to) row.bends[n - 1]++;
+      else row.bends.push(s.from, s.to, 1);
+    }
+    out.push(row);
+    const next: (number | null)[] = [];
+    for (const s of down) if (s.from !== s.to) next[s.to] = s.color;
+    for (const s of down) if (s.from === s.to) next[s.to] = s.color;
+    for (let i = 0; i < next.length; i++) if (next[i] === undefined) next[i] = null;
+    arriving = next;
+  }
+  return out;
+}

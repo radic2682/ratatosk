@@ -271,7 +271,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       case "log":
         if (slow) await sleep(900);
         if (req.offset > 0 && location.hash.includes("demo=loading")) await new Promise(() => {});
-        return { type: "log", ...repo().log(req.offset, req.limit) };
+        return { type: "log", ...repo().log(req.offset, req.limit, !!req.compact) };
       case "findCommit":
         return { type: "found", row: repo().findCommit(req.sha) };
       case "search":

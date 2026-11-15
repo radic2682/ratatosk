@@ -68,7 +68,8 @@ export type Request =
   | { type: "listDir"; path: string }
   | { type: "openRepo"; path: string }
   | { type: "refs" }
-  | { type: "log"; offset: number; limit: number }
+  /** `compact`: ask for the compact graph encoding (laneColors + bends; see expandCompactPage). */
+  | { type: "log"; offset: number; limit: number; compact?: boolean }
   | { type: "findCommit"; sha: string }
   | { type: "search"; query: string; limit: number }
   | { type: "commitDetail"; sha: string }
@@ -151,7 +152,8 @@ export type Response =
   | { type: "dir"; path: string; entries: DirEntry[] }
   | { type: "repo"; info: RepoInfo }
   | { type: "refs"; refs: Refs }
-  | { type: "log"; total: number; offset: number; rows: GraphRow[] }
+  /** `laneColors`: present when the rows are compact (arriving colors at the first row, by column). */
+  | { type: "log"; total: number; offset: number; rows: GraphRow[]; laneColors?: (number | null)[] | null }
   | { type: "found"; row: number | null }
   | { type: "searchHits"; rows: number[] }
   | { type: "commitDetail"; detail: CommitDetail }
@@ -310,6 +312,11 @@ export interface GraphRow {
   color: number;
   down: Segment[];
   refs: RefLabel[];
+  /**
+   * Compact Log answers only: runs `[from, to, count, …]` of segments keeping the color arriving
+   * at `from`. useRepo expands every page (expandCompactPage) before rows reach the graph.
+   */
+  bends?: number[];
 }
 
 export interface Segment {

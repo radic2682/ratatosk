@@ -71,15 +71,15 @@ export interface Cols {
   sha: number;
 }
 
-/** Column widths for a graph pane `w` px wide. */
-export function columnsFor(w: number): Cols {
+/** Column widths for a graph pane `w` px wide; `showSha` is the 설정 switch (shown only when wide enough). */
+export function columnsFor(w: number, showSha = true): Cols {
   return {
     refMax: w >= 1000 ? 240 : w >= 700 ? 160 : 120,
     graphMax: Math.round(Math.max(64, Math.min(240, w * 0.22))),
     author: w >= 700 ? 140 : 34,
     authorName: w >= 700,
     date: w >= 600 ? 84 : 64,
-    sha: w >= 900 ? 76 : 0,
+    sha: showSha && w >= 900 ? 76 : 0,
   };
 }
 
@@ -205,4 +205,54 @@ export function chipGroupWidth(chips: Chip[], measure: (text: string) => number)
 export function refColumnWidth(groups: number[], max = REF_MAX): number {
   const need = Math.max(0, ...groups);
   return need === 0 ? REF_GUTTER : Math.min(max, Math.max(REF_GUTTER, need));
+}
+
+// ───────────── compact Log encoding ─────────────
+// `Log { compact: true }` answers leave out straight pass-throughs and same-color bends (see
+// `GraphRow` in crates/protocol and docs/spec.md "Log pages and the compact graph encoding").
+// expandCompactPage rebuilds every row's full `down` before anything draws it.
+
+interface Seg {
+  from: number;
+  to: number;
+  color: number;
+}
+
+/** Colors arriving at each column of the next row, from a row's full `down`; bends first, straights win. */
+export function arrivingColors(down: readonly Seg[]): (number | null)[] {
+  const out: (number | null)[] = [];
+  for (const s of down) if (s.from !== s.to) out[s.to] = s.color;
+  for (const s of down) if (s.from === s.to) out[s.to] = s.color;
+  for (let i = 0; i < out.length; i++) if (out[i] === undefined) out[i] = null;
+  return out;
+}
+
+/**
+ * Full `down` for each row of one compact page, top to bottom (the decoding rule in the
+ * protocol's GraphRow doc). `laneColors` is the page's arriving colors at its first row.
+ * Returns new rows; `bends` is dropped.
+ */
+export function expandCompactPage<R extends { lane: number; down: Seg[]; bends?: number[] }>(laneColors: readonly (number | null)[], rows: readonly R[]): R[] {
+  let arriving: readonly (number | null | undefined)[] = laneColors;
+  return rows.map((row) => {
+    const down: Seg[] = row.down.slice();
+    const taken = new Set(row.down.map((s) => s.from));
+    const b = row.bends ?? [];
+    for (let k = 0; k + 2 < b.length; k += 3) {
+      const [from, to, count] = [b[k], b[k + 1], b[k + 2]];
+      for (let i = 0; i < count; i++) {
+        down.push({ from: from + i, to: to + i, color: arriving[from + i] ?? 0 });
+        taken.add(from + i);
+      }
+    }
+    for (let c = 0; c < arriving.length; c++) {
+      const color = arriving[c];
+      if (color != null && c !== row.lane && !taken.has(c)) down.push({ from: c, to: c, color });
+    }
+    down.sort((x, y) => x.to - y.to || x.from - y.from);
+    arriving = arrivingColors(down);
+    const out = { ...row, down };
+    delete out.bends;
+    return out;
+  });
 }

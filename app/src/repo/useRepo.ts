@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, call, toRpcError } from "../bridge";
 import type { GraphRow, Refs, RepoInfo, Request, RpcError, Status, UndoEntry } from "../protocol";
 import { errorHint } from "../core/changes";
+import { expandCompactPage } from "../core/graph";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
 
@@ -142,9 +143,11 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
       if (pending.current.get(p) === g) return;
       pending.current.set(p, g);
       try {
-        const res = await call(sessionId, { type: "log", offset: p * PAGE, limit: PAGE }, "log");
+        const res = await call(sessionId, { type: "log", offset: p * PAGE, limit: PAGE, compact: true }, "log");
         if (!alive.current || g !== genRef.current) return;
-        pages.current.set(p, { gen: g, rows: res.rows });
+        // No laneColors: an older server sent full rows.
+        const rows = res.laneColors ? expandCompactPage(res.laneColors, res.rows) : res.rows;
+        pages.current.set(p, { gen: g, rows });
         setTotal(res.total);
         setVersion((v) => v + 1);
       } catch (e) {

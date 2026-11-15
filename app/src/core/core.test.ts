@@ -59,6 +59,7 @@ describe("graph helpers", () => {
     expect(columnsFor(560).sha).toBe(0);
     expect(columnsFor(560).authorName).toBe(false);
     expect(columnsFor(1000).sha).toBeGreaterThan(0);
+    expect(columnsFor(1000, false).sha).toBe(0);
   });
   it("graph column grows with lanes up to a cap", () => {
     expect(graphWidth(1, 200)).toBe(52);

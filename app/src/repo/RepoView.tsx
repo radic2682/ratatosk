@@ -143,6 +143,8 @@ export function RepoView({
   /** The built-in example repo: no server, so nothing that would leave the app. */
   const isExample = !!tab.demo;
   const [prune, setPrune] = useState(() => readJson<boolean>(`strata.prune:${repoKey}`, false));
+  /** A message for the commit box after Ctrl+Z undid a commit. */
+  const [restoreMsg, setRestoreMsg] = useState<{ message: string; nonce: number } | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<SearchHandle>(null);
@@ -574,6 +576,15 @@ export function RepoView({
     const e = redo ? api.undo.redo : api.undo.undo;
     if (!e || e.blocked || offline || api.busy) return;
     const label = redo ? redoLabel(e) : undoLabel(e);
+    // Undoing a commit puts its message back into an empty commit box, like the box's own undo.
+    let message: string | null = null;
+    if (!redo && e.kind === "commit" && api.info.headSha) {
+      try {
+        message = (await call(sessionId, { type: "commitDetail", sha: api.info.headSha }, "commitDetail")).detail.message;
+      } catch {
+        message = null;
+      }
+    }
     const ok = await run({ type: redo ? "redo" : "undo", id: e.id }, redo ? t("다시 실행하지 못했습니다") : t("되돌리지 못했습니다"), {
       onError: (err) => {
         if (err.code !== "conflict") return false;
@@ -583,6 +594,7 @@ export function RepoView({
       },
     });
     if (!ok) return;
+    if (message) setRestoreMsg({ message, nonce: Date.now() });
     api.toast(
       {
         kind: "info",
@@ -1156,7 +1168,7 @@ export function RepoView({
                   </div>
                 </div>
               ) : (
-                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} />
+                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} />
               )}
             </DiffHost.Provider>
           </div>

@@ -25,6 +25,7 @@ import {
   type Chip,
   type Cols,
 } from "../core/graph";
+import { usePrefs, type DateFormat } from "../core/prefs";
 import { readJson, writeJson } from "../core/storage";
 import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
@@ -97,7 +98,9 @@ export function Graph(p: GraphProps) {
 
   const wipOff = p.hasWip ? 1 : 0;
   const count = p.total + wipOff;
-  const cols = useMemo(() => columnsFor(width), [width]);
+  // 설정 → 그래프: SHA column on/off and the date format (rows re-render when it changes).
+  const prefs = usePrefs();
+  const cols = useMemo(() => columnsFor(width, prefs.showSha), [width, prefs.showSha]);
   const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("strata.graphW", null));
   const graphW = userW ?? graphWidth(laneMax, cols.graphMax);
   // Branch-chip column follows the widest chip group on screen (grows at once, shrinks after idle).
@@ -549,7 +552,7 @@ export function Graph(p: GraphProps) {
       continue;
     }
     rows.push(
-      <Row key={d} d={d} y={d * GEO.row + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} />,
+      <Row key={d} d={d} y={d * GEO.row + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
     );
   }
 
@@ -626,6 +629,8 @@ const Row = memo(function Row({
   y,
   onMenu,
 }: {
+  /** Only here so a date-format change re-renders the memoized row (relTime reads the setting). */
+  dateFormat: DateFormat;
   d: number;
   row: GraphRow | undefined;
   sel: boolean;

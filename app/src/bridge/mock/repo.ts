@@ -24,7 +24,7 @@ import type {
   Status,
 } from "../../protocol";
 import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
-import { layoutRows, type MockCommit } from "./lanes";
+import { compactDowns, layoutRows, type MockCommit } from "./lanes";
 
 interface Snap {
   headBranch: string | null;
@@ -354,9 +354,21 @@ export class MockRepo {
     };
   }
 
-  log(offset: number, limit: number) {
-    const rows = this.graph();
-    return { total: rows.length, offset, rows: rows.slice(offset, offset + limit) };
+  /** With `compact`, answers like the real server's compact encoding (laneColors + bends). */
+  log(offset: number, limit: number, compact = false): { total: number; offset: number; rows: GraphRow[]; laneColors?: (number | null)[] } {
+    const all = this.graph();
+    const rows = all.slice(offset, offset + limit);
+    if (!compact) return { total: all.length, offset, rows };
+    const laneColors: (number | null)[] = [];
+    const above = offset > 0 ? all[offset - 1] : undefined;
+    if (above) {
+      for (const s of above.down) if (s.from !== s.to) laneColors[s.to] = s.color;
+      for (const s of above.down) if (s.from === s.to) laneColors[s.to] = s.color;
+      for (let i = 0; i < laneColors.length; i++) if (laneColors[i] === undefined) laneColors[i] = null;
+    }
+    const packed = compactDowns(laneColors, rows.map((r) => r.lane), rows.map((r) => r.down));
+    if (!packed) return { total: all.length, offset, rows };
+    return { total: all.length, offset, laneColors, rows: rows.map((r, i) => ({ ...r, down: packed[i].down, ...(packed[i].bends.length ? { bends: packed[i].bends } : {}) })) };
   }
 
   findCommit(sha: string): number | null {

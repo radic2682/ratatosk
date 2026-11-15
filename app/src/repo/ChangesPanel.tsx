@@ -42,6 +42,7 @@ export function ChangesPanel({
   draftKey,
   onHistory,
   onBlame,
+  restoreMessage,
 }: {
   api: RepoApi;
   sessionId: string;
@@ -49,6 +50,8 @@ export function ChangesPanel({
   draftKey: string;
   onHistory: (path: string) => void;
   onBlame: (path: string) => void;
+  /** Set after Ctrl+Z undid a commit: its message goes back into an empty box. */
+  restoreMessage?: { message: string; nonce: number } | null;
 }) {
   const { status, flash } = api;
   const [sel, setSel] = useState<Sel>(null);
@@ -100,6 +103,14 @@ export function ChangesPanel({
       })
       .catch(() => {});
   }, [sessionId, offline]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!restoreMessage) return;
+    const back = splitMessage(restoreMessage.message);
+    setSummary((s) => s || back.summary);
+    setDesc((d) => d || back.description);
+    setCoAuthors((c) => (c.length ? c : back.coAuthors));
+  }, [restoreMessage]);
 
   // During a merge, cherry-pick or revert, start from git's own message (.git/MERGE_MSG), the
   // one 계속 would use. Once per operation, and only into an empty box.
