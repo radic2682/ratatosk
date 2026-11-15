@@ -1,10 +1,9 @@
 // Views that take over the graph pane: file history, blame, and compare.
+import { Avatar } from "../ui/Avatar";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, FileClock, GitCompare, History, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
-import { avatarColor } from "../core/graph";
 import { languageFor } from "../core/highlight";
-import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
 import { t } from "../i18n";
 import type { BlameLine, FileChange, FileDiff, HistoryEntry } from "../protocol";
@@ -126,9 +125,7 @@ export function HistoryView({ sessionId, path, onClose, onJump }: { sessionId: s
             >
               <span className="hist-msg">{e.summary}</span>
               <span className="hist-meta">
-                <span className="av xs" style={{ background: avatarColor(e.author) }}>
-                  {initials(e.author)}
-                </span>
+                <Avatar name={e.author} size="xs" />
                 {e.author} · <span data-tip={absTime(e.time)}>{relTime(e.time)}</span> · <span className="mono">{e.short}</span>
                 {e.path !== path && <span className="chip">{e.path}</span>}
               </span>

@@ -4,6 +4,7 @@ import pkg from "../../package.json";
 import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
 import { isDemo } from "../demo";
+import { getAvatarPref, setAvatarPref, type AvatarPref } from "../ui/avatars";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { Logo } from "../ui/Logo";
 import { notify } from "../ui/notify";
@@ -62,6 +63,11 @@ export function AppMenu({
   useDismiss(open, ref, close);
   const lang = getLangPref();
   const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  const [avatarPref, setAvatarPrefState] = useState<AvatarPref>(getAvatarPref);
+  const pickAvatar = (p: AvatarPref) => {
+    setAvatarPrefState(p);
+    setAvatarPref(p);
+  };
   const pickAuto = (m: number) => {
     setAutoMin(m);
     writeJson(AUTO_FETCH_KEY, m);
@@ -106,6 +112,9 @@ export function AppMenu({
               }}
             />
           ))}
+          <div className="menu-h">{t("프로필 사진")}</div>
+          <Radio on={avatarPref === "off"} label={t("끄기")} onPick={() => pickAvatar("off")} />
+          <Radio on={avatarPref === "gravatar"} label="Gravatar" onPick={() => pickAvatar("gravatar")} />
           <div className="menu-h">{t("자동 Fetch")}</div>
           {[0, 5, 15, 30].map((m) => (
             <Radio key={m} on={autoMin === m} label={m ? t("{n}분마다", { n: m }) : t("끄기")} onPick={() => pickAuto(m)} />

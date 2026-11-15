@@ -82,10 +82,18 @@ export const NODE_GAP = 2;
 export const ELBOW = 12;
 
 /** Radius of the hole cut into the edge layer around a node. */
-export function clipRadius(merge: boolean, head: boolean): number {
+export function clipRadius(merge: boolean, head: boolean, photo = false): number {
   if (head) return (merge ? HEAD_RING_MERGE : HEAD_RING) + 1;
+  if (photo && !merge) return PHOTO_RING + PHOTO_RING_W / 2 + NODE_GAP;
   return (merge ? MERGE_R : NODE_R) + NODE_GAP;
 }
+
+/**
+ * Photo nodes: the photo fills NODE_R and hides the lane colour, so a 2px lane-colour ring
+ * sits right outside it (10.5..12.5). The HEAD ring (14..16) keeps a 1.5px gap from it.
+ */
+export const PHOTO_RING = NODE_R + 1;
+export const PHOTO_RING_W = 2;
 
 /**
  * How a segment from lane `from` (row i) to lane `to` (row i+1) is drawn inside the row band.

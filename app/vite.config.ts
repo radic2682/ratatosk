@@ -25,6 +25,8 @@ export default defineConfig(() => ({
           port: 1421,
         }
       : undefined,
+    // The mock reads fictional portraits from design/avatars (dev only).
+    fs: { allow: [".", "../design/avatars"] },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],

@@ -528,4 +528,5 @@ export const en: Record<string, string> = {
   "바뀐 내용에서 줄 여러 개 고르기": "Select a range of lines in the diff",
   "메뉴 키": "Menu key",
   "Shift 클릭": "Shift-click",
+  "프로필 사진": "Profile photos",
 };

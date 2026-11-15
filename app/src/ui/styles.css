@@ -3782,3 +3782,16 @@ code,
     animation: none !important;
   }
 }
+
+/* profile photos (settings: 프로필 사진) */
+.av.photo {
+  background: var(--chrome-active);
+  overflow: hidden;
+}
+.av.photo img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}

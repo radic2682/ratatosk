@@ -1,10 +1,10 @@
+import { Avatar } from "../ui/Avatar";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, FileClock, History, Maximize2 } from "lucide-react";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
 import type { CommitDetail, FileDiff, GraphRow } from "../protocol";
-import { avatarColor } from "../core/graph";
-import { initials, reflow } from "../core/text";
+import { reflow } from "../core/text";
 import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
 import { isDemo } from "../demo";
@@ -138,9 +138,7 @@ export function CommitInfo({
             </>
           )}
           <div className="ci-author">
-            <span className="av lg" style={{ background: avatarColor(email || author) }}>
-              {initials(author)}
-            </span>
+            <Avatar name={author} email={email} size="lg" fetch />
             <div className="ci-who">
               <b>{author}</b>
               <span>{email}</span>

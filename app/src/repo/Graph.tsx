@@ -1,7 +1,7 @@
+import { Avatar } from "../ui/Avatar";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Cloud, Diamond, GitCommitHorizontal } from "lucide-react";
 import {
-  avatarColor,
   chipsOf,
   clipRadius,
   columnsFor,
@@ -20,6 +20,8 @@ import {
   MERGE_R,
   NODE_GAP,
   NODE_R,
+  PHOTO_RING,
+  PHOTO_RING_W,
   ROW,
   shade,
   type Chip,
@@ -28,6 +30,7 @@ import {
 import { readJson, writeJson } from "../core/storage";
 import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
+import { avatars, updateAvatarDpr, useAvatarVersion } from "../ui/avatars";
 import { t } from "../i18n";
 import type { GraphRow } from "../protocol";
 import { cx } from "../ui/util";
@@ -91,6 +94,7 @@ export function Graph(p: GraphProps) {
   const [top, setTop] = useState(0);
   const [laneMax, setLaneMax] = useState(2);
   const [palette, setPalette] = useState<Palette>(() => readPalette());
+  const avatarVersion = useAvatarVersion();
 
   const wipOff = p.hasWip ? 1 : 0;
   const count = p.total + wipOff;
@@ -177,15 +181,23 @@ export function Graph(p: GraphProps) {
       m = Math.max(m, r.lane + 1);
       for (const s of r.down) m = Math.max(m, s.from + 1, s.to + 1);
     }
+    // Profile photos only for rows on screen (queued ones that scrolled away are dropped).
+    const emails: string[] = [];
+    for (let d = first; d < visEnd; d++) {
+      const r = p.get(d - wipOff);
+      if (r?.email) emails.push(r.email);
+    }
+    avatars.want(emails, { screen: true });
     if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
     if (m > laneMax) setLaneMax(m);
     else if (m < laneMax) shrinkTimer.current = window.setTimeout(() => setLaneMax(m), 400);
-  }, [first, height, count, p.version, wipOff]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [first, height, count, p.version, wipOff, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => void (shrinkTimer.current && clearTimeout(shrinkTimer.current)), []);
 
   const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
   useEffect(() => {
     const mq = matchMedia(`(resolution: ${dpr}dppx)`);
+    updateAvatarDpr(dpr);
     const on = () => setDpr(window.devicePixelRatio || 1);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
@@ -232,7 +244,7 @@ export function Graph(p: GraphProps) {
         const r = rowAt(d);
         if (!r) continue;
         x = laneX(r.lane);
-        rad = clipRadius(r.parents.length > 1, isHeadRow(r));
+        rad = clipRadius(r.parents.length > 1, isHeadRow(r), !!avatars.bitmap(r.email));
       }
       const y = yOf(d);
       ctx.moveTo(x + rad, y);
@@ -386,6 +398,23 @@ export function Graph(p: GraphProps) {
         ctx.fill();
         continue;
       }
+      const photo = avatars.bitmap(r.email);
+      if (photo) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(photo, x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
+        ctx.restore();
+        ctx.lineWidth = PHOTO_RING_W;
+        ctx.strokeStyle = c;
+        ctx.beginPath();
+        ctx.arc(x, y, PHOTO_RING, 0, Math.PI * 2);
+        ctx.stroke();
+        continue;
+      }
       const g = ctx.createLinearGradient(x, y - NODE_R, x, y + NODE_R);
       g.addColorStop(0, c);
       g.addColorStop(1, shade(c, 18));
@@ -397,7 +426,7 @@ export function Graph(p: GraphProps) {
       ctx.font = `700 8.5px ${palette.font}`;
       ctx.fillText(initials(r.author), x, y + 3.1);
     }
-  }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {
@@ -613,9 +642,7 @@ const Row = memo(function Row({
         {row.summary}
       </div>
       <div className="c-auth" style={{ width: cols.author }} data-tip={row.email ? `${row.author} <${row.email}>` : row.author}>
-        <span className="av" style={{ background: avatarColor(row.email || row.author) }}>
-          {initials(row.author)}
-        </span>
+        <Avatar name={row.author} email={row.email} />
         {cols.authorName && <span className="c-auth-name">{row.author}</span>}
       </div>
       <div className="c-date" style={{ width: cols.date }} data-tip={absTime(row.time)}>
