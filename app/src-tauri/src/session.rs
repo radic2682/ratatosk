@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use strata_protocol::{
-    read_frame, write_frame, ClientMsg, ErrorCode, Event, Request, Response, RpcError, RpcResult,
-    ServerMsg, PROTOCOL_VERSION,
+    read_frame_raw, write_frame, ClientMsg, ErrorCode, Event, Request, Response, RpcError,
+    RpcResult, ServerMsg, PROTOCOL_VERSION,
 };
 
 /// ssh options for every session.
@@ -1087,6 +1087,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How long [`reap`] waits for a killed child to be gone before giving up on it.
+const KILL_WAIT: Duration = Duration::from_secs(2);
+
 /// Waits up to `timeout` for the child, then kills it. Returns the exit code if known.
 fn reap(child: &Mutex<Child>, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
@@ -1097,7 +1100,7 @@ fn reap(child: &Mutex<Child>, timeout: Duration) -> Option<i32> {
                 Ok(Some(st)) => return st.code(),
                 Ok(None) if Instant::now() >= deadline => {
                     let _ = c.kill();
-                    return c.wait().ok().and_then(|s| s.code());
+                    break;
                 }
                 Ok(None) => {}
                 Err(_) => {
@@ -1108,6 +1111,16 @@ fn reap(child: &Mutex<Child>, timeout: Duration) -> Option<i32> {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+    // Killed: poll for the exit without holding the lock (a blocking `wait` under it would
+    // freeze every `kill`/`cancel` that needs the same lock) and give up after a bound.
+    let end = Instant::now() + KILL_WAIT;
+    while Instant::now() < end {
+        if let Ok(Some(st)) = lock(child).try_wait() {
+            return st.code();
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    None
 }
 
 // ───────────────────────── session ─────────────────────────
@@ -1537,19 +1550,22 @@ fn reader_loop(
 ) {
     let mut hello_tx = Some(hello_tx);
     let reason: Option<String> = loop {
-        let value: serde_json::Value = match read_frame(&mut reader) {
-            Ok(Some(v)) => v,
+        let buf = match read_frame_raw(&mut reader) {
+            Ok(Some(b)) => b,
             Ok(None) => break None,
-            Err(strata_protocol::FrameError::Json(e)) => {
-                // Body consumed, framing intact; skip it.
-                log::warn!("session {}: unreadable frame: {e}", session.id);
-                continue;
-            }
             Err(e) => break Some(format!("{e}")),
         };
-        let msg: ServerMsg = match serde_json::from_value(value.clone()) {
+        // Typed decode straight from the bytes; the generic parse is only
+        // for telling a broken frame's caller (pages run to megabytes, and
+        // parsing them twice showed up in the IPC time).
+        let msg: ServerMsg = match serde_json::from_slice(&buf) {
             Ok(m) => m,
             Err(e) => {
+                let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf) else {
+                    // Body consumed, framing intact; skip it.
+                    log::warn!("session {}: unreadable frame: {e}", session.id);
+                    continue;
+                };
                 // A response we can't decode must still release its caller.
                 if value.get("type").and_then(|t| t.as_str()) == Some("response") {
                     if let Some(id) = value.get("id").and_then(|i| i.as_u64()) {
@@ -1993,6 +2009,32 @@ fn msg_agentless_failed(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A child that will not exit on its own.
+    fn long_child() -> Child {
+        #[cfg(windows)]
+        let mut cmd = Command::new("ping");
+        #[cfg(windows)]
+        cmd.args(["-n", "60", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut cmd = Command::new("sleep");
+        #[cfg(not(windows))]
+        cmd.arg("60");
+        cmd.stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn a long-running child")
+    }
+
+    #[test]
+    fn reap_kills_within_a_bound_and_never_holds_the_lock_while_waiting() {
+        let child = Arc::new(Mutex::new(long_child()));
+        let t0 = Instant::now();
+        reap(&child, Duration::from_millis(100));
+        assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", t0.elapsed());
+        assert!(matches!(lock(&child).try_wait(), Ok(Some(_))));
+        // The lock is free afterwards, so `kill`/`cancel` cannot hang on it.
+        assert!(child.try_lock().is_ok());
+    }
 
     #[test]
     fn bootstrap_is_one_line_without_single_quotes_inside() {

@@ -16,6 +16,7 @@ mod repo;
 mod server;
 mod sign;
 mod status;
+mod store;
 mod submodule;
 mod undo;
 mod watch;
@@ -23,7 +24,9 @@ mod worktree;
 mod write_file;
 
 use std::io::{BufReader, BufWriter, Write};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use strata_protocol::{
     read_frame, write_frame, ClientMsg, ErrorCode, FrameError, RpcError, RpcResult, ServerMsg,
@@ -123,9 +126,49 @@ fn encode(msg: &ServerMsg) -> Option<Vec<u8>> {
     }
 }
 
+/// How long the server waits for a client frame before it assumes the
+/// connection is gone. The app pings every 10 s; a dropped network otherwise
+/// leaves the server (and its locks) around until TCP keepalive gives up,
+/// about two hours. `STRATA_IDLE_TIMEOUT` (seconds, `0` = never) overrides.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn idle_timeout() -> Option<Duration> {
+    let t = match std::env::var("STRATA_IDLE_TIMEOUT") {
+        Ok(v) => match v.trim().parse::<f64>() {
+            Ok(secs) if secs.is_finite() && secs >= 0.0 => Duration::from_secs_f64(secs),
+            _ => IDLE_TIMEOUT,
+        },
+        Err(_) => IDLE_TIMEOUT,
+    };
+    (!t.is_zero()).then_some(t)
+}
+
+/// Exits like a stdin EOF (children stopped, so git drops its lock files)
+/// once no frame arrived for `timeout`. `last` holds milliseconds since
+/// `start` of the last frame.
+fn watch_idle(timeout: Duration, start: Instant, last: Arc<AtomicU64>, procs: git::Procs) {
+    std::thread::Builder::new()
+        .name("idle".into())
+        .spawn(move || loop {
+            let since = start.elapsed() - Duration::from_millis(last.load(Ordering::Relaxed));
+            if since >= timeout {
+                log!("no client frame for {since:?}, exiting");
+                procs.kill_all();
+                std::process::exit(0);
+            }
+            std::thread::sleep((timeout - since).min(Duration::from_secs(1)));
+        })
+        .expect("spawn idle watch");
+}
+
 fn serve() {
     let (tx, rx) = crossbeam_channel::unbounded::<ServerMsg>();
     let procs = git::Procs::default();
+    let start = Instant::now();
+    let last_frame = Arc::new(AtomicU64::new(0));
+    if let Some(t) = idle_timeout() {
+        watch_idle(t, start, last_frame.clone(), procs.clone());
+    }
     let writer_procs = procs.clone();
 
     // One writer owns stdout, so frames never interleave.
@@ -156,7 +199,9 @@ fn serve() {
     loop {
         // Decoded in two steps so a request we cannot understand (say, from a
         // newer app) still gets an error answer under its id.
-        let msg = match read_frame::<_, serde_json::Value>(&mut stdin) {
+        let frame = read_frame::<_, serde_json::Value>(&mut stdin);
+        last_frame.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        let msg = match frame {
             Ok(Some(v)) => match serde_json::from_value::<ClientMsg>(v.clone()) {
                 Ok(m) => Ok(Some(m)),
                 Err(e) => {

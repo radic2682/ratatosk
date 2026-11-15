@@ -19,9 +19,18 @@ use crate::{git, log};
 
 /// Quiet time before a batch of events is reported.
 const DEBOUNCE: Duration = Duration::from_millis(150);
+/// Quiet time when only git's own files changed (a commit, a checkout from a
+/// terminal): git writes them within milliseconds, and the graph should
+/// follow quickly.
+const GIT_DEBOUNCE: Duration = Duration::from_millis(40);
 /// Longest a busy stream of events can delay a report.
 const MAX_DELAY: Duration = Duration::from_millis(1000);
 const POLL_EVERY: Duration = Duration::from_secs(1);
+/// How long new directories wait for their watches, so a burst of them
+/// shares one ignore check.
+const WATCH_DELAY: Duration = Duration::from_millis(30);
+/// New directories that get watches at once, at most, during a burst.
+const WATCH_CHUNK: usize = 512;
 /// Work-tree paths reported per batch.
 pub const SAMPLE: usize = 20;
 
@@ -265,14 +274,34 @@ fn ignored_dirs(root: &Path) -> HashSet<PathBuf> {
     set
 }
 
-fn is_ignored(root: &Path, dir: &Path) -> bool {
-    let Ok(rel) = dir.strip_prefix(root) else {
-        return false;
-    };
+/// The gitignored ones among `dirs` (absolute, under `root`), with one git
+/// call for all of them: a burst of new directories (an `npm install`, an
+/// unpacked archive) must not start a git per directory.
+fn ignored_among(root: &Path, dirs: &[PathBuf]) -> HashSet<PathBuf> {
+    let mut input = Vec::new();
+    for d in dirs {
+        if let Ok(rel) = d.strip_prefix(root) {
+            input.extend_from_slice(rel_str(rel).as_bytes());
+            input.extend_from_slice(&[b'/', 0]);
+        }
+    }
+    if input.is_empty() {
+        return HashSet::new();
+    }
     let mut c = git::read_cmd(root);
-    c.args(["check-ignore", "-q", "--"])
-        .arg(format!("{}/", rel_str(rel)));
-    git::run(&mut c).map(|o| o.ok()).unwrap_or(false)
+    c.args(["check-ignore", "-z", "--stdin"]);
+    let Ok(out) = git::run_with_input(&mut c, Some(&input)) else {
+        return HashSet::new();
+    };
+    // exit 1 = nothing ignored
+    if !out.ok() {
+        return HashSet::new();
+    }
+    out.stdout
+        .split(|&b| b == 0)
+        .filter_map(|r| r.strip_suffix(b"/"))
+        .map(|r| root.join(String::from_utf8_lossy(r).as_ref()))
+        .collect()
 }
 
 /// Drops gitignored paths from a sample.
@@ -358,21 +387,25 @@ pub fn start(cfg: Config, on_change: impl Fn(Change) + Send + 'static) -> Watch 
                 max: cfg.max_watches,
             };
             add_git_dirs(&mut a, &cfg)?;
+            let ignored = if cfg.bare {
+                HashSet::new()
+            } else {
+                ignored_dirs(&cfg.root)
+            };
             if !cfg.bare {
-                let ignored = ignored_dirs(&cfg.root);
                 add_tree(&mut a, &cfg.root, &worktree_skip(&cfg, &ignored))?;
             }
             log!("watching {} directories ({:?})", a.count, t0.elapsed());
             let count = a.count;
-            Ok((w, count))
+            Ok((w, count, ignored))
         });
 
     match setup {
-        Ok((w, count)) => {
+        Ok((w, count, ignored)) => {
             let (s, p) = (stop.clone(), polling.clone());
             std::thread::Builder::new()
                 .name("watch".into())
-                .spawn(move || event_loop(cfg, w, count, rx, s, p, on_change))
+                .spawn(move || event_loop(cfg, w, count, ignored, rx, s, p, on_change))
                 .expect("spawn watcher thread");
             Watch { stop, polling }
         }
@@ -403,31 +436,49 @@ struct Pending {
     last: Option<Instant>,
 }
 
+impl Pending {
+    fn quiet(&self) -> Duration {
+        if self.worktree {
+            DEBOUNCE
+        } else {
+            GIT_DEBOUNCE
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn event_loop(
     cfg: Config,
     mut w: notify::RecommendedWatcher,
     mut count: usize,
+    ignored: HashSet<PathBuf>,
     rx: crossbeam_channel::Receiver<notify::Result<notify::Event>>,
     stop: Arc<AtomicBool>,
     polling: Arc<AtomicBool>,
     on_change: impl Fn(Change),
 ) {
     let mut p = Pending::default();
-    let ignored = if cfg.bare {
-        HashSet::new()
-    } else {
-        ignored_dirs(&cfg.root)
-    };
+    // new directories waiting for watches
+    let mut watch_later: Vec<PathBuf> = Vec::new();
+    let mut later_since: Option<Instant> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let wait = match p.first {
-            Some(_) => DEBOUNCE
+        let mut wait = match p.first {
+            Some(_) => p
+                .quiet()
                 .saturating_sub(p.last.map(|l| l.elapsed()).unwrap_or_default())
                 .max(Duration::from_millis(5)),
             None => Duration::from_millis(200),
         };
+        if let Some(t) = later_since {
+            wait = wait.min(
+                WATCH_DELAY
+                    .saturating_sub(t.elapsed())
+                    .max(Duration::from_millis(5)),
+            );
+        }
         match rx.recv_timeout(wait) {
             Ok(Ok(ev)) => {
                 let mut new_dirs = absorb(&cfg, &ev, &mut p);
@@ -449,29 +500,14 @@ fn event_loop(
                         return poll_loop(cfg, stop, polling, on_change, Some(reason));
                     }
                     new_dirs.clear();
+                    watch_later.clear();
+                    later_since = None;
                 }
-                for d in new_dirs {
-                    let in_git = d.starts_with(&cfg.git_dir) || d.starts_with(&cfg.common_dir);
-                    let skip_ok = in_git || !is_ignored(&cfg.root, &d);
-                    if !skip_ok {
-                        continue;
-                    }
-                    let mut a = Notify {
-                        w: &mut w,
-                        count,
-                        max: cfg.max_watches,
-                    };
-                    let res = if in_git {
-                        add_tree(&mut a, &d, &|_: &Path| false)
-                    } else {
-                        add_tree(&mut a, &d, &worktree_skip(&cfg, &ignored))
-                    };
-                    count = a.count;
-                    if let Err(reason) = res {
-                        drop(w);
-                        return poll_loop(cfg, stop, polling, on_change, Some(reason));
-                    }
+                new_dirs.retain(|d| !watch_later.contains(d));
+                if !new_dirs.is_empty() {
+                    later_since.get_or_insert_with(Instant::now);
                 }
+                watch_later.extend(new_dirs);
             }
             Ok(Err(e)) => {
                 log!("watch error: {e}");
@@ -483,8 +519,37 @@ fn event_loop(
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
         }
+        // New directories get watches a moment later, once a burst pauses
+        // (or in chunks during a long one), with one ignore check for all.
+        let due = later_since.is_some_and(|t| t.elapsed() >= WATCH_DELAY);
+        if !watch_later.is_empty() && ((due && rx.is_empty()) || watch_later.len() >= WATCH_CHUNK) {
+            later_since = None;
+            let dirs = std::mem::take(&mut watch_later);
+            let (in_git, in_tree): (Vec<PathBuf>, Vec<PathBuf>) = dirs
+                .into_iter()
+                .partition(|d| d.starts_with(&cfg.git_dir) || d.starts_with(&cfg.common_dir));
+            let skip = ignored_among(&cfg.root, &in_tree);
+            let mut a = Notify {
+                w: &mut w,
+                count,
+                max: cfg.max_watches,
+            };
+            let mut res = Ok(());
+            for d in &in_git {
+                res = res.and_then(|_| add_tree(&mut a, d, &|_: &Path| false).map(|_| ()));
+            }
+            for d in in_tree.iter().filter(|d| !skip.contains(*d)) {
+                res = res
+                    .and_then(|_| add_tree(&mut a, d, &worktree_skip(&cfg, &ignored)).map(|_| ()));
+            }
+            count = a.count;
+            if let Err(reason) = res {
+                drop(w);
+                return poll_loop(cfg, stop, polling, on_change, Some(reason));
+            }
+        }
         if let (Some(first), Some(last)) = (p.first, p.last) {
-            if last.elapsed() >= DEBOUNCE || first.elapsed() >= MAX_DELAY {
+            if last.elapsed() >= p.quiet() || first.elapsed() >= MAX_DELAY {
                 flush(&cfg, std::mem::take(&mut p), &stop, &on_change);
             }
         }
@@ -519,6 +584,18 @@ fn absorb(cfg: &Config, ev: &notify::Event, p: &mut Pending) -> Vec<PathBuf> {
             // for a "both" rename the destination is the last path
             if may_be_new_dir && (ev.paths.len() == 1 || i == ev.paths.len() - 1) && path.is_dir() {
                 new_dirs.push(path.clone());
+            }
+            // Past the sample limit a work-tree path only needs telling apart
+            // from git's own files: skip building its name (file storms).
+            if p.overflow
+                && !cfg.bare
+                && path.starts_with(&cfg.root)
+                && !path.starts_with(&cfg.git_dir)
+                && !path.starts_with(&cfg.common_dir)
+                && !path.components().any(|c| c.as_os_str() == ".git")
+            {
+                p.worktree = true;
+                continue;
             }
             match locate(cfg, path) {
                 Where::Git(GitKind::Index) => p.index = true,

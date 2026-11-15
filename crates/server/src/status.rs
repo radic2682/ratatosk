@@ -225,6 +225,21 @@ pub const MAX_ENTRIES: usize = 100_000;
 const MAX_COUNTED_UNTRACKED: usize = 500;
 
 pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
+    // The three commands are independent: run them side by side. On big
+    // trees the line counts take as long as the status itself.
+    let count = |cached: bool| {
+        let root = root.to_path_buf();
+        std::thread::spawn(move || {
+            let mut c = git::read_cmd(&root);
+            if cached {
+                c.args(["diff", "--cached", "--numstat", "-z", "--no-ext-diff", "-M"]);
+            } else {
+                c.args(["diff", "--numstat", "-z", "--no-ext-diff", "--no-renames"]);
+            }
+            git::run(&mut c)
+        })
+    };
+    let (staged_counts, unstaged_counts) = (count(true), count(false));
     let out = git::run_ok(
         git::read_cmd(root).args([
             "status",
@@ -234,31 +249,15 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
             "--untracked-files=all",
         ]),
         "status",
-    )?;
-    let mut p = parse_porcelain(&out.stdout);
-
-    // Both counts can run while we look at the porcelain result.
-    let root_a = root.to_path_buf();
-    let unstaged_counts = std::thread::spawn(move || {
-        git::run(git::read_cmd(&root_a).args([
-            "diff",
-            "--numstat",
-            "-z",
-            "--no-ext-diff",
-            "--no-renames",
-        ]))
-    });
-    let staged = git::run(git::read_cmd(root).args([
-        "diff",
-        "--cached",
-        "--numstat",
-        "-z",
-        "--no-ext-diff",
-        "-M",
-    ]))?;
+    );
+    let staged = staged_counts
+        .join()
+        .map_err(|_| git::internal("numstat thread panicked"))??;
     let unstaged = unstaged_counts
         .join()
         .map_err(|_| git::internal("numstat thread panicked"))??;
+    let mut p = parse_porcelain(&out?.stdout);
+
     // Counts are decoration; a failure here (e.g. no HEAD yet) must not hide the status.
     let staged = if staged.ok() {
         parse_numstat(&staged.stdout)

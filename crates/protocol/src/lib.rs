@@ -1623,6 +1623,16 @@ pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), Fra
 pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
     r: &mut R,
 ) -> Result<Option<T>, FrameError> {
+    match read_frame_raw(r)? {
+        Some(buf) => Ok(Some(serde_json::from_slice(&buf)?)),
+        None => Ok(None),
+    }
+}
+
+/// Reads one frame's body without decoding it, so a reader can try a typed
+/// decode first and fall back to a generic one without parsing twice on the
+/// common path. `Ok(None)` on clean EOF before a new frame starts.
+pub fn read_frame_raw<R: Read>(r: &mut R) -> Result<Option<Vec<u8>>, FrameError> {
     // A clean EOF is only one that lands exactly between frames; EOF partway
     // through the length prefix means the peer died mid-frame.
     let mut len = [0u8; 4];
@@ -1642,7 +1652,7 @@ pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(
     }
     let mut buf = vec![0u8; n];
     r.read_exact(&mut buf)?;
-    Ok(Some(serde_json::from_slice(&buf)?))
+    Ok(Some(buf))
 }
 
 #[cfg(test)]

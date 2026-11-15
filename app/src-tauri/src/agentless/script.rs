@@ -36,6 +36,7 @@ pub const OPS: &[&str] = &[
     "open",
     "snap",
     "poll",
+    "pollg",
     "revlist",
     "show",
     "meta",
@@ -109,6 +110,9 @@ const HELPERS: &[&str] = &[
     r#"S_ick() { cksum <"$(g rev-parse --git-path index)"; }"#,
     r#"S_opst() { S_gd=$(g rev-parse --absolute-git-dir) || return 1; for S_f in rebase-merge rebase-apply/rebasing rebase-apply/applying rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e "$S_gd/$S_f" ] && printf "%s\n" "$S_f"; done; return 0; }"#,
     r#"S_refs() { g for-each-ref "--format=%(objectname)^{} %(objectname) %(refname) %(upstream)" refs/heads refs/remotes refs/tags | g cat-file "--batch-check=%(objectname) %(objecttype) %(rest)"; }"#,
+    r#"S_rq0() { g for-each-ref "--format=%(objectname) %(refname) %(upstream)" refs/heads refs/remotes refs/tags; }"#,
+    r#"S_refsp() { S_rq0 >"$S_T/rq" || return 1; if [ "$1" != f ] && [ -f "$S_T/rq0" ] && [ "$(cat "$S_T/rqr" 2>/dev/null)" = "$PWD" ] && cmp -s "$S_T/rq" "$S_T/rq0"; then return 75; fi; mv -f "$S_T/rq" "$S_T/rq0" && printf "%s" "$PWD" >"$S_T/rqr"; sed "s/^\([0-9a-fA-F]*\) /\1^{} \1 /" "$S_T/rq0" | g cat-file "--batch-check=%(objectname) %(objecttype) %(rest)"; }"#,
+    r#"S_rlo() { cat "$S_T/rl"; return "$(cat "$S_T/rlc" 2>/dev/null || echo 1)"; }"#,
     r#"S_snap() { S_pt S_refs; S_pt g symbolic-ref -q HEAD; S_pt g rev-parse -q --verify HEAD; S_pt g log -g -z "--format=%H %gs" refs/stash --; S_pt g config -z --get-regexp "^remote\..*\.url$"; }"#,
     r#"S_dtree() { if S_p=$(g rev-parse -q --verify "$1^1" 2>/dev/null); then g diff-tree -r -M -z --raw --numstat --no-commit-id --no-ext-diff "$S_p" "$1"; else g diff-tree -r -M -z --raw --numstat --no-commit-id --no-ext-diff --root "$1"; fi; }"#,
     r#"S_cap() { S_mx=$1; shift; "$@" | head -c "$S_mx"; }"#,
@@ -124,8 +128,9 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_scan() { S_x "$1"; S_cd "$S_P"; S_top=$(pwd -P); find "$S_top" -maxdepth "$2" "(" -name ".?*" ! -name .git -o -name node_modules -o -name target ")" -prune -o -name .git -print 2>/dev/null; return 0; }"#,
     r#"S_o_open() { S_x "$1"; S_cd "$S_P"; S_pt g rev-parse --is-bare-repository; S_pt g rev-parse --absolute-git-dir; S_pt S_cdir; S_pt g rev-parse --show-toplevel; S_pt S_cnt; }"#,
     r#"S_o_snap() { S_cd "$1"; S_snap; }"#,
-    r#"S_o_poll() { S_cd "$1"; S_snap; S_pt g status --porcelain=v2 -z --untracked-files=all; S_pt g diff --numstat -z --no-ext-diff --no-renames; S_pt S_ick; }"#,
-    r#"S_o_revlist() { S_cd "$1"; case $2 in a) g rev-list --parents --author-date-order "--format=%at %ct" --stdin;; d) g rev-list --parents --timestamp --date-order --stdin;; *) g rev-list --parents --timestamp --stdin;; esac; }"#,
+    r#"S_o_poll() { S_cd "$1"; S_pt S_refsp "$2"; S_pt g symbolic-ref -q HEAD; S_pt g rev-parse -q --verify HEAD; S_pt g log -g -z "--format=%H %gs" refs/stash --; S_pt g config -z --get-regexp "^remote\..*\.url$"; S_pt g status --porcelain=v2 -z --untracked-files=all; S_pt g diff --numstat -z --no-ext-diff --no-renames; S_pt S_ick; }"#,
+    r#"S_o_pollg() { S_cd "$1"; S_h=$(g rev-parse -q --verify HEAD); ( g rev-list --parents --timestamp --branches --remotes --tags ${S_h:+"$S_h"} >"$S_T/rl"; echo "$?" >"$S_T/rlc" ) & S_rl=$!; S_o_poll "$1" f; wait "$S_rl"; S_pt S_rlo; }"#,
+    r#"S_o_revlist() { S_cd "$1"; case $2 in a) g rev-list --parents --author-date-order "--format=%at %ct" --stdin;; x) g rev-list --parents "--format=%at %ct" --stdin;; d) g rev-list --parents --timestamp --date-order --stdin;; *) g rev-list --parents --timestamp --stdin;; esac; }"#,
     r#"S_o_show() { S_cd "$1"; g log --no-walk=unsorted --stdin "--format=%x1e%H%x00%an%x00%ae%x00%at%x00%s"; }"#,
     r#"S_o_meta() { S_cd "$1"; g log --stdin "--format=%x1e%H%x00%an%x00%ae%x00%s"; }"#,
     r#"S_o_detail() { S_cd "$1"; S_pt g show -s "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%B" "$2" --; S_pt S_dtree "$2"; }"#,
@@ -183,6 +188,14 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_init() { cd -- "$HOME" 2>/dev/null || cd /; S_x "$1"; case $S_P in /*) ;; *) S_P=$HOME/$S_P;; esac; g init -q -- "$S_P" && printf "%s\n" "$S_P"; }"#,
 ];
 
+/// Watchdog: a dropped network can leave the loop waiting for input for
+/// hours (until TCP keepalive). The client sends something at least every
+/// 30 s (a `ping` op when idle). Every tick (30 s, `STRATA_SH_IDLE_TICK`
+/// for tests) the watchdog clears the `alive` mark each request leaves; after
+/// four ticks in a row without one, and no op running, it ends the loop (its
+/// EXIT trap removes the temp dir). No timestamps, so plain POSIX tools do.
+const WATCHDOG: &str = r#"S_wd() { S_me=$$; S_wt=${STRATA_SH_IDLE_TICK:-30}; ( S_s=0; while sleep "$S_wt"; do [ -d "$S_T" ] || exit 0; if [ -e "$S_T/alive" ] || [ -e "$S_T/busy" ]; then rm -f "$S_T/alive"; S_s=0; else S_s=$((S_s + 1)); fi; if [ "$S_s" -ge 4 ]; then kill "$S_me" 2>/dev/null; exit 0; fi; done ) </dev/null >/dev/null 2>&1 & }"#;
+
 /// Reads one request: header, arguments (into `"$@"`), payload (into `$S_T/in`).
 const READ_REQUEST: &str = r#"S_rq() { IFS=" " read -r S_k S_op S_na S_pl S_xx || exit 0; [ "$S_k" = Q ] || exit 95; case $S_na in ""|*[!0-9]*) exit 95;; esac; case $S_pl in ""|*[!0-9]*) exit 95;; esac; }"#;
 
@@ -197,19 +210,20 @@ const STREAM_RUN: &str = r#"S_st() { rm -f "$S_T/rc" "$S_T/pid" "$S_T/cancel"; :
 
 fn dispatch() -> String {
     format!(
-        r#"S_dp() {{ case $S_op in {normal}) ( S_o_$S_op "$@" ) <"$S_T/in" >"$S_T/o" 2>"$S_T/e"; S_rp R "$?";; {stream}) S_st "$@";; *) : >"$S_T/o"; printf "unknown op\n" >"$S_T/e"; S_rp R 127;; esac; }}"#,
+        r#"S_dp() {{ : >"$S_T/busy"; S_dq "$@"; rm -f "$S_T/busy"; : >"$S_T/alive"; }}; S_dq() {{ case $S_op in {normal}) ( S_o_$S_op "$@" ) <"$S_T/in" >"$S_T/o" 2>"$S_T/e"; S_rp R "$?";; {stream}) S_st "$@";; *) : >"$S_T/o"; printf "unknown op\n" >"$S_T/e"; S_rp R 127;; esac; }}"#,
         normal = OPS.join("|"),
         stream = STREAM_OPS.join("|"),
     )
 }
 
 /// The loop itself. Prints `STRATA_SH 1 <os> <arch>` once ready.
-const MAIN: &str = r#"S_main() { set -f; export LC_ALL=C LANGUAGE=C GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; S_mk || { echo "STRATA_SH_FAIL tmp"; exit 96; }; trap S_end EXIT; trap "exit 1" HUP INT TERM; command -v git >/dev/null 2>&1 || { echo "STRATA_SH_FAIL git"; exit 94; }; printf "STRATA_SH 1 %s %s %s\n" "$(uname -s)" "$(uname -m)" "$(git --version 2>/dev/null)"; while :; do S_rq; set --; S_i=0; while [ "$S_i" -lt "$S_na" ]; do IFS= read -r S_a || exit 0; case $S_a in =*) S_a=${S_a#=};; %*) S_a=$(printf "%bx" "${S_a#%}"); S_a=${S_a%x};; *) exit 95;; esac; set -- "$@" "$S_a"; S_i=$((S_i + 1)); done; if [ "$S_pl" -gt 0 ]; then head -c "$S_pl" >"$S_T/in" || exit 0; else : >"$S_T/in"; fi; S_dp "$@"; done; }"#;
+const MAIN: &str = r#"S_main() { set -f; export LC_ALL=C LANGUAGE=C GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; S_mk || { echo "STRATA_SH_FAIL tmp"; exit 96; }; trap S_end EXIT; trap "exit 1" HUP INT TERM; : >"$S_T/alive"; S_wd; command -v git >/dev/null 2>&1 || { echo "STRATA_SH_FAIL git"; exit 94; }; printf "STRATA_SH 1 %s %s %s\n" "$(uname -s)" "$(uname -m)" "$(git --version 2>/dev/null)"; while :; do S_rq; set --; S_i=0; while [ "$S_i" -lt "$S_na" ]; do IFS= read -r S_a || exit 0; case $S_a in =*) S_a=${S_a#=};; %*) S_a=$(printf "%bx" "${S_a#%}"); S_a=${S_a%x};; *) exit 95;; esac; set -- "$@" "$S_a"; S_i=$((S_i + 1)); done; if [ "$S_pl" -gt 0 ]; then head -c "$S_pl" >"$S_T/in" || exit 0; else : >"$S_T/in"; fi; S_dp "$@"; done; }"#;
 
 /// Function definitions of the loop, one line, no single quotes.
 pub fn loop_definitions() -> String {
     let mut parts: Vec<String> = HELPERS.iter().map(|s| s.to_string()).collect();
     parts.extend(OP_FUNCS.iter().map(|s| s.to_string()));
+    parts.push(WATCHDOG.into());
     parts.push(READ_REQUEST.into());
     parts.push(REPLY.into());
     parts.push(STREAM_POLL.into());
@@ -443,5 +457,87 @@ mod tests {
         assert!(!inner.contains("exit 90") && !inner.contains("exit 92"));
         assert!(inner.contains("exit 91"), "a corrupt upload stays an error");
         assert!(auto_bootstrap_command("echo hi").is_none());
+    }
+
+    /// Runs the whole loop in a local `sh` with a 1 s watchdog tick, loaded
+    /// over stdin as in a session (the script is too long for a Windows
+    /// command line). None when there is no `sh` on PATH.
+    fn local_loop() -> Option<std::process::Child> {
+        use std::io::Write;
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(LOAD)
+            .env("STRATA_SH_IDLE_TICK", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&loop_payload())
+            .ok()?;
+        Some(child)
+    }
+
+    fn ping_request() -> &'static [u8] {
+        b"Q ping 0 0\n"
+    }
+
+    #[test]
+    fn loop_quits_after_a_silent_client() {
+        use std::io::{BufRead, Write};
+        use std::time::{Duration, Instant};
+        let Some(mut child) = local_loop() else {
+            return;
+        };
+        let mut stdin = child.stdin.take().unwrap();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        out.read_line(&mut first).unwrap();
+        if !first.starts_with("STRATA_SH 1") {
+            eprintln!("loop said {first:?}");
+            return; // no git here
+        }
+        // pings every half second keep it going past four ticks
+        let reader = std::thread::spawn(move || {
+            let mut n = 0;
+            let mut line = String::new();
+            while out.read_line(&mut line).unwrap_or(0) > 0 {
+                if line.starts_with("R 0 ") {
+                    n += 1;
+                }
+                line.clear();
+            }
+            n
+        });
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(6) {
+            stdin.write_all(ping_request()).unwrap();
+            stdin.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "quit with a live client"
+        );
+        // then silence, stdin still open
+        let silent = Instant::now();
+        let status = loop {
+            if let Some(st) = child.try_wait().unwrap() {
+                break st;
+            }
+            assert!(
+                silent.elapsed() < Duration::from_secs(20),
+                "loop did not quit after a silent client"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert!(silent.elapsed() >= Duration::from_secs(2), "quit too early");
+        let _ = status;
+        drop(stdin);
+        assert!(reader.join().unwrap() >= 10, "pings were answered");
     }
 }

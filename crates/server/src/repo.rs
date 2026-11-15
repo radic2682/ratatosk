@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gix::bstr::ByteSlice;
-use gix::objs::Find as _;
 use gix::ObjectId;
 use strata_protocol::{
     Branch, ChangeKind, CommitDetail, CompactDown, ErrorCode, FileChange, GraphOrder, GraphRow,
@@ -14,6 +13,7 @@ use strata_protocol::{
 };
 
 use crate::graph::{self, Layout};
+use crate::store::{ReadAhead, Store};
 use crate::{git, log};
 
 pub fn open_gix(path: &Path) -> Result<gix::Repository, RpcError> {
@@ -29,151 +29,6 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError {
         code: ErrorCode::Internal,
         message: e.to_string(),
-    }
-}
-
-// ───────────────────────── commit store ─────────────────────────
-
-pub struct CommitInfo {
-    pub id: ObjectId,
-    /// Parent slots in the [`Store`].
-    pub parents: Box<[u32]>,
-    pub parent_ids: Box<[ObjectId]>,
-    pub author_time: i64,
-    pub commit_time: i64,
-    pub author: Arc<str>,
-    pub email: Arc<str>,
-    pub summary: Box<str>,
-}
-
-enum Slot {
-    Unloaded(ObjectId),
-    Loaded(Arc<CommitInfo>),
-    /// Not in the object database (shallow clone, broken repo) or not a commit.
-    Missing,
-}
-
-/// Every commit decoded so far. It only grows, so a rebuild after a new
-/// commit decodes just that commit.
-#[derive(Default)]
-pub struct Store {
-    slots: Vec<Slot>,
-    index: gix::hashtable::HashMap<ObjectId, u32>,
-    names: HashMap<Box<str>, Arc<str>>,
-}
-
-impl Store {
-    fn slot(&mut self, id: ObjectId) -> u32 {
-        if let Some(&i) = self.index.get(&id) {
-            return i;
-        }
-        let i = self.slots.len() as u32;
-        self.slots.push(Slot::Unloaded(id));
-        self.index.insert(id, i);
-        i
-    }
-
-    fn intern(&mut self, s: &str) -> Arc<str> {
-        if let Some(a) = self.names.get(s) {
-            return a.clone();
-        }
-        let a: Arc<str> = Arc::from(s);
-        self.names.insert(Box::from(s), a.clone());
-        a
-    }
-
-    pub fn len(&self) -> usize {
-        self.slots.len()
-    }
-
-    fn get(&self, i: u32) -> Option<&Arc<CommitInfo>> {
-        match &self.slots[i as usize] {
-            Slot::Loaded(c) => Some(c),
-            _ => None,
-        }
-    }
-
-    /// Decodes `tip` and everything reachable from it that is not decoded yet.
-    /// Returns its slot, or `None` when it is not a commit.
-    fn ensure(&mut self, repo: &gix::Repository, tip: ObjectId) -> Option<u32> {
-        let first = self.slot(tip);
-        let mut stack = vec![first];
-        let mut buf = Vec::new();
-        let hash_kind = repo.object_hash();
-        while let Some(i) = stack.pop() {
-            let id = match self.slots[i as usize] {
-                Slot::Unloaded(id) => id,
-                _ => continue,
-            };
-            let info = match repo.objects.try_find(&id, &mut buf) {
-                Ok(Some(data)) if data.kind == gix::object::Kind::Commit => {
-                    match gix::objs::CommitRef::from_bytes(data.data, hash_kind) {
-                        Ok(c) => Some(self.decode(id, &c, &mut stack)),
-                        Err(e) => {
-                            log!("cannot decode commit {id}: {e}");
-                            None
-                        }
-                    }
-                }
-                Ok(_) => None,
-                Err(e) => {
-                    log!("cannot read object {id}: {e}");
-                    None
-                }
-            };
-            self.slots[i as usize] = match info {
-                Some(c) => Slot::Loaded(Arc::new(c)),
-                None => Slot::Missing,
-            };
-        }
-        matches!(self.slots[first as usize], Slot::Loaded(_)).then_some(first)
-    }
-
-    fn decode(
-        &mut self,
-        id: ObjectId,
-        c: &gix::objs::CommitRef<'_>,
-        stack: &mut Vec<u32>,
-    ) -> CommitInfo {
-        let parent_ids: Box<[ObjectId]> = c.parents().collect();
-        let parents: Box<[u32]> = parent_ids
-            .iter()
-            .map(|&p| {
-                let s = self.slot(p);
-                if matches!(self.slots[s as usize], Slot::Unloaded(_)) {
-                    stack.push(s);
-                }
-                s
-            })
-            .collect();
-        let (author, email, author_time) = match c.author() {
-            Ok(s) => (
-                s.name.trim().to_str_lossy().into_owned(),
-                s.email.trim().to_str_lossy().into_owned(),
-                s.seconds(),
-            ),
-            Err(_) => (String::new(), String::new(), 0),
-        };
-        let commit_time = c.committer().map(|s| s.seconds()).unwrap_or(author_time);
-        let mut summary = c.message().summary().to_str_lossy().into_owned();
-        if summary.len() > MAX_SUMMARY {
-            let mut end = MAX_SUMMARY;
-            while !summary.is_char_boundary(end) {
-                end -= 1;
-            }
-            summary.truncate(end);
-            summary.push('…');
-        }
-        CommitInfo {
-            id,
-            parents,
-            parent_ids,
-            author_time,
-            commit_time,
-            author: self.intern(&author),
-            email: self.intern(&email),
-            summary: summary.into_boxed_str(),
-        }
     }
 }
 
@@ -244,7 +99,13 @@ pub fn read_stashes(common_dir: &Path) -> Vec<Stash> {
 }
 
 impl RefSnapshot {
-    pub fn read(repo: &gix::Repository) -> Result<RefSnapshot, RpcError> {
+    /// Reads all refs. Peeling a ref means reading its object; `commit`
+    /// says which ids are known commits (they peel to themselves), so only
+    /// new refs and tags pay for that.
+    pub fn read(
+        repo: &gix::Repository,
+        commit: &dyn Fn(&ObjectId) -> bool,
+    ) -> Result<RefSnapshot, RpcError> {
         let mut refs = Vec::new();
         let platform = repo.references().map_err(internal)?;
         for r in platform.all().map_err(internal)? {
@@ -260,6 +121,10 @@ impl RefSnapshot {
                 || full.starts_with("refs/remotes/")
                 || full.starts_with("refs/tags/"))
             {
+                continue;
+            }
+            if let Some(id) = r.target().try_id().map(|id| id.to_owned()).filter(commit) {
+                refs.push(RefEntry { full, id });
                 continue;
             }
             match r.peel_to_id() {
@@ -326,13 +191,15 @@ impl GraphFilter {
 
 /// Rough JSON budget of one Log page; well under the frame limit.
 const PAGE_BUDGET: usize = 16 * 1024 * 1024;
-/// Summaries are one line in the UI; a message without a blank line can make
-/// the "summary" arbitrarily long.
-const MAX_SUMMARY: usize = 1000;
 
+/// The laid-out graph: row order and lanes over a shared [`Store`].
 pub struct Graph {
-    pub rows: Vec<Arc<CommitInfo>>,
-    row_of: gix::hashtable::HashMap<ObjectId, u32>,
+    /// Commit data; shared with the next build when it needs no new commits.
+    pub store: Arc<Store>,
+    /// Store slot of each row.
+    slot: Vec<u32>,
+    /// Row of each store slot, `u32::MAX` when it is not in the graph.
+    row_of_slot: Vec<u32>,
     parent_start: Vec<u32>,
     parent_rows: Vec<u32>,
     /// Color seed per row; the layout needs it again to replay pages.
@@ -344,17 +211,38 @@ pub struct Graph {
     pub filter: GraphFilter,
 }
 
+/// Lowercase hex digit `i` of `id`.
+fn hex_digit(id: &ObjectId, i: usize) -> u8 {
+    let b = id.as_bytes()[i / 2];
+    let n = if i.is_multiple_of(2) { b >> 4 } else { b & 15 };
+    b"0123456789abcdef"[n as usize]
+}
+
+/// Whether `id` in hex starts with `prefix` (lowercase hex).
+fn hex_prefix(id: &ObjectId, prefix: &[u8]) -> bool {
+    prefix.len() <= id.as_bytes().len() * 2
+        && prefix
+            .iter()
+            .enumerate()
+            .all(|(i, &c)| hex_digit(id, i) == c)
+}
+
 impl Graph {
     pub fn total(&self) -> u32 {
-        self.rows.len() as u32
+        self.slot.len() as u32
     }
 
     pub fn row_of(&self, id: &ObjectId) -> Option<u32> {
-        self.row_of.get(id).copied()
+        let r = self.row_of_slot[self.store.slot_of(id)? as usize];
+        (r != u32::MAX).then_some(r)
     }
 
     fn row_parents(&self, row: usize) -> &[u32] {
         &self.parent_rows[self.parent_start[row] as usize..self.parent_start[row + 1] as usize]
+    }
+
+    fn commit_time(&self, row: u32) -> i64 {
+        self.store.commit_time(self.slot[row as usize])
     }
 
     /// Rows `offset..offset + limit` (fewer when the JSON would get too big).
@@ -366,8 +254,8 @@ impl Graph {
         limit: u32,
         compact: bool,
     ) -> (Vec<GraphRow>, Option<Vec<Option<u16>>>) {
-        let start = (offset as usize).min(self.rows.len());
-        let end = start.saturating_add(limit as usize).min(self.rows.len());
+        let start = (offset as usize).min(self.slot.len());
+        let end = start.saturating_add(limit as usize).min(self.slot.len());
         let parents = |r| self.row_parents(r);
         let seeds = |r| self.seeds[r];
         // compact pages also need the row above, for the lines arriving at `start`
@@ -400,20 +288,26 @@ impl Graph {
                 .collect(),
         }
         .into_iter();
+        let st = &*self.store;
         let mut size = 0usize;
         let mut rows = Vec::with_capacity(end - start);
         for r in start..end {
-            let c = &self.rows[r];
-            let sha = c.id.to_string();
+            let s = self.slot[r];
+            let sha = st.id(s).to_string();
+            let (author, email) = st.person_name(s);
             let CompactDown { down, bends } = downs.next().unwrap_or_default();
             let row = GraphRow {
                 short: sha[..7.min(sha.len())].to_string(),
                 sha,
-                parents: c.parent_ids.iter().map(|p| p.to_string()).collect(),
-                summary: c.summary.to_string(),
-                author: c.author.to_string(),
-                email: c.email.to_string(),
-                time: c.author_time,
+                parents: st
+                    .parents(s)
+                    .iter()
+                    .map(|&p| st.id(p).to_string())
+                    .collect(),
+                summary: st.summary(s).to_string(),
+                author: author.to_string(),
+                email: email.to_string(),
+                time: st.author_time(s),
                 lane: self.layout.lane[r],
                 color: self.layout.color[r],
                 down,
@@ -446,9 +340,9 @@ impl Graph {
         if let Ok(id) = ObjectId::from_hex(sha.as_bytes()) {
             return self.row_of(&id);
         }
-        self.rows
+        self.slot
             .iter()
-            .position(|c| c.id.to_hex().to_string().starts_with(&sha))
+            .position(|&s| hex_prefix(&self.store.id(s), sha.as_bytes()))
             .map(|r| r as u32)
     }
 
@@ -460,9 +354,8 @@ impl Graph {
         }
         let hex = q.len() >= 4 && q.bytes().all(|b| b.is_ascii_hexdigit());
         let ascii = q.is_ascii();
-        let mut hits = Vec::new();
         let mut buf = String::new();
-        let contains = |hay: &str, buf: &mut String| -> bool {
+        let mut contains = |hay: &str| -> bool {
             if ascii && hay.is_ascii() {
                 // byte-wise case-insensitive search without allocating
                 hay.as_bytes()
@@ -474,11 +367,18 @@ impl Graph {
                 buf.contains(&q)
             }
         };
-        for (r, c) in self.rows.iter().enumerate() {
-            let m = (hex && c.id.to_hex().to_string().starts_with(&q))
-                || contains(&c.summary, &mut buf)
-                || contains(&c.author, &mut buf)
-                || contains(&c.email, &mut buf);
+        let st = &*self.store;
+        // authors repeat: match each name/email pair once
+        let person_hit: Vec<bool> = st
+            .people()
+            .iter()
+            .map(|(n, e)| contains(n) || contains(e))
+            .collect();
+        let mut hits = Vec::new();
+        for (r, &s) in self.slot.iter().enumerate() {
+            let m = person_hit[st.person(s) as usize]
+                || (hex && hex_prefix(&st.id(s), q.as_bytes()))
+                || contains(st.summary(s));
             if m {
                 hits.push(r as u32);
                 if hits.len() >= limit as usize {
@@ -490,86 +390,100 @@ impl Graph {
     }
 }
 
-/// Lays out the graph for `snap`, decoding whatever commits `store` lacks.
+/// Lays out the graph for `snap`. Commits come from `base` (the previous
+/// graph's store, or an empty one when starting over); a copy of it is
+/// extended when some are missing, taking them from `ahead` first.
 pub fn build_graph(
-    store: &mut Store,
+    base: Option<Arc<Store>>,
+    mut ahead: ReadAhead,
     repo: &gix::Repository,
     snap: &RefSnapshot,
     filter: &GraphFilter,
 ) -> Graph {
     let t0 = Instant::now();
+    let mut store = base.unwrap_or_default();
     let before = store.len();
-    let mut tips: Vec<u32> = Vec::new();
+    let wanted: Vec<ObjectId> = snap
+        .refs
+        .iter()
+        .filter(|r| filter.allows(&r.full))
+        .map(|r| r.id)
+        .chain(snap.head_id)
+        .collect();
+    // a tip seen before is loaded with everything below it (or known missing)
+    let complete = wanted.iter().all(|id| store.slot_of(id).is_some());
+    let mut direct = 0;
     let mut tip_of: HashMap<ObjectId, Option<u32>> = HashMap::new();
-    let mut resolve = |store: &mut Store, id: ObjectId| -> Option<u32> {
-        *tip_of.entry(id).or_insert_with(|| store.ensure(repo, id))
+    if !complete {
+        let st = Arc::make_mut(&mut store);
+        st.reserve_for(&ahead);
+        for &id in &wanted {
+            tip_of
+                .entry(id)
+                .or_insert_with(|| st.ensure(repo, &mut ahead, id, &mut direct));
+        }
+    }
+    drop(ahead);
+    let st = &*store;
+    let tip = |id: &ObjectId| -> Option<u32> {
+        match tip_of.get(id) {
+            Some(s) => *s,
+            None => st.slot_of(id).filter(|&s| st.is_loaded(s)),
+        }
     };
-    for r in snap.refs.iter().filter(|r| filter.allows(&r.full)) {
-        if let Some(s) = resolve(store, r.id) {
-            tips.push(s);
-        }
-    }
-    let mut head_slot = None;
-    if let Some(h) = snap.head_id {
-        if let Some(s) = resolve(store, h) {
-            tips.push(s);
-            head_slot = Some(s);
-        }
-    }
+    let mut tips: Vec<u32> = snap
+        .refs
+        .iter()
+        .filter(|r| filter.allows(&r.full))
+        .filter_map(|r| tip(&r.id))
+        .collect();
+    let head_slot = snap.head_id.as_ref().and_then(tip);
+    tips.extend(head_slot);
     let t_load = t0.elapsed();
 
     // reachable set
-    let mut seen = vec![false; store.len()];
+    let mut seen = vec![false; st.len()];
     let mut nodes: Vec<u32> = Vec::new();
-    let mut stack = tips.clone();
+    let mut stack = tips;
     while let Some(i) = stack.pop() {
-        if std::mem::replace(&mut seen[i as usize], true) {
+        if std::mem::replace(&mut seen[i as usize], true) || !st.is_loaded(i) {
             continue;
         }
-        let Some(c) = store.get(i) else { continue };
         nodes.push(i);
-        for &p in c.parents.iter() {
+        for &p in st.parents(i) {
             if !seen[p as usize] {
                 stack.push(p);
             }
         }
     }
-    nodes.retain(|&i| store.get(i).is_some());
+    drop(seen);
 
-    let empty: &[u32] = &[];
-    let parents: Vec<&[u32]> = store
-        .slots
-        .iter()
-        .map(|s| match s {
-            Slot::Loaded(c) => &*c.parents,
-            _ => empty,
-        })
-        .collect();
-    let by_author = filter.order == GraphOrder::AuthorDate;
-    let time: Vec<i64> = store
-        .slots
-        .iter()
-        .map(|s| match s {
-            Slot::Loaded(c) if by_author => c.author_time,
-            Slot::Loaded(c) => c.commit_time,
-            _ => 0,
-        })
-        .collect();
-    let order = graph::order_commits(filter.order, &nodes, &parents, &time, head_slot);
+    let order = {
+        let parents: Vec<&[u32]> = (0..st.len() as u32).map(|s| st.parents(s)).collect();
+        let by_author = filter.order == GraphOrder::AuthorDate;
+        let time: Vec<i64> = (0..st.len() as u32)
+            .map(|s| {
+                if by_author {
+                    st.author_time(s)
+                } else {
+                    st.commit_time(s)
+                }
+            })
+            .collect();
+        graph::order_commits(filter.order, &nodes, &parents, &time, head_slot)
+    };
+    drop(nodes);
 
-    let mut row_of_slot = vec![u32::MAX; store.len()];
+    let n = order.len();
+    let mut row_of_slot = vec![u32::MAX; st.len()];
     for (r, &s) in order.iter().enumerate() {
         row_of_slot[s as usize] = r as u32;
     }
-    let rows: Vec<Arc<CommitInfo>> = order
-        .iter()
-        .map(|&s| store.get(s).expect("loaded").clone())
-        .collect();
-    let mut parent_start = Vec::with_capacity(rows.len() + 1);
-    let mut parent_rows = Vec::with_capacity(rows.len() + rows.len() / 8);
+    let mut parent_start = Vec::with_capacity(n + 1);
+    let mut parent_rows = Vec::with_capacity(n + n / 4);
     parent_start.push(0);
-    for c in &rows {
-        for &p in c.parents.iter() {
+    for &s in &order {
+        for &p in st.parents(s) {
             let pr = row_of_slot[p as usize];
             if pr != u32::MAX {
                 parent_rows.push(pr);
@@ -577,24 +491,23 @@ pub fn build_graph(
         }
         parent_start.push(parent_rows.len() as u32);
     }
-    let mut row_of: gix::hashtable::HashMap<ObjectId, u32> = Default::default();
-    row_of.reserve(rows.len());
-    for (r, c) in rows.iter().enumerate() {
-        row_of.insert(c.id, r as u32);
-    }
+    let row_of = |id: &ObjectId| -> Option<u32> {
+        let r = row_of_slot[st.slot_of(id)? as usize];
+        (r != u32::MAX).then_some(r)
+    };
 
     // Line colors follow branch names, so a branch keeps its color as it
     // grows; `origin/x` and `x` share one.
-    let mut seed_name: HashMap<u32, String> = HashMap::new();
+    let mut seed_name: HashMap<u32, &str> = HashMap::new();
     for r in snap.refs.iter().rev() {
-        let Some(&row) = row_of.get(&r.id) else {
+        let Some(row) = row_of(&r.id) else {
             continue;
         };
         let name = if let Some(n) = r.full.strip_prefix("refs/heads/") {
-            n.to_string()
+            n
         } else if let Some(n) = r.full.strip_prefix("refs/remotes/") {
             match n.split_once('/') {
-                Some((_, b)) if b != "HEAD" => b.to_string(),
+                Some((_, b)) if b != "HEAD" => b,
                 _ => continue,
             }
         } else {
@@ -603,21 +516,24 @@ pub fn build_graph(
         // local names win over remote ones (the reverse walk visits heads last)
         seed_name.insert(row, name);
     }
-    let seeds: Vec<u64> = (0..rows.len())
+    let seeds: Vec<u64> = (0..n)
         .map(|r| match seed_name.get(&(r as u32)) {
-            Some(n) => graph::stable_hash(n.as_bytes()),
-            None => graph::stable_hash(rows[r].id.as_bytes()),
+            Some(name) => graph::stable_hash(name.as_bytes()),
+            None => graph::stable_hash(st.id(order[r]).as_bytes()),
         })
         .collect();
+    drop(seed_name);
     let layout = {
         let ps = |r: usize| &parent_rows[parent_start[r] as usize..parent_start[r + 1] as usize];
-        graph::layout(rows.len(), ps, |r| seeds[r])
+        graph::layout(n, ps, |r| seeds[r])
     };
     let t_layout = t0.elapsed();
+    let decoded = st.len();
 
     let mut g = Graph {
-        rows,
-        row_of,
+        store,
+        slot: order,
+        row_of_slot,
         parent_start,
         parent_rows,
         seeds,
@@ -637,10 +553,11 @@ pub fn build_graph(
     g.labels = make_labels(&g, snap);
     g.refs = make_refs(&g, repo, snap);
     log!(
-        "graph: {} rows ({} commits decoded, {} new), load {:?}, layout {:?}, total {:?}, width {}",
-        g.rows.len(),
-        store.len(),
-        store.len() - before,
+        "graph: {} rows ({} commits decoded, {} new, {} read one by one), load {:?}, layout {:?}, total {:?}, width {}",
+        g.total(),
+        decoded,
+        decoded - before,
+        direct,
         t_load,
         t_layout - t_load,
         t0.elapsed(),
@@ -786,7 +703,7 @@ fn make_refs(g: &Graph, repo: &gix::Repository, snap: &RefSnapshot) -> Refs {
         .map(|r| {
             let t = g
                 .row_of(&r.id)
-                .map(|row| g.rows[row as usize].commit_time)
+                .map(|row| g.commit_time(row))
                 .unwrap_or(i64::MIN);
             (
                 t,

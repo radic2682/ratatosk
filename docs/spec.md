@@ -23,9 +23,16 @@ scripts/          build helpers (server musl build runs inside WSL)
 - Rust, static musl builds for x86_64 and aarch64 (`x86_64-unknown-linux-musl`,
   `aarch64-unknown-linux-musl`; aarch64 links with Rust's bundled musl CRT and rust-lld, no C cross
   toolchain). The app bundles both as `resources/server/<arch>/strata` and picks one from
-  `uname -m`. Talks only over stdin/stdout with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF.
+  `uname -m`. Talks only over stdin/stdout with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF, and
+  when no client frame arrived for 60 s (the app pings every 10 s; a dropped network would
+  otherwise keep it, and any git it runs, alive until TCP keepalive; `STRATA_IDLE_TIMEOUT`
+  seconds overrides, `0` = never). Either way running git children get SIGTERM first, so they
+  drop their lock files.
 - Process shows as `strata serve`. Installed at `~/.strata/bin/<version>/strata`.
-- Reads (graph/log, refs, commit detail, search) with `gix`, kept in memory.
+- Reads (graph/log, refs, commit detail, search) with `gix`, kept in memory: commits in
+  columns (no allocation per commit; the musl allocator is slow and serializes threads), read
+  ahead from the packs on up to 8 threads at open. Numbers and how to reproduce them:
+  `docs/design/performance.md`.
   Graph lane layout is computed on the server; the app only draws.
 - Writes (stage, commit, checkout, branch, merge, fetch/pull/push, stash) call the
   server's own `git` so hooks, config and credentials behave as in a terminal.
@@ -281,8 +288,19 @@ For servers where uploading a program is forbidden or cannot work. The server ne
 - Not available (BadRequest "not available in agentless mode"): interactive rebase plans,
   undo/redo (`UndoInfo` answers no entries), worktrees, submodule and LFS commands, gitflow,
   `WriteFile`. Untracked files show no line counts; `Blob` does not smudge LFS pointers.
-- Measured on git.git (83k commits, WSL test server, debug build): agent open + first page
-  0.65 s, agentless 1.83 s (connect about 0.25 s in both).
+- The open runs one `pollg` op: refs, status baseline and `rev-list` of every tip (on the
+  server beside the status). Commits fetched stay known for the session, so a rebuild after a
+  ref moved fetches only `rev-list <new tips> --not <known tips>` (git.git after a commit:
+  60 ms and 93 bytes instead of 650 ms and 8.9 MB). A poll lists refs without peeling first
+  and, when that listing matches the last one sent, answers the refs part with exit code 75
+  and no data (the loop keeps the listing in its temp dir); 16k refs cost 95 ms a tick
+  instead of 220 ms and 1.9 MB.
+- The loop ends itself after about two minutes without a request and no op running (a
+  watchdog subshell; four 30 s ticks, `STRATA_SH_IDLE_TICK` for tests); the app sends a `ping`
+  op after 30 s of silence.
+- Measured on git.git (83k commits, WSL test server via its VM address, release build): agent
+  open + first page 0.18 s, agentless 0.85-0.97 s, almost all of it the server's `rev-list`
+  (git.git has no commit-graph file).
 
 ## Bridge: Tauri commands and events (app/src-tauri ⇄ app/src)
 
@@ -322,7 +340,7 @@ Events (`listen`):
 | `strata://prompt` | `{ promptId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
 | `strata://prompt-closed` | `{ promptId }` |
 | `strata://update-progress` | `{ downloaded, total?, done }` |
-| `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` |
+| `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` | The UI also pings every 15 s on its own; a ping unanswered for 12 s shows "server not responding" (status bar, sidebar footer, tab tooltip) until a reply arrives. No event carries this. 
 | `strata://ai` | `{ requestId, delta }` (a piece of an AI answer; see AI commit messages) |
 | `strata://terminal` | `{ terminalId, data: string }` (base64 output) or `{ terminalId, exit: { code: number \| null } }` |
 

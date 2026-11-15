@@ -9,8 +9,10 @@
 //!   --answer A        auto-answer every askpass prompt with A ("-" = cancel,
 //!                     "never" = leave it open);
 //!                     without it, prompts are read from stdin
-//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal
-//!                     (terminal: open a shell in --repo or ~, echo, resize, exit)
+//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal | perf
+//!                     (terminal: open a shell in --repo or ~, echo, resize, exit;
+//!                     perf: times OpenRepo, Log pages, Refs, Status, Search, then a reconnect)
+//!   --mode M          agent | agentless | auto (default auto)
 //!   --ssh PATH        ssh executable override
 //!   --cancel-connect-after S  cancel the connect attempt after S seconds
 //!   --print-bootstrap V  print the remote bootstrap command for version V and exit
@@ -62,6 +64,7 @@ fn main() {
     let mut ssh: Option<PathBuf> = None;
     let mut askpass_exe: Option<PathBuf> = None;
     let mut cancel_after: Option<f64> = None;
+    let mut mode = strata_app_lib::agentless::ConnectMode::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().expect("missing value");
@@ -73,6 +76,7 @@ fn main() {
             "--ssh-opt" => ssh_opts.push(val()),
             "--answer" => answer = Some(val()),
             "--scenario" => scenario = val(),
+            "--mode" => mode = strata_app_lib::agentless::ConnectMode::parse(&val()).expect("mode"),
             "--cancel-connect-after" => cancel_after = Some(val().parse().expect("seconds")),
             "--print-bootstrap" => {
                 let sums = server_dir
@@ -148,6 +152,19 @@ fn main() {
     opts.askpass_server = Some(ap.clone());
     opts.extra_ssh_args = ssh_opts;
     opts.ssh_path = ssh;
+    opts.mode = mode;
+    // the perf scenario connects a second time
+    let reconnect_opts = {
+        let mut o = ConnectOptions::new(opts.target.clone());
+        o.version = opts.version.clone();
+        o.server_dirs = opts.server_dirs.clone();
+        o.askpass = opts.askpass.clone();
+        o.askpass_server = opts.askpass_server.clone();
+        o.extra_ssh_args = opts.extra_ssh_args.clone();
+        o.ssh_path = opts.ssh_path.clone();
+        o.mode = mode;
+        o
+    };
 
     if scenario == "terminal" {
         let token = ap.register_attempt("smoke-terminal");
@@ -312,9 +329,105 @@ fn main() {
                 }
                 println!("200 concurrent pings: {ok} ok in {:?}", t.elapsed());
             }
+            "perf" => {
+                let repo = repo.clone().expect("--repo needed");
+                let time = |label: &str, t: Instant, r: &Result<strata_protocol::Response, strata_protocol::RpcError>| {
+                    let bytes = match r {
+                        Ok(v) => serde_json::to_vec(v).map(|b| b.len()).unwrap_or(0),
+                        Err(e) => {
+                            println!("{label}: ERR {}", e.message);
+                            0
+                        }
+                    };
+                    println!(
+                        "perf {label:<28} {:>8.1} ms {:>8.1} KB",
+                        t.elapsed().as_secs_f64() * 1000.0,
+                        bytes as f64 / 1024.0
+                    );
+                };
+                let t = Instant::now();
+                let r = s.rpc(Request::OpenRepo { path: repo.clone() }).await;
+                time("OpenRepo", t, &r);
+                let t1 = Instant::now();
+                let r = s
+                    .rpc(Request::Log {
+                        offset: 0,
+                        limit: 200,
+                        compact: true,
+                    })
+                    .await;
+                time("Log 0 (compact)", t1, &r);
+                println!(
+                    "perf {:<28} {:>8.1} ms",
+                    "open + first page",
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+                for (offset, compact) in [(10_000, true), (40_000, true), (40_000, false)] {
+                    let t = Instant::now();
+                    let r = s
+                        .rpc(Request::Log {
+                            offset,
+                            limit: 200,
+                            compact,
+                        })
+                        .await;
+                    let label = format!("Log {offset} ({})", if compact { "compact" } else { "full" });
+                    time(&label, t, &r);
+                }
+                let t = Instant::now();
+                let r = s.rpc(Request::Refs).await;
+                time("Refs", t, &r);
+                for i in 0..2 {
+                    let t = Instant::now();
+                    let r = s.rpc(Request::Status).await;
+                    time(&format!("Status #{}", i + 1), t, &r);
+                }
+                let t = Instant::now();
+                let r = s
+                    .rpc(Request::Search {
+                        query: "fix".into(),
+                        limit: 1000,
+                    })
+                    .await;
+                time("Search fix (first)", t, &r);
+                let t = Instant::now();
+                let r = s
+                    .rpc(Request::Search {
+                        query: "zzqq".into(),
+                        limit: 1000,
+                    })
+                    .await;
+                time("Search zzqq", t, &r);
+                let t = Instant::now();
+                let r = s.rpc(Request::Ping).await;
+                time("Ping", t, &r);
+            }
             other => panic!("unknown scenario {other}"),
         }
     });
+
+    if scenario == "perf" {
+        let t = Instant::now();
+        s.disconnect_blocking(Duration::from_secs(3));
+        println!(
+            "perf {:<28} {:>8.1} ms",
+            "disconnect",
+            t.elapsed().as_secs_f64() * 1000.0
+        );
+        let t = Instant::now();
+        match session::connect(reconnect_opts, Arc::new(PrintSink)) {
+            Ok(c) => {
+                println!(
+                    "perf {:<28} {:>8.1} ms",
+                    "reconnect",
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
+                c.session.disconnect_blocking(Duration::from_secs(3));
+            }
+            Err(e) => println!("reconnect failed: {e}"),
+        }
+        return;
+    }
 
     if scenario == "killmid" {
         std::thread::sleep(Duration::from_millis(500));

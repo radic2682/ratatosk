@@ -394,6 +394,42 @@ fn hello_ping_errors_and_eof() {
 }
 
 #[test]
+fn silent_client_times_out() {
+    let env = Env::new();
+    // a client that keeps talking stays connected past the timeout
+    let mut c = env.serve(&[("STRATA_IDLE_TIMEOUT", "1")]);
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_millis(2500) {
+        assert_eq!(c.ok(Request::Ping), Response::Pong);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    assert!(
+        c.child.try_wait().unwrap().is_none(),
+        "server left a live client"
+    );
+
+    // one that goes quiet (stdin still open, as on a dead network) is left
+    let silent = Instant::now();
+    let deadline = silent + Duration::from_secs(10);
+    let status = loop {
+        if let Some(st) = c.child.try_wait().unwrap() {
+            break st;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not give up on a silent client"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success());
+    assert!(
+        silent.elapsed() >= Duration::from_millis(500),
+        "exited too early"
+    );
+    assert!(c.stdin.is_some(), "stdin stayed open");
+}
+
+#[test]
 fn home_and_list_dir() {
     let env = Env::new();
     let mut c = env.serve(&[]);

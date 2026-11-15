@@ -19,7 +19,7 @@ use strata_protocol::{
 use super::conn::{Control, Loop};
 use super::parse::{self, check_rel_path, check_rev, Keep, Parsed};
 use super::pipe::{pipe, PipeReader, PipeWriter};
-use super::repo::{self, Graph, GraphFilter, Meta, Snapshot};
+use super::repo::{self, Graph, GraphFilter, Known, Meta, Snapshot};
 use super::wire::{parse_parts, Part, Reply};
 
 /// What the loop said about the server when it started.
@@ -68,6 +68,22 @@ const MAX_HISTORY: u32 = 10_000;
 const MAX_STATUS_ENTRIES: usize = 100_000;
 /// Commits whose author line is fetched in one `show` round trip at most.
 const META_BATCH: usize = 2000;
+/// Longest silence towards the loop; it quits after two minutes without a
+/// request (a dropped network), so an idle session pings it.
+const KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// What the run loop does next.
+enum Next {
+    Serve((u64, Request)),
+    Poll,
+    Keepalive,
+}
+/// Excluded tips sent with an incremental `rev-list`; they only bound the
+/// walk, so a cap costs at most some commits fetched twice.
+const MAX_NEGATIVES: usize = 1000;
+/// Exit code of the poll's refs listing when nothing changed since the last
+/// full listing (the loop remembers it), so 16k refs are not resent every tick.
+const REFS_UNCHANGED: i32 = 75;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -307,6 +323,7 @@ pub fn spawn(
             queue,
             info,
             repo: None,
+            last_active: Instant::now(),
         };
         let _ = std::thread::Builder::new()
             .name(format!("agentless-run-{tag}"))
@@ -337,6 +354,11 @@ struct OpenRepo {
     poll: Option<PollState>,
     poll_every: Duration,
     next_poll: Instant,
+    /// Commits fetched so far (rebuilds fetch only new ones).
+    known: Known,
+    /// The last full refs listing of a poll, stood in when the loop says
+    /// the refs did not change.
+    refs_part: Part,
 }
 
 struct Engine {
@@ -346,6 +368,9 @@ struct Engine {
     queue: Arc<Queue>,
     info: LoopInfo,
     repo: Option<OpenRepo>,
+    /// When the loop last heard from us; it gives up after a long silence
+    /// (see `script`), so an idle session sends a `ping` op now and then.
+    last_active: Instant,
 }
 
 /// The work-tree diff of one path, with what the caller needs to know about it.
@@ -395,33 +420,37 @@ impl Engine {
                     }
                     if let Some(item) = st.items.pop_front() {
                         st.busy = true;
-                        break Some(item);
+                        break Next::Serve(item);
                     }
-                    let due = self.repo.as_ref().map(|r| r.next_poll);
-                    match due {
-                        Some(due) if Instant::now() >= due => {
+                    let now = Instant::now();
+                    let keep = self.last_active + KEEPALIVE;
+                    match self.repo.as_ref().map(|r| r.next_poll) {
+                        Some(due) if now >= due => {
                             st.busy = true;
-                            break None;
+                            break Next::Poll;
                         }
-                        Some(due) => {
-                            let wait = due.saturating_duration_since(Instant::now());
+                        _ if now >= keep => {
+                            st.busy = true;
+                            break Next::Keepalive;
+                        }
+                        due => {
+                            let until = due.map_or(keep, |d| d.min(keep));
                             st = self
                                 .queue
                                 .cv
-                                .wait_timeout(st, wait)
+                                .wait_timeout(st, until.saturating_duration_since(now))
                                 .unwrap_or_else(|e| e.into_inner())
                                 .0;
-                        }
-                        None => {
-                            st = self.queue.cv.wait(st).unwrap_or_else(|e| e.into_inner());
                         }
                     }
                 }
             };
             let result = match next {
-                Some((id, req)) => self.serve(id, req),
-                None => self.poll(true),
+                Next::Serve((id, req)) => self.serve(id, req),
+                Next::Poll => self.poll(true),
+                Next::Keepalive => self.call("ping", &[], b"").map(|_| ()),
             };
+            self.last_active = Instant::now();
             lock(&self.queue.state).busy = false;
             result?;
         }
@@ -1078,12 +1107,18 @@ impl Engine {
             .unwrap_or(&root)
             .to_string();
 
-        // snapshot + status baseline in one round trip, then the commits
-        let poll = self.call("poll", &[&root], b"")?;
+        // snapshot, status baseline and all commits in one round trip (the
+        // rev-list runs beside the status on the server)
+        let poll = self.call("pollg", &[&root], b"")?;
         let parts = poll.parts();
         let snap = repo::parse_snapshot(&parts);
+        let refs_part = parts.first().cloned().unwrap_or_default();
+        let mut known = Known::default();
+        if let Some(rl) = parts.get(repo::SNAP_PARTS + 3).filter(|p| p.ok()) {
+            known.add_revlist(&rl.data);
+        }
         let filter = GraphFilter::default();
-        let graph = self.build_graph(&root, snap, filter)?;
+        let graph = self.build_graph(&root, snap, filter, &mut known, None)?;
         let baseline = poll_state(&parts);
         self.repo = Some(OpenRepo {
             root: root.clone(),
@@ -1093,6 +1128,8 @@ impl Engine {
             poll: Some(baseline),
             poll_every: POLL_MIN,
             next_poll: Instant::now() + POLL_MIN,
+            known,
+            refs_part,
         });
         let r = self.repo()?;
         let snap = &r.graph.snap;
@@ -1116,30 +1153,77 @@ impl Engine {
         })
     }
 
+    /// Lays out the graph for `snap`, fetching only commits `known` lacks:
+    /// `rev-list <tips not known> --not <known tips>`, the old positions of
+    /// moved refs first (from `old`, the previous snapshot).
     fn build_graph(
         &mut self,
         root: &str,
         snap: Snapshot,
         filter: GraphFilter,
+        known: &mut Known,
+        old: Option<&Snapshot>,
     ) -> io::Result<Graph> {
+        // author-date order needs author times, fetched only for it
+        let with_author = filter.order == GraphOrder::AuthorDate;
+        if with_author && !known.with_author() {
+            *known = Known::default();
+        }
         let tips = repo::tips(&snap, &filter);
-        let mut payload = tips.join("\n");
-        payload.push('\n');
-        let out = if tips.is_empty() {
-            Vec::new()
-        } else {
-            let order = match filter.order {
-                GraphOrder::Topo => "t",
-                GraphOrder::CommitDate => "d",
-                GraphOrder::AuthorDate => "a",
+        let missing: Vec<&String> = tips.iter().filter(|t| !known.contains(t)).collect();
+        if !missing.is_empty() {
+            let mut payload = String::new();
+            for t in &missing {
+                payload.push_str(t);
+                payload.push('\n');
+            }
+            let mut negatives: Vec<&str> = Vec::new();
+            if let Some(old) = old {
+                let now: HashSet<(&str, &str)> = snap
+                    .refs
+                    .iter()
+                    .map(|r| (r.full.as_str(), r.id.as_str()))
+                    .collect();
+                negatives.extend(
+                    old.refs
+                        .iter()
+                        .filter(|r| r.commit && !now.contains(&(r.full.as_str(), r.id.as_str())))
+                        .map(|r| r.id.as_str()),
+                );
+                negatives.extend(old.head_id.as_deref());
+            }
+            let rank = |full: &str| {
+                !(full.starts_with("refs/heads/") || full.starts_with("refs/remotes/"))
             };
-            let r = self.call("revlist", &[root, order], payload.as_bytes())?;
-            if !r.ok() {
+            let mut current: Vec<&repo::RefEntry> = snap.refs.iter().filter(|r| r.commit).collect();
+            current.sort_by_key(|r| rank(&r.full));
+            negatives.extend(current.iter().map(|r| r.id.as_str()));
+            let mut seen = HashSet::new();
+            for n in negatives
+                .into_iter()
+                .filter(|n| known.contains(n) && seen.insert(*n))
+                .take(MAX_NEGATIVES)
+            {
+                payload.push('^');
+                payload.push_str(n);
+                payload.push('\n');
+            }
+            let mode = if with_author { "x" } else { "t" };
+            let r = self.call("revlist", &[root, mode], payload.as_bytes())?;
+            if r.ok() {
+                known.set_with_author(with_author);
+                known.add_revlist(&r.out);
+            } else {
+                // a partial list would break "everything below a known commit is known"
                 log::warn!("agentless: rev-list failed: {}", r.message());
             }
-            r.out
-        };
-        Ok(Graph::build(snap, filter, &out))
+        }
+        let g = Graph::build_known(snap, filter, known);
+        // commits nothing reaches any more (rewrites, deleted branches) pile up
+        if known.len() > g.total() as usize * 2 + 50_000 {
+            *known = Known::default();
+        }
+        Ok(g)
     }
 
     /// Rebuilds the graph for `snap` (and a new filter) and says so.
@@ -1149,7 +1233,17 @@ impl Engine {
         };
         let root = r.root.clone();
         let filter = filter.unwrap_or_else(|| r.graph.filter.clone());
-        let g = self.build_graph(&root, snap, filter)?;
+        let old = r.graph.snap.clone();
+        let mut known = self
+            .repo
+            .as_mut()
+            .map(|r| std::mem::take(&mut r.known))
+            .unwrap_or_default();
+        let g = self.build_graph(&root, snap, filter, &mut known, Some(&old));
+        if let Some(r) = self.repo.as_mut() {
+            r.known = known;
+        }
+        let g = g?;
         let total = g.total();
         if let Some(r) = self.repo.as_mut() {
             r.graph = g;
@@ -2012,7 +2106,15 @@ impl Engine {
         let root = r.root.clone();
         let started = Instant::now();
         let rep = self.call("poll", &[&root], b"")?;
-        let parts = rep.parts();
+        let mut parts = rep.parts();
+        if parts.first().is_some_and(|p| p.rc == REFS_UNCHANGED) {
+            match self.repo.as_ref().map(|r| r.refs_part.clone()) {
+                Some(p) if !p.data.is_empty() || p.rc != REFS_UNCHANGED => parts[0] = p,
+                _ => parts = self.call("poll", &[&root, "f"], b"")?.parts(),
+            }
+        } else if let (Some(r), Some(p)) = (self.repo.as_mut(), parts.first()) {
+            r.refs_part = p.clone();
+        }
         let snap = repo::parse_snapshot(&parts);
         let new = poll_state(&parts);
         let refs_moved = self
@@ -2022,9 +2124,15 @@ impl Engine {
         if refs_moved {
             if emit {
                 self.rebuild(snap, None)?;
-            } else if let Some(r) = self.repo.as_ref() {
-                let (root, filter) = (r.root.clone(), r.graph.filter.clone());
-                let g = self.build_graph(&root, snap, filter)?;
+            } else if let Some(r) = self.repo.as_mut() {
+                let (root, filter, old) =
+                    (r.root.clone(), r.graph.filter.clone(), r.graph.snap.clone());
+                let mut known = std::mem::take(&mut r.known);
+                let g = self.build_graph(&root, snap, filter, &mut known, Some(&old));
+                if let Some(r) = self.repo.as_mut() {
+                    r.known = known;
+                }
+                let g = g?;
                 if let Some(r) = self.repo.as_mut() {
                     r.graph = g;
                 }

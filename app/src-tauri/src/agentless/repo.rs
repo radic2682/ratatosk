@@ -272,36 +272,129 @@ fn parse_revlist(data: &[u8]) -> Vec<RevCommit> {
     out
 }
 
+/// Every commit fetched with `rev-list` this session, so a rebuild after a
+/// ref moved fetches only the new ones (`rev-list <new tips> --not <known
+/// tips>`). Closed under parents: a commit is only ever added together with
+/// the ancestors not known yet, so everything below a known commit is known.
+#[derive(Default)]
+pub struct Known {
+    commits: Vec<RevCommit>,
+    /// Parent slots of each commit (parents never fetched are left out:
+    /// shallow boundaries, missing objects).
+    parents: Vec<Vec<u32>>,
+    index: HashMap<String, u32>,
+    /// Fetched with author times (`--format=%at %ct`), for author-date order.
+    with_author: bool,
+}
+
+impl Known {
+    pub fn with_author(&self) -> bool {
+        self.with_author
+    }
+
+    /// Records how the commits are being fetched (only before the first).
+    pub fn set_with_author(&mut self, on: bool) {
+        if self.commits.is_empty() {
+            self.with_author = on;
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.commits.len()
+    }
+
+    pub fn contains(&self, sha: &str) -> bool {
+        self.index.contains_key(sha)
+    }
+
+    /// Adds the commits of a `rev-list` output not known yet; returns how many.
+    pub fn add_revlist(&mut self, data: &[u8]) -> usize {
+        self.add(parse_revlist(data))
+    }
+
+    fn add(&mut self, commits: Vec<RevCommit>) -> usize {
+        let first = self.commits.len();
+        for c in commits {
+            if !self.index.contains_key(&c.1) {
+                self.index.insert(c.1.clone(), self.commits.len() as u32);
+                self.commits.push(c);
+            }
+        }
+        // parents come after their children in the output: link once all are in
+        for i in first..self.commits.len() {
+            let ps = self.commits[i]
+                .2
+                .iter()
+                .filter_map(|p| self.index.get(p.as_str()).copied())
+                .collect();
+            self.parents.push(ps);
+        }
+        self.commits.len() - first
+    }
+
+    /// Slots reachable from `tips` (ids not known are skipped).
+    fn reachable(&self, tips: &[String]) -> Vec<u32> {
+        let mut seen = vec![false; self.commits.len()];
+        let mut stack: Vec<u32> = tips
+            .iter()
+            .filter_map(|t| self.index.get(t.as_str()).copied())
+            .collect();
+        let mut out = Vec::new();
+        while let Some(i) = stack.pop() {
+            if std::mem::replace(&mut seen[i as usize], true) {
+                continue;
+            }
+            out.push(i);
+            stack.extend(
+                self.parents[i as usize]
+                    .iter()
+                    .filter(|&&p| !seen[p as usize]),
+            );
+        }
+        out
+    }
+}
+
 impl Graph {
     /// Lays out the commits of `revlist` (the output of `rev-list --parents
     /// --timestamp` over [`tips`]) as `strata serve` would.
+    #[cfg(test)]
     pub fn build(snap: Snapshot, filter: GraphFilter, revlist: &[u8]) -> Graph {
-        let commits = parse_revlist(revlist);
-        let mut slot_of: HashMap<&str, u32> = HashMap::with_capacity(commits.len());
-        for (i, (_, sha, _, _)) in commits.iter().enumerate() {
-            slot_of.entry(sha.as_str()).or_insert(i as u32);
-        }
-        let parents: Vec<Vec<u32>> = commits
+        let mut known = Known::default();
+        known.add_revlist(revlist);
+        let nodes: Vec<u32> = (0..known.len() as u32).collect();
+        // the time the output carries: author time when fetched with it
+        let time: Vec<i64> = known.commits.iter().map(|c| c.3).collect();
+        Self::assemble(snap, filter, &known, &nodes, &time)
+    }
+
+    /// Lays out what is reachable from the tips of `snap` among `known`
+    /// (fetched with author and commit times, so every order works).
+    pub fn build_known(snap: Snapshot, filter: GraphFilter, known: &Known) -> Graph {
+        let nodes = known.reachable(&tips(&snap, &filter));
+        let by_author = filter.order == GraphOrder::AuthorDate;
+        let time: Vec<i64> = known
+            .commits
             .iter()
-            .map(|(_, _, ps, _)| {
-                let mut v: Vec<u32> = Vec::with_capacity(ps.len());
-                for p in ps {
-                    if let Some(&s) = slot_of.get(p.as_str()) {
-                        v.push(s);
-                    }
-                }
-                v
-            })
+            .map(|c| if by_author { c.3 } else { c.0 })
             .collect();
-        let time: Vec<i64> = commits.iter().map(|c| c.3).collect();
-        let nodes: Vec<u32> = (0..commits.len() as u32)
-            .filter(|&i| slot_of.get(commits[i as usize].1.as_str()) == Some(&i))
-            .collect();
+        Self::assemble(snap, filter, known, &nodes, &time)
+    }
+
+    fn assemble(
+        snap: Snapshot,
+        filter: GraphFilter,
+        known: &Known,
+        nodes: &[u32],
+        time: &[i64],
+    ) -> Graph {
+        let commits = &known.commits;
+        let parents = &known.parents;
         let head_slot = snap
             .head_id
             .as_deref()
-            .and_then(|h| slot_of.get(h).copied());
-        let order = graph::order_commits(filter.order, &nodes, &parents, &time, head_slot);
+            .and_then(|h| known.index.get(h).copied());
+        let order = graph::order_commits(filter.order, nodes, parents, time, head_slot);
 
         let mut row_of_slot = vec![u32::MAX; commits.len()];
         for (r, &s) in order.iter().enumerate() {

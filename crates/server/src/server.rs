@@ -14,7 +14,8 @@ use strata_protocol::{
 use crate::diff::{self, check_rel_path, check_rev};
 use crate::git::{self, Output, Procs};
 use crate::ops::{self, conflict_or_failure, summary};
-use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot, Store};
+use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot};
+use crate::store::ReadAhead;
 use crate::watch::{self, Change, Watch};
 use crate::{
     flow, fsops, inspect, lfs, log, rebase_i, rebase_merges, sign, status, submodule, undo,
@@ -36,8 +37,8 @@ pub struct Server {
 pub struct OpenRepo {
     pub loc: Location,
     out: Sender<ServerMsg>,
-    /// The commit store doubles as the rebuild lock.
-    store: Mutex<Store>,
+    /// Held while the graph is rebuilt, so rebuilds run one at a time.
+    rebuild: Mutex<()>,
     graph: RwLock<Arc<Graph>>,
     filter: Mutex<GraphFilter>,
     /// Held for every mutating request, so two writes never race for
@@ -63,23 +64,26 @@ impl OpenRepo {
     /// Rebuilds the graph if refs (or the filter) changed since the last
     /// build, or always when `force`; announces it with `RefsChanged`.
     pub fn refresh(&self, force: bool) -> Result<bool, RpcError> {
-        let mut store = self.store.lock().unwrap();
+        let _rebuild = self.rebuild.lock().unwrap();
         let gix_repo = repo::open_gix(&self.loc.root)?;
-        let snap = RefSnapshot::read(&gix_repo)?;
-        let filter = self.filter.lock().unwrap().clone();
         let current = self.graph();
+        let snap = RefSnapshot::read(&gix_repo, &|id| current.store.is_commit(id))?;
+        let filter = self.filter.lock().unwrap().clone();
         if !force && snap == current.snapshot && filter == current.filter {
             return Ok(false);
         }
         // Commits orphaned by rewrites pile up in the store; start over when
         // they clearly outnumber the live graph. A changed shallow boundary
         // also invalidates commits remembered as missing.
-        if store.len() > current.rows.len() * 2 + 50_000
-            || snap.shallow_stamp != current.snapshot.shallow_stamp
-        {
-            *store = Store::default();
-        }
-        let g = repo::build_graph(&mut store, &gix_repo, &snap, &filter);
+        let base = (current.store.len() <= current.total() as usize * 2 + 50_000
+            && snap.shallow_stamp == current.snapshot.shallow_stamp)
+            .then(|| current.store.clone());
+        drop(current);
+        let ahead = match base {
+            Some(_) => ReadAhead::default(),
+            None => ReadAhead::load(&gix_repo),
+        };
+        let g = repo::build_graph(base, ahead, &gix_repo, &snap, &filter);
         let total = g.total();
         *self.graph.write().unwrap() = Arc::new(g);
         // sent under the lock so concurrent rebuilds announce in order
@@ -516,10 +520,12 @@ impl Server {
                 })
             })
         };
-        let snap = RefSnapshot::read(&gix_repo)?;
-        let mut store = Store::default();
+        let t0 = std::time::Instant::now();
+        let ahead = ReadAhead::load(&gix_repo);
+        let snap = RefSnapshot::read(&gix_repo, &|id| ahead.contains(id))?;
+        let t_snap = t0.elapsed();
         let filter = GraphFilter::default();
-        let g = repo::build_graph(&mut store, &gix_repo, &snap, &filter);
+        let g = repo::build_graph(None, ahead, &gix_repo, &snap, &filter);
         let w = watch_thread
             .join()
             .map_err(|_| git::internal("watcher setup panicked"))?;
@@ -527,7 +533,7 @@ impl Server {
         let open = Arc::new(OpenRepo {
             loc,
             out: self.out.clone(),
-            store: Mutex::new(store),
+            rebuild: Mutex::new(()),
             graph: RwLock::new(Arc::new(g)),
             filter: Mutex::new(filter),
             writing: Mutex::new(()),
@@ -539,6 +545,7 @@ impl Server {
             old.closed.store(true, Ordering::SeqCst);
             old.watch.lock().unwrap().take();
         }
+        let t_built = t0.elapsed();
         let info = open.info();
         *target.lock().unwrap() = Some(Arc::downgrade(&open));
         for c in pending.lock().unwrap().drain(..) {
@@ -548,6 +555,11 @@ impl Server {
         if let Err(e) = open.refresh(false) {
             log!("catch-up refresh failed: {}", e.message);
         }
+        log!(
+            "open: read-ahead + refs {t_snap:?}, graph {:?}, total {:?}",
+            t_built - t_snap,
+            t0.elapsed()
+        );
         Ok(info)
     }
 
