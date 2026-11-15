@@ -265,6 +265,50 @@ pub fn default_remote(root: &Path, branch: Option<&str>) -> Result<String, RpcEr
     }
 }
 
+/// Where pushing local branch `branch` goes: (remote, refspec). The remote is
+/// the branch's push/upstream remote (else origin, else the only one); the
+/// destination is its upstream branch on that remote, else the same name.
+pub fn push_target(root: &Path, branch: &str) -> Result<(String, String), RpcError> {
+    check_rev("branch", branch)?;
+    let local = format!("refs/heads/{branch}");
+    let exists = git::run(git::read_cmd(root).args(["rev-parse", "--verify", "-q", &local]))?.ok();
+    if !exists {
+        return Err(RpcError {
+            code: ErrorCode::NotFound,
+            message: format!("no local branch {branch}"),
+        });
+    }
+    let remote = default_remote(root, Some(branch))?;
+    let upstream_remote = config_get(root, &format!("branch.{branch}.remote"));
+    let dest = config_get(root, &format!("branch.{branch}.merge"))
+        .filter(|m| {
+            m.starts_with("refs/heads/") && upstream_remote.as_deref() == Some(remote.as_str())
+        })
+        .unwrap_or_else(|| local.clone());
+    Ok((remote, format!("{local}:{dest}")))
+}
+
+/// `git push <remote> --delete refs/heads/<name>` (the full ref, so a tag of
+/// the same name is never touched).
+pub fn delete_remote_branch(
+    root: &Path,
+    remote: &str,
+    name: &str,
+    stream: Stream,
+) -> Result<Option<String>, RpcError> {
+    check_rev("remote", remote)?;
+    check_rev("branch name", name)?;
+    let out = stream(git::cmd(root).args([
+        "push",
+        "--progress",
+        remote,
+        "--delete",
+        &format!("refs/heads/{name}"),
+    ]))?
+    .into_result("push")?;
+    Ok(summary(&out))
+}
+
 pub fn create_tag(
     root: &Path,
     name: &str,

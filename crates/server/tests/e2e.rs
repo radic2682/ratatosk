@@ -1129,6 +1129,7 @@ fn fetch_pull_push_with_progress() {
         force: false,
         set_upstream: true,
         tags: false,
+        branch: None,
     });
     c.wait(id).unwrap();
     assert!(
@@ -1205,6 +1206,7 @@ fn fetch_pull_push_with_progress() {
             force: false,
             set_upstream: false,
             tags: false,
+            branch: None,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::GitFailed);
@@ -1224,6 +1226,7 @@ fn fetch_pull_push_with_progress() {
         force: true,
         set_upstream: false,
         tags: false,
+        branch: None,
     });
     if git_version() >= (2, 30) {
         let err = forced.unwrap_err();
@@ -1236,6 +1239,7 @@ fn fetch_pull_push_with_progress() {
             force: false,
             set_upstream: false,
             tags: false,
+            branch: None,
         });
     } else {
         forced.unwrap();

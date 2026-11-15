@@ -178,6 +178,7 @@ fn works_bare(req: &Request) -> bool {
             | R::CreateTag { .. }
             | R::DeleteTag { .. }
             | R::PushTag { .. }
+            | R::DeleteRemoteBranch { .. }
             | R::AddRemote { .. }
             | R::RemoveRemote { .. }
             | R::RenameRemote { .. }
@@ -699,6 +700,9 @@ impl Server {
                 r.head_branch().as_deref(),
                 &stream,
             ),
+            R::DeleteRemoteBranch { remote, name } => {
+                ops::delete_remote_branch(root, &remote, &name, &stream)
+            }
             R::AddRemote { name, url } => ops::add_remote(root, &name, &url),
             R::RemoveRemote { name } => ops::remove_remote(root, &name),
             R::RenameRemote { from, to } => ops::rename_remote(root, &from, &to),
@@ -744,6 +748,7 @@ impl Server {
                 force,
                 set_upstream,
                 tags,
+                branch,
             } => {
                 let mut c = git::cmd(root);
                 c.args(["push", "--progress"]);
@@ -759,12 +764,22 @@ impl Server {
                 if tags {
                     c.arg("--follow-tags");
                 }
-                if set_upstream {
-                    let branch = r
-                        .head_branch()
-                        .ok_or_else(|| bad("HEAD is detached; check out a branch to push it"))?;
-                    let remote = ops::default_remote(root, Some(&branch))?;
-                    c.args(["-u", &remote, &branch]);
+                match branch {
+                    Some(b) => {
+                        let (remote, refspec) = ops::push_target(root, &b)?;
+                        if set_upstream {
+                            c.arg("-u");
+                        }
+                        c.arg(remote).arg(refspec);
+                    }
+                    None if set_upstream => {
+                        let branch = r.head_branch().ok_or_else(|| {
+                            bad("HEAD is detached; check out a branch to push it")
+                        })?;
+                        let remote = ops::default_remote(root, Some(&branch))?;
+                        c.args(["-u", &remote, &branch]);
+                    }
+                    None => {}
                 }
                 let out = stream(&mut c)?.into_result("push")?;
                 Ok(summary(&out))

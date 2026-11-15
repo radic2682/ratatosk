@@ -15,7 +15,7 @@ pub const PALETTE: u16 = 8;
 /// commit, so its lane closes quickly. Tips start newest commit time first.
 /// Emitting the main line first instead leaves every merged topic's lane open
 /// until the main line reaches its fork point: on git.git that measured 382
-/// lanes wide against 157 this way.
+/// lanes wide against 280 this way.
 ///
 /// `parents[i]` holds the parent indices of node `i`; parents outside `nodes`
 /// are ignored. `nodes` must not contain duplicates. Indices refer to a shared
@@ -151,25 +151,30 @@ fn dot_lane(lanes: &Lanes, r: u32) -> (usize, bool) {
     }
 }
 
-/// A lane that ends early by bending into another column: (from, to, color).
-type Redirect = (u16, u16, u16);
+/// A passing lane that shifts to another column during one row: (from, to).
+type Move = (u16, u16);
 
-/// Moves the lane state past `row` and returns its (lane, color). Lanes that
-/// bend into the commit's lane during this row are added to `redirects`.
+/// Whether passing lanes shift left into columns that are free in both rows.
+const COMPACT: bool = true;
+
+/// Moves the lane state past `row` and returns its (lane, color). Passing
+/// lanes that shift column during this row are added to `moves`.
 ///
-/// Rules: one lane per target commit, so lines heading for the same commit
-/// join as early as possible (this is what keeps wide histories narrow).
-/// The first parent continues the commit's lane; if another lane already
-/// heads for it, the leftmost of the two survives (a lane to the right bends
-/// into the commit's lane, or the commit's edge joins a lane to the left).
-/// Further parents join a lane already heading for them, or open a new one.
-/// Freed lanes are reused from the left.
+/// Rules:
+/// - every parent edge has a lane of its own until it reaches the parent's
+///   dot; lines heading for the same commit meet only at that dot, never
+///   between nodes (a mid-air join draws as two lines side by side);
+/// - the first parent continues the commit's lane, further parents open new
+///   lanes, freed columns are reused from the left;
+/// - a lane changes column only at a node, or when it shifts left into
+///   columns that are free in this row and the next (no line or dot there),
+///   which keeps wide stretches compact without lines touching.
 fn step(
     lanes: &mut Lanes,
     row: usize,
     parents: &[u32],
     seed: &impl Fn(usize) -> u64,
-    redirects: &mut Vec<Redirect>,
+    moves: &mut Vec<Move>,
 ) -> (u16, u16) {
     let r = row as u32;
     let (cl, existing) = dot_lane(lanes, r);
@@ -180,44 +185,54 @@ fn step(
         (true, Some(l)) => l.color,
         _ => pick_color(seed(row), lanes, cl, None),
     };
+    // columns in use at this row's centre: the dot, and lanes passing through
+    let mut busy_here: Vec<bool> = lanes
+        .iter()
+        .map(|l| matches!(l, Some(x) if x.target != r))
+        .collect();
+    busy_here[cl] = true;
     for l in lanes.iter_mut() {
         if matches!(l, Some(x) if x.target == r) {
             *l = None;
         }
     }
-    let heading = |lanes: &Lanes, p: u32| {
-        lanes
-            .iter()
-            .position(|l| matches!(l, Some(x) if x.target == p))
-    };
     for (i, &p) in parents.iter().enumerate() {
         if parents[..i].contains(&p) {
             continue;
         }
-        let fresh = Lane {
-            target: p,
-            born: r,
-            color,
-            first_parent: true,
-        };
-        match (i, heading(lanes, p)) {
-            (0, None) => lanes[cl] = Some(fresh),
-            (0, Some(k)) if k > cl => {
-                let old = lanes[k].take().expect("lane heading for p");
-                redirects.push((k as u16, cl as u16, old.color));
-                lanes[cl] = Some(fresh);
+        if i == 0 {
+            lanes[cl] = Some(Lane {
+                target: p,
+                born: r,
+                color,
+                first_parent: true,
+            });
+        } else {
+            let k = free_slot(lanes);
+            let c = pick_color(seed(p as usize), lanes, k, Some(color));
+            lanes[k] = Some(Lane {
+                target: p,
+                born: r,
+                color: c,
+                first_parent: false,
+            });
+        }
+    }
+    if COMPACT {
+        for k in 1..lanes.len() {
+            let Some(l) = lanes[k] else { continue };
+            if l.born >= r {
+                continue; // starts at the dot this row
             }
-            // joins the lane already heading there (drawn by `down_of`)
-            (_, Some(_)) => {}
-            (_, None) => {
-                let k = free_slot(lanes);
-                let c = pick_color(seed(p as usize), lanes, k, Some(color));
-                lanes[k] = Some(Lane {
-                    target: p,
-                    born: r,
-                    color: c,
-                    first_parent: false,
-                });
+            // leftmost j such that every column j..k is free here and below
+            let mut j = k;
+            while j > 0 && !busy_here.get(j - 1).copied().unwrap_or(false) && lanes[j - 1].is_none()
+            {
+                j -= 1;
+            }
+            if j < k {
+                lanes[j] = lanes[k].take();
+                moves.push((k as u16, j as u16));
             }
         }
     }
@@ -228,50 +243,30 @@ fn step(
 }
 
 /// Segments between row `r` and the next, from the lane state right after `r`.
-fn down_of(
-    lanes: &Lanes,
-    r: u32,
-    cl: u16,
-    parents: &[u32],
-    redirects: &[Redirect],
-    next_dot: Option<u16>,
-) -> Vec<Segment> {
-    let mut segs: Vec<Redirect> = Vec::with_capacity(lanes.len() + parents.len() + redirects.len());
-    segs.extend_from_slice(redirects);
+fn down_of(lanes: &Lanes, r: u32, cl: u16, moves: &[Move], next_dot: Option<u16>) -> Vec<Segment> {
+    let mut out: Vec<Segment> = Vec::with_capacity(lanes.len());
     for (k, l) in lanes.iter().enumerate() {
         let Some(l) = l else { continue };
-        if l.born < r {
-            segs.push((k as u16, k as u16, l.color));
+        let from = if l.born < r {
+            moves
+                .iter()
+                .find(|m| m.1 as usize == k)
+                .map(|m| m.0)
+                .unwrap_or(k as u16)
         } else {
             // the first-parent lane, or one this commit's merge edge opened
-            segs.push((cl, k as u16, l.color));
-        }
+            cl
+        };
+        let to = match next_dot {
+            Some(d) if l.target == r + 1 => d,
+            _ => k as u16,
+        };
+        out.push(Segment {
+            from,
+            to,
+            color: l.color,
+        });
     }
-    // edges that join a lane already heading for that parent
-    for (i, &p) in parents.iter().enumerate() {
-        if parents[..i].contains(&p) {
-            continue;
-        }
-        let joined = lanes
-            .iter()
-            .enumerate()
-            .find_map(|(k, l)| l.filter(|l| l.target == p).map(|l| (k, l)));
-        if let Some((k, l)) = joined {
-            if l.born < r {
-                segs.push((cl, k as u16, l.color));
-            }
-        }
-    }
-    let mut out: Vec<Segment> = segs
-        .into_iter()
-        .map(|(from, slot, color)| {
-            let to = match next_dot {
-                Some(d) if matches!(lanes[slot as usize], Some(l) if l.target == r + 1) => d,
-                _ => slot,
-            };
-            Segment { from, to, color }
-        })
-        .collect();
     out.sort_unstable_by_key(|s| (s.to, s.from));
     out
 }
@@ -294,14 +289,15 @@ where
         width: 0,
     };
     let mut lanes: Lanes = Vec::new();
-    let mut redirects = Vec::new();
+    let mut moves = Vec::new();
     for row in 0..rows {
         if row % CHECKPOINT == 0 {
             out.checkpoints.push(lanes.clone());
         }
-        let (cl, color) = step(&mut lanes, row, parents(row), &seed, &mut redirects);
-        redirects.clear();
-        out.width = out.width.max(lanes.len() as u16).max(cl + 1);
+        let before = lanes.len() as u16;
+        let (cl, color) = step(&mut lanes, row, parents(row), &seed, &mut moves);
+        moves.clear();
+        out.width = out.width.max(before).max(lanes.len() as u16).max(cl + 1);
         out.lane.push(cl);
         out.color.push(color);
     }
@@ -332,25 +328,18 @@ impl Layout {
         }
         let cp = start / CHECKPOINT;
         let mut lanes = self.checkpoints[cp].clone();
-        let mut redirects = Vec::new();
+        let mut moves = Vec::new();
         for row in cp * CHECKPOINT..start {
-            step(&mut lanes, row, parents(row), &seed, &mut redirects);
-            redirects.clear();
+            step(&mut lanes, row, parents(row), &seed, &mut moves);
+            moves.clear();
         }
         let mut out = Vec::with_capacity(end - start);
         for row in start..end {
-            let (cl, _) = step(&mut lanes, row, parents(row), &seed, &mut redirects);
+            let (cl, _) = step(&mut lanes, row, parents(row), &seed, &mut moves);
             debug_assert_eq!(cl, self.lane[row], "replay diverged at row {row}");
             let next = (row + 1 < self.len()).then(|| dot_lane(&lanes, row as u32 + 1).0 as u16);
-            out.push(down_of(
-                &lanes,
-                row as u32,
-                cl,
-                parents(row),
-                &redirects,
-                next,
-            ));
-            redirects.clear();
+            out.push(down_of(&lanes, row as u32, cl, &moves, next));
+            moves.clear();
         }
         out
     }
@@ -557,6 +546,25 @@ mod tests {
             let before = seen.len();
             seen.dedup();
             assert_eq!(before, seen.len(), "row {r}: duplicate segments");
+            // Lines never share a column between nodes: a segment may only end
+            // where another segment ends or starts when both end at the next
+            // row's dot (lines joining mid-air or shifting into a column that is
+            // still in use draw as two lines side by side).
+            let node = (r + 1 < n).then(|| l.lane[r + 1]);
+            for (i, a) in down.iter().enumerate() {
+                for (j, b) in down.iter().enumerate() {
+                    if i == j {
+                        continue;
+                    }
+                    // lines leaving this row's dot together are a fork, not a meeting
+                    let shared = a.to == b.to || (a.to == b.from && b.from != l.lane[r]);
+                    let at_node = Some(a.to) == node && Some(b.to) == node;
+                    assert!(
+                        !shared || at_node,
+                        "row {r}: {a:?} meets {b:?} between nodes"
+                    );
+                }
+            }
             // every line arriving at the next row either ends at its dot or continues
             if r + 1 < n {
                 for s in down {
@@ -707,7 +715,7 @@ mod tests {
             ("b", &["r"]),
             ("r", &[]),
         ]);
-        assert!(l.width <= 3);
+        assert!(l.width <= 4);
     }
 
     #[test]
@@ -724,8 +732,9 @@ mod tests {
     }
 
     #[test]
-    fn merge_parent_already_expected_joins_lane() {
-        // m2 merges x which f already heads for: no new lane
+    fn merge_edge_meets_other_lines_only_at_the_dot() {
+        // m2 merges x, which f already heads for: m2's edge keeps its own
+        // line and meets f's line at x's dot, not before
         let (l, _) = lay(&[
             ("f", &["x"]),
             ("m2", &["a", "x"]),
@@ -735,9 +744,35 @@ mod tests {
         assert_eq!(l.lane[0], 0);
         assert_eq!(l.lane[1], 1);
         let d1: Vec<(u16, u16)> = l.down(1).iter().map(|s| (s.from, s.to)).collect();
-        // passing line 0->0 (f's line to x) and m2's edges: 1->1 (first parent), 1->0 (into x)
+        // f's line 0->0 and m2's edges 1->1 (first parent) and 1->0, all
+        // ending at x's dot in lane 0
         assert_eq!(d1, vec![(0, 0), (1, 0), (1, 1)]);
-        assert_eq!(l.width, 2);
+        assert_eq!(l.lane[2], 0);
+    }
+
+    #[test]
+    fn lanes_compact_only_into_columns_free_in_both_rows() {
+        // e ends t1's line in lane 1; one row later lane 1 is free at the row
+        // and below, so t2's line (lane 2) shifts into it
+        let (l, _) = lay(&[
+            ("t0", &["z"]),
+            ("t1", &["e"]),
+            ("t2", &["y"]),
+            ("e", &[]),
+            ("z", &["w"]),
+            ("w", &["y"]),
+            ("y", &[]),
+        ]);
+        assert_eq!(l.lane[..4], [0, 1, 2, 1]);
+        // at e's own row lane 1 holds the dot, so nothing moves yet
+        assert!(l
+            .down(3)
+            .iter()
+            .all(|s| s.from == s.to || s.from == l.lane[3]));
+        let d4: Vec<(u16, u16)> = l.down(4).iter().map(|s| (s.from, s.to)).collect();
+        assert_eq!(d4, vec![(0, 0), (2, 1)]);
+        // y's lines meet at y's dot
+        assert_eq!(l.lane[6], 0);
     }
 
     #[test]

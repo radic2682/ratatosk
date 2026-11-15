@@ -756,8 +756,7 @@ fn tags_remotes_ignore_commit_options_stash() {
     c.done(Request::Push {
         force: false,
         set_upstream: true,
-        tags: false,
-    });
+        tags: false, branch: None });
 
     // tags
     c.done(Request::CreateTag {
@@ -817,8 +816,7 @@ fn tags_remotes_ignore_commit_options_stash() {
     c.done(Request::Push {
         force: false,
         set_upstream: false,
-        tags: true,
-    });
+        tags: true, branch: None });
     assert!(env
         .git(&r, &["ls-remote", "--tags", "origin"])
         .contains("refs/tags/v3"));
@@ -1192,4 +1190,95 @@ fn head_summary(c: &mut Client) -> String {
         .find(|r| r.refs.iter().any(|l| l.kind == RefKind::Head))
         .map(|r| r.summary)
         .expect("a HEAD row")
+}
+
+#[test]
+fn push_named_branch_and_delete_remote_branch() {
+    let env = Env::new();
+    let r = sample_repo(&env);
+    let remote = env.base.join("remote.git");
+    env.git(&env.base, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    env.git(&r, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    let mut c = env.serve(&[]);
+    c.open(&r);
+    let ls = |env: &Env| env.git(&r, &["ls-remote", "origin"]);
+
+    // push a branch that is not checked out, setting its upstream
+    let id = c.start(Request::Push {
+        force: false,
+        set_upstream: true,
+        tags: false,
+        branch: Some("feature".into()),
+    });
+    c.wait(id).unwrap();
+    assert!(c.progress.iter().any(|(pid, _)| *pid == id));
+    assert!(ls(&env).contains("refs/heads/feature"));
+    let feature = c.refs().local.into_iter().find(|b| b.name == "feature").unwrap();
+    assert_eq!(feature.upstream.as_deref(), Some("origin/feature"));
+    assert!(!ls(&env).contains("refs/heads/main"), "only the named branch went");
+
+    // a branch whose upstream has another name pushes to that upstream
+    env.git(&r, &["push", "-q", "origin", "main:refs/heads/remote-name"]);
+    env.git(&r, &["fetch", "-q", "origin"]);
+    env.git(&r, &["branch", "-q", "--track", "loc", "origin/remote-name"]);
+    env.git(&r, &["checkout", "-q", "loc"]);
+    env.write(&r.join("loc.txt"), "l\n");
+    env.git(&r, &["add", "."]);
+    env.git(&r, &["commit", "-q", "-m", "on loc"]);
+    env.git(&r, &["checkout", "-q", "main"]);
+    c.done(Request::Push {
+        force: false,
+        set_upstream: false,
+        tags: false,
+        branch: Some("loc".into()),
+    });
+    let loc_sha = env.git(&r, &["rev-parse", "loc"]);
+    assert!(ls(&env).contains(&format!("{loc_sha}\trefs/heads/remote-name")), "{}", ls(&env));
+    assert!(!ls(&env).contains("refs/heads/loc"));
+
+    assert_eq!(
+        c.call(Request::Push {
+            force: false,
+            set_upstream: false,
+            tags: false,
+            branch: Some("nope".into())
+        })
+        .unwrap_err()
+        .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        c.call(Request::Push {
+            force: false,
+            set_upstream: false,
+            tags: false,
+            branch: Some("--all".into())
+        })
+        .unwrap_err()
+        .code,
+        ErrorCode::BadRequest
+    );
+
+    // deleting the remote branch leaves a tag of the same name alone
+    env.git(&r, &["tag", "feature", "main"]);
+    env.git(&r, &["push", "-q", "origin", "refs/tags/feature"]);
+    let id = c.start(Request::DeleteRemoteBranch {
+        remote: "origin".into(),
+        name: "feature".into(),
+    });
+    c.wait(id).unwrap();
+    let after = ls(&env);
+    assert!(!after.contains("refs/heads/feature"), "{after}");
+    assert!(after.contains("refs/tags/feature"), "{after}");
+    for (remote, name) in [("origin", "-d"), ("--mirror", "x")] {
+        assert_eq!(
+            c.call(Request::DeleteRemoteBranch {
+                remote: remote.into(),
+                name: name.into()
+            })
+            .unwrap_err()
+            .code,
+            ErrorCode::BadRequest
+        );
+    }
 }
