@@ -100,9 +100,7 @@ Events (`listen`):
 | `strata://update-progress` | `{ downloaded, total?, done }` |
 | `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` |
 
-Connect rejections and `closed` details are strings shaped "headline
-
-details": the UI shows the headline and puts the rest under 자세히.
+Connect rejections and `closed` details are strings shaped `headline\n\ndetails`: the UI shows the headline and puts the rest under 자세히.
 
 ## UI (v1)
 
