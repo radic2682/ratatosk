@@ -103,6 +103,10 @@ export type Request =
   | { type: "operation"; action: OperationAction }
   | { type: "resolveConflict"; path: string; side: ConflictSide }
   | { type: "rebase"; onto: string }
+  /** Commits of `onto..HEAD` an interactive rebase would replay, oldest first. */
+  | { type: "rebasePlan"; onto: string }
+  /** `git rebase -i <onto>` with `steps` as the todo list (every plan commit once). Streams. */
+  | { type: "rebaseInteractive"; onto: string; steps: RebaseStep[] }
   /** `message` set = annotated tag. */
   | { type: "createTag"; name: string; target: string; message: string | null }
   | { type: "deleteTag"; name: string }
@@ -132,7 +136,12 @@ export type Request =
   /** `sha`: the stash's sha; the server answers Conflict when the list moved. */
   | { type: "stashApply"; index: number; sha?: string | null }
   | { type: "stashPop"; index: number; sha?: string | null }
-  | { type: "stashDrop"; index: number; sha?: string | null };
+  | { type: "stashDrop"; index: number; sha?: string | null }
+  /** Answered with `undo`. Ask again after every mutation and RefsChanged. */
+  | { type: "undoInfo" }
+  /** `id` must be the current entry's id (else Conflict). */
+  | { type: "undo"; id: number }
+  | { type: "redo"; id: number };
 
 // ───────────── responses ─────────────
 
@@ -155,7 +164,54 @@ export type Response =
   | { type: "blob"; data: string; size: number; truncated: boolean }
   | { type: "template"; text: string | null }
   | { type: "repos"; paths: string[] }
+  | { type: "rebasePlan"; ontoSha: string; headSha: string; branch: string; commits: PlanCommit[] }
+  | { type: "undo"; undo: UndoEntry | null; redo: UndoEntry | null }
   | { type: "done"; summary: string | null };
+
+export type RebaseAction = "pick" | "reword" | "squash" | "fixup" | "drop";
+
+export interface RebaseStep {
+  sha: string;
+  action: RebaseAction;
+  /** reword: required; squash: optional combined message; others: not allowed. */
+  message?: string | null;
+}
+
+export interface PlanCommit {
+  sha: string;
+  short: string;
+  summary: string;
+  author: string;
+  time: number;
+}
+
+export type UndoKind =
+  | "commit"
+  | "amend"
+  | "checkout"
+  | "createBranch"
+  | "deleteBranch"
+  | "renameBranch"
+  | "reset"
+  | "merge"
+  | "cherryPick"
+  | "revert"
+  | "rebase"
+  | "interactiveRebase"
+  | "stashDrop"
+  | "createTag"
+  | "deleteTag";
+
+export interface UndoEntry {
+  id: number;
+  /** English, for logs; the UI builds its own text from kind + detail. */
+  label: string;
+  kind: UndoKind;
+  time: number;
+  detail?: string | null;
+  /** Why undoing it now would be refused; null = looks possible. */
+  blocked?: string | null;
+}
 
 export interface HistoryEntry {
   sha: string;
@@ -194,6 +250,8 @@ export interface RepoInfo {
   fileCount: number;
   /** "inotify" or "poll". */
   watchMode: string;
+  /** Bare repository: no work tree, so no staging or commits. */
+  bare?: boolean;
 }
 
 export interface Refs {

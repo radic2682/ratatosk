@@ -6,12 +6,40 @@
   --r-sm: 6px;
   --r-md: 8px;
   --r-lg: 12px;
+  /* Sizes (docs/design/density.md). Tab bar 36 with 24px tabs: 6px above and below,
+     the same as the pane gap under it. */
   --bar-h: 36px;
+  --tab-h: 24px;
+  --toolbar-h: 40px;
+  --tb-h: 26px;
   --icon-btn: 28px;
   /* Toolbar controls: a button group (28px buttons, 2px padding, 1px border) and the lone
      branch picker and search field share this height. */
-  --tool-h: 34px;
-  --row-h: 28px;
+  --tool-h: 32px;
+  --row-h: 24px;
+  --sh-h: 26px;
+  --side-font: 12.5px;
+  --sh-font: 11.5px;
+  --status-h: 28px;
+  --status-font: 11.5px;
+  --diff-lh: 18px;
+  --diff-font: 12px;
+  /* Graph (the canvas reads these through readGeometry) */
+  --graph-row: 30px;
+  --graph-lane: 20px;
+  --graph-pad: 16px;
+  --graph-node: 8px;
+  --graph-merge: 3.5px;
+  --graph-ring: 12px;
+  --graph-ring-merge: 8px;
+  --graph-gap: 2px;
+  --graph-line: 2.25px;
+  --graph-elbow: 9px;
+  --graph-initials: 7px;
+  --graph-font: 12.5px;
+  --graph-font-sm: 12px;
+  --chip-h: 20px;
+  --chip-font: 11.5px;
   --pane-gap: 6px;
   --side-w: 256px;
   --panel-w: 340px;

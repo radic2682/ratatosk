@@ -73,7 +73,11 @@ fn main() {
             "--scenario" => scenario = val(),
             "--cancel-connect-after" => cancel_after = Some(val().parse().expect("seconds")),
             "--print-bootstrap" => {
-                println!("{}", session::bootstrap_command(&val()));
+                let sums = server_dir
+                    .as_ref()
+                    .map(|d| session::bundled_checksums(std::slice::from_ref(d)))
+                    .unwrap_or_default();
+                println!("{}", session::bootstrap_command(&val(), &sums));
                 return;
             }
             "--ssh" => ssh = Some(val().into()),

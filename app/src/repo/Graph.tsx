@@ -6,25 +6,21 @@ import {
   clipRadius,
   columnsFor,
   edgeShape,
-  ELBOW,
   GRAPH_MAX_W,
   GRAPH_MIN_W,
   graphWidth,
-  HEAD_RING,
-  HEAD_RING_MERGE,
   LANE_COUNT,
   laneIndex,
   lanesWidth,
   laneVar,
   laneX,
-  MERGE_R,
-  NODE_GAP,
-  NODE_R,
   REF_GUTTER,
   REF_MAX,
   refColumnWidth,
   chipGroupWidth,
-  ROW,
+  GEO,
+  readGeometry,
+  showInitials,
   shade,
   type Chip,
   type Cols,
@@ -33,15 +29,14 @@ import { readJson, writeJson } from "../core/storage";
 import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
 import { avatars, updateAvatarDpr, useAvatarVersion } from "../ui/avatars";
+import { useZoom } from "../ui/zoom";
 import { t } from "../i18n";
 import type { GraphRow } from "../protocol";
 import { cx } from "../ui/util";
 
-export { ROW };
 const OVERSCAN = 10;
 const MAX_VIRT = 12_000_000;
 const BOTTOM_SPACE = 60; // room for the floating status bar
-const EDGE_W = 3;
 /** Half-width of the gap where a line passes under another lane. */
 const CROSS_GAP = 5;
 /** Chip connectors stop this far before the node centre. */
@@ -58,6 +53,8 @@ interface Palette {
 function readPalette(): Palette {
   const cs = getComputedStyle(document.documentElement);
   const v = (n: string) => cs.getPropertyValue(n).trim();
+  // Graph sizes come from the --graph-* tokens too.
+  readGeometry(v);
   return {
     lanes: Array.from({ length: LANE_COUNT }, (_, i) => v(`--lane-${i}`) || v("--accent")),
     paper: v("--paper"),
@@ -155,14 +152,14 @@ export function Graph(p: GraphProps) {
 
   // M8: Chromium caps layout heights (~33M px). Above MAX_VIRT the scroll space is
   // compressed: scrollTop maps to a real offset, and rows are placed relative to it.
-  const realH = count * ROW + BOTTOM_SPACE;
+  const realH = count * GEO.row + BOTTOM_SPACE;
   const virtH = Math.min(realH, MAX_VIRT);
   const ratio = realH > virtH && virtH > height ? (realH - height) / (virtH - height) : 1;
   const realTop = top * ratio;
   const offset = top - realTop;
-  const first = Math.floor(realTop / ROW);
+  const first = Math.floor(realTop / GEO.row);
   const start = Math.max(0, first - OVERSCAN);
-  const end = Math.min(count, first + Math.ceil(height / ROW) + OVERSCAN);
+  const end = Math.min(count, first + Math.ceil(height / GEO.row) + OVERSCAN);
 
   useEffect(() => {
     p.ensure(Math.max(0, start - wipOff - 40), Math.max(0, end - wipOff + 40));
@@ -172,7 +169,7 @@ export function Graph(p: GraphProps) {
   const prevWip = useRef(p.hasWip);
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && prevWip.current !== p.hasWip && el.scrollTop > 0) el.scrollTop += (p.hasWip ? ROW : -ROW) / ratio;
+    if (el && prevWip.current !== p.hasWip && el.scrollTop > 0) el.scrollTop += (p.hasWip ? GEO.row : -GEO.row) / ratio;
     prevWip.current = p.hasWip;
   }, [p.hasWip]);
 
@@ -180,7 +177,7 @@ export function Graph(p: GraphProps) {
   // shrinks only after scrolling has been idle for a moment (no jumping).
   const shrinkTimer = useRef<number | null>(null);
   useEffect(() => {
-    const visEnd = Math.min(count, first + Math.ceil(height / ROW) + 1);
+    const visEnd = Math.min(count, first + Math.ceil(height / GEO.row) + 1);
     let m = 1;
     for (let d = first; d < visEnd; d++) {
       const r = p.get(d - wipOff);
@@ -227,11 +224,15 @@ export function Graph(p: GraphProps) {
     [],
   );
 
-  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
+  // Pixel ratio for the canvas: the device ratio (webview zoom changes it) times any CSS zoom.
+  const zoom = useZoom();
+  const cssZoom = () => parseFloat(document.documentElement.style.getPropertyValue("zoom")) || 1;
+  const [dpr, setDpr] = useState(() => (window.devicePixelRatio || 1) * cssZoom());
+  useEffect(() => setDpr((window.devicePixelRatio || 1) * cssZoom()), [zoom]);
   useEffect(() => {
-    const mq = matchMedia(`(resolution: ${dpr}dppx)`);
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
     updateAvatarDpr(dpr);
-    const on = () => setDpr(window.devicePixelRatio || 1);
+    const on = () => setDpr((window.devicePixelRatio || 1) * cssZoom());
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
   }, [dpr]);
@@ -241,7 +242,7 @@ export function Graph(p: GraphProps) {
   useLayoutEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
-    const h = Math.max(1, (end - start) * ROW);
+    const h = Math.max(1, (end - start) * GEO.row);
     cv.width = Math.round(graphW * dpr);
     cv.height = Math.round(h * dpr);
     cv.style.width = `${graphW}px`;
@@ -252,7 +253,7 @@ export function Graph(p: GraphProps) {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const col = (c: number) => palette.lanes[laneIndex(c)];
-    const yOf = (d: number) => (d - start) * ROW + ROW / 2;
+    const yOf = (d: number) => (d - start) * GEO.row + GEO.row / 2;
     const rowAt = (d: number) => (d >= wipOff && d < count ? p.get(d - wipOff) : undefined);
     const isHeadRow = (r: GraphRow) => r.sha === p.headSha;
 
@@ -266,13 +267,13 @@ export function Graph(p: GraphProps) {
     const hi = Math.min(count, end + 1);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, -2 * ROW, graphW, h + 4 * ROW);
+    ctx.rect(0, -2 * GEO.row, graphW, h + 4 * GEO.row);
     for (let d = lo; d < hi; d++) {
       let x: number;
       let rad: number;
       if (d < wipOff) {
         x = laneX(wipLane);
-        rad = NODE_R + NODE_GAP;
+        rad = GEO.node + GEO.gap;
       } else {
         const r = rowAt(d);
         if (!r) continue;
@@ -285,7 +286,7 @@ export function Graph(p: GraphProps) {
     }
     ctx.clip("evenodd");
 
-    ctx.lineWidth = EDGE_W;
+    ctx.lineWidth = GEO.line;
     // Butt caps: segments meet exactly at row boundaries (round caps would overlap there
     // and thicken the anti-aliased edge into a visible bump); ends at nodes sit in the clip hole.
     ctx.lineCap = "butt";
@@ -297,7 +298,7 @@ export function Graph(p: GraphProps) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = wipColor;
       ctx.beginPath();
-      ctx.moveTo(laneX(wipLane), start === 0 ? yOf(0) : -ROW);
+      ctx.moveTo(laneX(wipLane), start === 0 ? yOf(0) : -GEO.row);
       ctx.lineTo(laneX(wipLane), yOf(p.headRow + wipOff));
       ctx.stroke();
       ctx.restore();
@@ -312,7 +313,7 @@ export function Graph(p: GraphProps) {
         if (!r) continue;
         const next = rowAt(d + 1);
         const y = yOf(d);
-        const yb = y + ROW;
+        const yb = y + GEO.row;
         for (const s of r.down) {
           if ((s.from === s.to) !== (pass === 0)) continue;
           const x1 = laneX(s.from);
@@ -321,7 +322,7 @@ export function Graph(p: GraphProps) {
           const joins = s.from !== s.to && r.down.some((o) => o !== s && o.from === s.to && o.to === s.to);
           const shape = edgeShape(s.from, s.to, r.lane, next ? next.lane : null, joins);
           const dir = x2 > x1 ? 1 : -1;
-          const rad = Math.min(ELBOW, Math.abs(x2 - x1) / (shape === "s" ? 2 : 1), ROW / (shape === "s" ? 4 : 2));
+          const rad = Math.min(GEO.elbow, Math.abs(x2 - x1) / (shape === "s" ? 2 : 1), GEO.row / (shape === "s" ? 4 : 2));
           ctx.save();
           // A fork edge keeps its own branch colour until it turns into the parent.
           let c = s.color;
@@ -342,7 +343,7 @@ export function Graph(p: GraphProps) {
             ctx.arcTo(x1, yb, x1 + dir * rad, yb, rad);
             ctx.lineTo(x2, yb);
           } else {
-            const ym = y + ROW / 2;
+            const ym = y + GEO.row / 2;
             ctx.lineTo(x1, ym - rad);
             ctx.arcTo(x1, ym, x1 + dir * rad, ym, rad);
             ctx.lineTo(x2 - dir * rad, ym);
@@ -362,16 +363,22 @@ export function Graph(p: GraphProps) {
       const chips = chipsOf(r.refs);
       if (!chips.length) continue;
       const y = yOf(d);
-      const xEnd = laneX(r.lane) - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
+      let xEnd = laneX(r.lane) - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
       if (xEnd <= 0) continue;
       const prev = rowAt(d - 1);
+      const crossing: number[] = [];
+      for (let k = 0; k < r.lane; k++) {
+        const crosses = r.down.some((s) => s.from === k) || (prev?.down.some((s) => s.to === k) ?? false) || (d - 1 < wipOff && p.hasWip && k === wipLane && d <= (p.headRow ?? -1) + wipOff);
+        if (crosses) crossing.push(k);
+      }
+      // No stub shorter than 4px after the last gap (it reads as a stray dot).
+      const last = crossing[crossing.length - 1];
+      if (last !== undefined && xEnd - (laneX(last) + CROSS_GAP) < 4) xEnd = laneX(last) - CROSS_GAP;
+      if (xEnd <= 0) continue;
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, y - 4, graphW, 8);
-      for (let k = 0; k < r.lane; k++) {
-        const crosses = r.down.some((s) => s.from === k) || (prev?.down.some((s) => s.to === k) ?? false) || (d - 1 < wipOff && p.hasWip && k === wipLane && d <= (p.headRow ?? -1) + wipOff);
-        if (crosses) ctx.rect(laneX(k) - CROSS_GAP, y - 4, CROSS_GAP * 2, 8);
-      }
+      for (const k of crossing) ctx.rect(laneX(k) - CROSS_GAP, y - 4, CROSS_GAP * 2, 8);
       ctx.clip("evenodd");
       ctx.globalAlpha = 0.45;
       ctx.strokeStyle = col(chips[0].color);
@@ -395,7 +402,7 @@ export function Graph(p: GraphProps) {
         ctx.lineWidth = 2;
         ctx.strokeStyle = wipColor;
         ctx.beginPath();
-        ctx.arc(laneX(wipLane), y, NODE_R - 1, 0, Math.PI * 2);
+        ctx.arc(laneX(wipLane), y, GEO.node - 1, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
         continue;
@@ -409,13 +416,13 @@ export function Graph(p: GraphProps) {
         ctx.lineWidth = 2;
         ctx.strokeStyle = c;
         ctx.beginPath();
-        ctx.arc(x, y, merge ? HEAD_RING_MERGE : HEAD_RING, 0, Math.PI * 2);
+        ctx.arc(x, y, merge ? GEO.ringMerge : GEO.ring, 0, Math.PI * 2);
         ctx.stroke();
       }
       if (merge) {
         ctx.fillStyle = c;
         ctx.beginPath();
-        ctx.arc(x, y, MERGE_R, 0, Math.PI * 2);
+        ctx.arc(x, y, GEO.merge, 0, Math.PI * 2);
         ctx.fill();
         continue;
       }
@@ -423,24 +430,26 @@ export function Graph(p: GraphProps) {
       if (photo) {
         ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
+        ctx.arc(x, y, GEO.node, 0, Math.PI * 2);
         ctx.clip();
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(photo, x - NODE_R, y - NODE_R, NODE_R * 2, NODE_R * 2);
+        ctx.drawImage(photo, x - GEO.node, y - GEO.node, GEO.node * 2, GEO.node * 2);
         ctx.restore();
         continue;
       }
-      const g = ctx.createLinearGradient(x, y - NODE_R, x, y + NODE_R);
+      const g = ctx.createLinearGradient(x, y - GEO.node, x, y + GEO.node);
       g.addColorStop(0, c);
       g.addColorStop(1, shade(c, 18));
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(x, y, NODE_R, 0, Math.PI * 2);
+      ctx.arc(x, y, GEO.node, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = palette.onLane;
-      ctx.font = `700 8.5px ${palette.font}`;
-      ctx.fillText(initials(r.author), x, y + 3.1);
+      if (showInitials()) {
+        ctx.font = `700 ${GEO.initials}px ${palette.font}`;
+        ctx.fillText(initials(r.author), x, y + GEO.initials * 0.36);
+      }
     }
   }, [start, end, graphW, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -448,21 +457,21 @@ export function Graph(p: GraphProps) {
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !p.scrollTo) return;
-    const y = p.scrollTo.index * ROW;
+    const y = p.scrollTo.index * GEO.row;
     const visible = el.clientHeight - BOTTOM_SPACE;
     const cur = el.scrollTop * ratioRef.current;
-    if (y < cur || y + ROW > cur + visible) el.scrollTop = Math.max(0, y - visible / 2 + ROW / 2) / ratioRef.current;
+    if (y < cur || y + GEO.row > cur + visible) el.scrollTop = Math.max(0, y - visible / 2 + GEO.row / 2) / ratioRef.current;
   }, [p.scrollTo]);
 
   const keepVisible = useCallback((d: number) => {
     const el = scrollRef.current;
     if (!el) return;
-    const y = d * ROW;
+    const y = d * GEO.row;
     const visible = el.clientHeight - BOTTOM_SPACE;
     const r = ratioRef.current;
     const cur = el.scrollTop * r;
     if (y < cur) el.scrollTop = y / r;
-    else if (y + ROW > cur + visible) el.scrollTop = (y + ROW - visible) / r;
+    else if (y + GEO.row > cur + visible) el.scrollTop = (y + GEO.row - visible) / r;
   }, []);
   const ratioRef = useRef(1);
   ratioRef.current = ratio;
@@ -472,7 +481,7 @@ export function Graph(p: GraphProps) {
     if ((e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) && p.selected !== null && p.onRowMenu) {
       e.preventDefault();
       const box = e.currentTarget.getBoundingClientRect();
-      const y = box.top + p.selected * ROW + offset - e.currentTarget.scrollTop + ROW;
+      const y = box.top + p.selected * GEO.row + offset - e.currentTarget.scrollTop + GEO.row;
       p.onRowMenu(
         {
           clientX: box.left + refW + graphW + 24,
@@ -482,7 +491,7 @@ export function Graph(p: GraphProps) {
       );
       return;
     }
-    const page = Math.max(1, Math.floor((height - BOTTOM_SPACE) / ROW) - 1);
+    const page = Math.max(1, Math.floor((height - BOTTOM_SPACE) / GEO.row) - 1);
     const cur = p.selected ?? -1;
     let next: number;
     switch (e.key) {
@@ -520,7 +529,7 @@ export function Graph(p: GraphProps) {
         <div
           key="wip"
           className={cx("grow wip", p.selected === d && "sel")}
-          style={{ top: d * ROW + offset }}
+          style={{ top: d * GEO.row + offset }}
           onClick={() => p.onSelect(d)}
           role="row"
           aria-rowindex={d + 1}
@@ -540,7 +549,7 @@ export function Graph(p: GraphProps) {
       continue;
     }
     rows.push(
-      <Row key={d} d={d} y={d * ROW + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} />,
+      <Row key={d} d={d} y={d * GEO.row + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} />,
     );
   }
 
@@ -572,10 +581,10 @@ export function Graph(p: GraphProps) {
       <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
-          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW + offset, left: refW }} aria-hidden="true" />
+          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * GEO.row + offset, left: refW }} aria-hidden="true" />
         </div>
         {p.total === 0 && !p.loading && (
-          <div className="graph-empty" style={{ top: wipOff * ROW }}>
+          <div className="graph-empty" style={{ top: wipOff * GEO.row }}>
             {p.empty}
           </div>
         )}

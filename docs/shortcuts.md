@@ -8,6 +8,9 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable |
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
+| `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
+| `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -17,6 +20,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | `Ctrl+Enter` | Commit (in the message box) |
 | `Enter` / `Space` | Select a file; run a menu item |
 | Click, `Shift`+click | Select one line, or a range of lines, in a diff (then stage, unstage or discard them) |
+| `Alt+↑` / `Alt+↓` | Reorder commits in the interactive rebase dialog |
 | `↑` / `↓`, `Enter`, `Backspace` | Folder browser: move, open, go up |
 
 Right-click works on graph rows, branches, remote branches, tags, stashes, remotes and files.

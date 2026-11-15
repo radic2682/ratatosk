@@ -86,22 +86,32 @@ scripts/          build helpers (server musl build runs inside WSL)
 
   ```sh
   V=<version>; D="$HOME/.strata/bin/$V"; B="$D/strata"
-  if [ -x "$B" ]; then echo STRATA_READY; exec "$B" serve; fi
+  h() { first of sha256sum | shasum -a 256 | openssl dgst -sha256 -r | busybox sha256sum
+        on "$1"; H=<hex digest>, or empty when no tool exists; }
+  case $(uname -m) in x86_64|amd64|x64) E=<sha256 of the bundled x86_64 binary> ;;
+    aarch64|arm64) E=<sha256 of the bundled aarch64 binary> ;; *) E= ;; esac
+  if [ -x "$B" ]; then h "$B"
+    if [ -z "$E" ] || [ -z "$H" ] || [ "$H" = "$E" ]; then echo STRATA_READY; exec "$B" serve; fi
+  fi
   echo "STRATA_NEED $(uname -s) $(uname -m)"
   IFS= read -r SIZE; IFS= read -r SUM
-  M=$(umask); umask 077
-  mkdir -p "$D" && head -c "$SIZE" > "$B.tmp" || exit 90
-  if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum "$B.tmp")
-  elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 "$B.tmp")
-  elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r "$B.tmp")
-  elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum "$B.tmp")
-  else rm -f "$B.tmp"; exit 92; fi
-  if [ "${H%% *}" != "$SUM" ]; then rm -f "$B.tmp"; exit 91; fi
+  T="$B.tmp.$$"; M=$(umask); umask 077
+  mkdir -p "$D" || exit 90
+  find "$D" -maxdepth 1 -name "strata.tmp.*" -mmin +10 -exec rm -f {} +
+  head -c "$SIZE" > "$T" || { rm -f "$T"; exit 90; }
+  h "$T"; if [ -z "$H" ]; then rm -f "$T"; exit 92; fi
+  if [ "$H" != "$SUM" ]; then rm -f "$T"; exit 91; fi
   umask "$M"
-  chmod 755 "$B.tmp" && mv "$B.tmp" "$B" && echo STRATA_READY && exec "$B" serve
+  chmod 755 "$T" && mv -f "$T" "$B" && echo STRATA_READY && exec "$B" serve
   ```
+  (Sent as one line: `sh -c '...'`, statements joined with `; `, no single quotes inside.)
   Exit codes: 90 write failed, 91 checksum mismatch, 92 no checksum tool. The binary is
   never installed unverified.
+  An installed binary is reused only when its SHA-256 matches the bundled binary for the
+  server's arch; a stale binary of the same version (dev or patch rebuild) is replaced.
+  An admin pre-install of the release asset has the same checksum and is kept. Without a
+  checksum tool or a bundled binary for the arch, the installed binary is used as is.
+  Hashing the ~3 MB binary costs about 10 ms per connect.
   The app reads stdout lines until `STRATA_READY`; on `STRATA_NEED <os> <arch>` it
   writes `<size>\n<sha256hex>\n<bytes>` from its bundled binaries
   (`resources/server/<arch>/strata`). After READY, stdout carries frames.

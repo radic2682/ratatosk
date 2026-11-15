@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stepZoom } from "./ui/zoom";
 import { bridge, call, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
 import { ConnectScreen } from "./app/ConnectScreen";
@@ -198,6 +199,12 @@ export default function App() {
       }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
+      // 화면 크기: Ctrl + = / - / 0 (also the numpad keys).
+      if (k === "=" || k === "+" || k === "-" || k === "_" || k === "0") {
+        e.preventDefault();
+        stepZoom(k === "0" ? 0 : k === "-" || k === "_" ? -1 : 1);
+        return;
+      }
       if (["p", "r", "s", "u", "g", "j", "h", "o", "n"].includes(k) || (e.shiftKey && k === "i" && import.meta.env.PROD)) {
         e.preventDefault();
         return;

@@ -9,8 +9,10 @@ import {
   Cloud,
   GitBranch,
   GitBranchPlus,
+  Redo2,
   RefreshCw,
   Search,
+  Undo2,
   Unlink,
   X,
 } from "lucide-react";
@@ -22,6 +24,30 @@ import { Spinner, useDismiss } from "../ui/primitives";
 import { cx } from "../ui/util";
 
 type Op = "fetch" | "pull" | "push";
+
+/** Undo/redo button state: `label` says what it will do; `blocked` why it can't now. */
+export interface UndoButton {
+  label: string | null;
+  blocked: string | null;
+  onClick: () => void;
+}
+
+/** Icon button that stays hoverable when unavailable, so its tooltip can say why. */
+function SoftTB({ icon, tip, kbd, unavailable, onClick }: { icon: React.ReactNode; tip: string; kbd?: string; unavailable: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="tb icon"
+      data-tip={tip}
+      data-tip-kbd={unavailable ? undefined : kbd}
+      aria-label={tip}
+      aria-disabled={unavailable || undefined}
+      onClick={() => !unavailable && onClick()}
+    >
+      {icon}
+    </button>
+  );
+}
 
 function TB({
   icon,
@@ -63,6 +89,8 @@ export function Toolbar({
   onNewBranch,
   onStash,
   onPop,
+  undo,
+  redo,
   search,
 }: {
   width: number;
@@ -86,6 +114,8 @@ export function Toolbar({
   onNewBranch: () => void;
   onStash: () => void;
   onPop: () => void;
+  undo: UndoButton;
+  redo: UndoButton;
   search: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -174,6 +204,23 @@ export function Toolbar({
             </div>
           </div>
         )}
+      </div>
+
+      <div className="grpb">
+        <SoftTB
+          icon={<Undo2 size={15} />}
+          kbd="Ctrl Z"
+          unavailable={offline || !!busy || !undo.label || !!undo.blocked}
+          tip={!undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undo.blocked }) : undo.label}
+          onClick={undo.onClick}
+        />
+        <SoftTB
+          icon={<Redo2 size={15} />}
+          kbd="Ctrl Shift Z"
+          unavailable={offline || !!busy || !redo.label || !!redo.blocked}
+          tip={!redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: redo.blocked }) : redo.label}
+          onClick={redo.onClick}
+        />
       </div>
 
       <div className="grpb">

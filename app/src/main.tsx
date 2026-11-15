@@ -7,9 +7,12 @@ import App from "./App";
 import { CrashGuard } from "./app/Crash";
 import { removeBootShell, wireBootShell } from "./boot";
 import { getLang } from "./i18n";
+import { initZoom } from "./ui/zoom";
 
 wireBootShell();
 document.documentElement.lang = getLang();
+
+initZoom();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

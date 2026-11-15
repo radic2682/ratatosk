@@ -43,6 +43,18 @@ export function createTauriBridge(): Bridge {
     answerPrompt: (promptId, answer) => invoke<void>("answer_prompt", { promptId, answer }),
     windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
     setLanguage: (lang) => invoke<void>("set_language", { lang }),
+    setZoom: async (scale) => {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      try {
+        await getCurrentWebview().setZoom(scale);
+        document.documentElement.style.removeProperty("zoom");
+      } catch (e) {
+        // Without the webview-zoom permission (an older build), fall back to CSS zoom;
+        // the graph canvas multiplies its pixel ratio by it.
+        document.documentElement.style.setProperty("zoom", String(scale));
+        console.warn("webview zoom unavailable, using CSS zoom", e);
+      }
+    },
     diagnostics: () => invoke<string>("diagnostics"),
     openInVscode: (target, path) => invoke<void>("open_in_vscode", { target, path }),
     checkUpdate: () => invoke<UpdateInfo>("check_update"),

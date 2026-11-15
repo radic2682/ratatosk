@@ -233,15 +233,41 @@ impl ConnectOptions {
 /// failed, 91 checksum mismatch, 92 no checksum tool. Each attempt writes its
 /// own temp file (`strata.tmp.<pid>`), stale ones are swept. The caller's umask is
 /// restored before `exec`, so files git creates through the server are normal.
-pub fn bootstrap_command(version: &str) -> String {
+///
+/// `expected` is the SHA-256 of each bundled binary by resource arch (`x86_64`,
+/// `aarch64`). An installed binary is reused only when its checksum matches the one
+/// for the server's arch; otherwise (a stale binary of the same version, e.g. a dev or
+/// patch rebuild) it is uploaded again. An admin pre-install of the release asset has
+/// the same checksum and is kept. Without a checksum tool, or without an expected sum
+/// for the arch, the installed binary is used as before.
+pub fn bootstrap_command(version: &str, expected: &[(&str, String)]) -> String {
     // The version is ours, but keep anything shell-active out regardless.
     let version: String = version
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
         .collect();
+    // Only a well-formed SHA-256 reaches the script; anything else counts as unknown.
+    let hex = |v: &str| -> String {
+        if v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()) {
+            v.to_ascii_lowercase()
+        } else {
+            String::new()
+        }
+    };
+    let sum_for = |arch: &str| {
+        expected
+            .iter()
+            .find(|(a, _)| *a == arch)
+            .map(|(_, s)| hex(s))
+            .unwrap_or_default()
+    };
+    let (x86, arm) = (sum_for("x86_64"), sum_for("aarch64"));
     let script = [
         format!("V={version}; D=\"$HOME/.strata/bin/$V\"; B=\"$D/strata\""),
-        "if [ -x \"$B\" ]; then echo STRATA_READY; exec \"$B\" serve; fi".into(),
+        // First checksum tool found; empty H when there is none.
+        "h() { if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$1\"); elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$1\"); elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$1\"); elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$1\"); else H=; fi; H=${H%% *}; }".into(),
+        format!("case $(uname -m) in x86_64|amd64|x64) E={x86} ;; aarch64|arm64) E={arm} ;; *) E= ;; esac"),
+        "if [ -x \"$B\" ]; then h \"$B\"; if [ -z \"$E\" ] || [ -z \"$H\" ] || [ \"$H\" = \"$E\" ]; then echo STRATA_READY; exec \"$B\" serve; fi; fi".into(),
         "echo \"STRATA_NEED $(uname -s) $(uname -m)\"".into(),
         "IFS= read -r SIZE; IFS= read -r SUM".into(),
         // One temp file per attempt: parallel first connects must not share it.
@@ -251,12 +277,8 @@ pub fn bootstrap_command(version: &str) -> String {
         "find \"$D\" -maxdepth 1 -name \"strata.tmp.*\" -mmin +10 -exec rm -f {} + 2>/dev/null"
             .into(),
         "head -c \"$SIZE\" > \"$T\" || { rm -f \"$T\"; exit 90; }".into(),
-        "if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$T\")".into(),
-        "elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$T\")".into(),
-        "elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$T\")".into(),
-        "elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$T\")".into(),
-        "else rm -f \"$T\"; exit 92; fi".into(),
-        "if [ \"${H%% *}\" != \"$SUM\" ]; then rm -f \"$T\"; exit 91; fi".into(),
+        "h \"$T\"; if [ -z \"$H\" ]; then rm -f \"$T\"; exit 92; fi".into(),
+        "if [ \"$H\" != \"$SUM\" ]; then rm -f \"$T\"; exit 91; fi".into(),
         "umask \"$M\"".into(),
         "chmod 755 \"$T\" && mv -f \"$T\" \"$B\" && echo STRATA_READY && exec \"$B\" serve".into(),
     ]
@@ -319,6 +341,23 @@ pub fn find_server_binary(dirs: &[PathBuf], os: &str, arch: &str) -> Result<Path
         .map(|d| d.join(dir).join("strata"))
         .find(|p| p.is_file())
         .ok_or_else(unsupported)
+}
+
+/// SHA-256 (hex) of each bundled server binary, by resource arch, for the bootstrap's
+/// "is the installed binary current" check. Missing files are skipped.
+pub fn bundled_checksums(dirs: &[PathBuf]) -> Vec<(&'static str, String)> {
+    ["x86_64", "aarch64"]
+        .into_iter()
+        .filter_map(|arch| {
+            let path = dirs
+                .iter()
+                .map(|d| d.join(arch).join("strata"))
+                .find(|p| p.is_file())?;
+            let bytes = std::fs::read(path).ok()?;
+            let sum = Sha256::digest(&bytes);
+            Some((arch, sum.iter().map(|b| format!("{b:02x}")).collect()))
+        })
+        .collect()
 }
 
 /// `<size>\n<sha256hex>\n` header for the upload.
@@ -964,7 +1003,10 @@ pub fn connect_with_id(
     cmd.args(&opts.extra_ssh_args);
     cmd.arg("--")
         .arg(&target.destination)
-        .arg(bootstrap_command(&opts.version));
+        .arg(bootstrap_command(
+            &opts.version,
+            &bundled_checksums(&opts.server_dirs),
+        ));
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1650,7 +1692,7 @@ mod tests {
 
     #[test]
     fn bootstrap_is_one_line_without_single_quotes_inside() {
-        let cmd = bootstrap_command("1.2.3");
+        let cmd = bootstrap_command("1.2.3", &[]);
         assert!(cmd.starts_with("sh -c '") && cmd.ends_with('\''));
         let inner = &cmd[7..cmd.len() - 1];
         assert!(!inner.contains('\''));
@@ -1662,8 +1704,8 @@ mod tests {
         );
         assert!(inner.contains("umask 077"));
         assert_eq!(
-            bootstrap_command("1.0; rm -rf ~"),
-            bootstrap_command("1.0rm-rf")
+            bootstrap_command("1.0; rm -rf ~", &[]),
+            bootstrap_command("1.0rm-rf", &[])
         );
         assert!(inner.ends_with("exec \"$B\" serve"));
     }
@@ -1671,7 +1713,7 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn bootstrap_parses_in_sh() {
-        let cmd = bootstrap_command("0.0.0");
+        let cmd = bootstrap_command("0.0.0", &[("x86_64", "ab12".into())]);
         let inner = &cmd[7..cmd.len() - 1];
         let st = Command::new("sh")
             .arg("-n")
@@ -1680,6 +1722,102 @@ mod tests {
             .status()
             .unwrap();
         assert!(st.success());
+    }
+
+    /// A fresh directory under the system temp dir (removed again on drop).
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn scratch_dir(tag: &str) -> Scratch {
+        let p = std::env::temp_dir().join(format!("strata-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Scratch(p)
+    }
+
+    #[test]
+    fn bootstrap_checks_the_installed_binary_against_the_bundle() {
+        let x = "a".repeat(64);
+        let cmd = bootstrap_command(
+            "1.2.3",
+            &[
+                ("x86_64", x.clone()),
+                ("aarch64", "b".repeat(64) + "; rm -rf ~"),
+            ],
+        );
+        let inner = &cmd[7..cmd.len() - 1];
+        assert!(!inner.contains('\''));
+        assert!(inner.contains(&format!("x86_64|amd64|x64) E={x} ;;")));
+        // A malformed sum never reaches the script; that arch just isn't checked.
+        assert!(inner.contains("aarch64|arm64) E= ;;"));
+        assert!(!inner.contains("rm -rf ~"));
+        // Reuse only when the checksum matches (or can't be checked).
+        assert!(inner.contains("[ -z \"$E\" ] || [ -z \"$H\" ] || [ \"$H\" = \"$E\" ]"));
+        // Without bundled sums the arch case still parses and E stays empty.
+        let none = bootstrap_command("1.2.3", &[]);
+        assert!(none.contains("x86_64|amd64|x64) E= ;;"));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn bootstrap_reuses_only_a_matching_binary() {
+        use std::io::Write;
+        let home = scratch_dir("boot-reuse");
+        let dir = home.path().join(".strata/bin/9.9.9");
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("strata");
+        let body = b"#!/bin/sh\necho served\n";
+        std::fs::File::create(&bin)
+            .unwrap()
+            .write_all(body)
+            .unwrap();
+        std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let sum: String = Sha256::digest(body)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "aarch64",
+            _ => "x86_64",
+        };
+        let run = |sums: &[(&str, String)]| {
+            let cmd = bootstrap_command("9.9.9", sums);
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(&cmd[7..cmd.len() - 1])
+                .env("HOME", home.path())
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).to_string()
+        };
+        assert!(run(&[(arch, sum.clone())]).starts_with("STRATA_READY"));
+        assert!(run(&[(arch, "0".repeat(64))]).starts_with("STRATA_NEED"));
+        assert!(run(&[]).starts_with("STRATA_READY"));
+    }
+
+    #[test]
+    fn bundled_checksums_hash_each_arch() {
+        let d = scratch_dir("checksums");
+        std::fs::create_dir_all(d.path().join("x86_64")).unwrap();
+        std::fs::write(d.path().join("x86_64/strata"), b"abc").unwrap();
+        let sums = bundled_checksums(&[d.path().to_path_buf()]);
+        assert_eq!(
+            sums,
+            vec![(
+                "x86_64",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string()
+            )]
+        );
     }
 
     #[test]

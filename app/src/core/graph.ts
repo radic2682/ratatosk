@@ -3,14 +3,62 @@ import type { RefLabel } from "../protocol";
 import { hashStr } from "./text";
 
 export const LANE_COUNT = 8;
-export const ROW = 40;
-export const LANE_GAP = 26;
-/** Left/right padding of the graph column; fits the HEAD ring (r 15) on lane 0. */
-export const LANE_PAD = 20;
+
+/**
+ * Graph geometry in CSS px. The values here are the defaults; `readGeometry` replaces
+ * them from the `--graph-*` tokens in ui/tokens.css, so one place controls the sizes
+ * (docs/design/density.md).
+ */
+export const GEO = {
+  row: 30,
+  lane: 20,
+  /** Left/right padding of the graph column; fits the HEAD ring on lane 0. */
+  pad: 16,
+  node: 8,
+  merge: 3.5,
+  ring: 12,
+  ringMerge: 8,
+  /** Transparent gap between a node and the lines that meet it. */
+  gap: 2,
+  line: 2.25,
+  elbow: 9,
+  initials: 7,
+};
+export type Geometry = typeof GEO;
+
+const GEO_VARS: Record<keyof Geometry, string> = {
+  row: "--graph-row",
+  lane: "--graph-lane",
+  pad: "--graph-pad",
+  node: "--graph-node",
+  merge: "--graph-merge",
+  ring: "--graph-ring",
+  ringMerge: "--graph-ring-merge",
+  gap: "--graph-gap",
+  line: "--graph-line",
+  elbow: "--graph-elbow",
+  initials: "--graph-initials",
+};
+
+/** Reads the graph tokens (numbers in px) into GEO; returns true when anything changed. */
+export function readGeometry(get: (name: string) => string): boolean {
+  let changed = false;
+  for (const k of Object.keys(GEO_VARS) as (keyof Geometry)[]) {
+    const v = parseFloat(get(GEO_VARS[k]));
+    if (Number.isFinite(v) && v > 0 && GEO[k] !== v) {
+      GEO[k] = v;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Initials are drawn only on disks large enough to read them. */
+export const showInitials = () => GEO.node >= 7;
 
 export const laneIndex = (c: number) => ((c % LANE_COUNT) + LANE_COUNT) % LANE_COUNT;
 export const laneVar = (c: number) => `var(--lane-${laneIndex(c)})`;
-export const laneX = (lane: number) => LANE_PAD + lane * LANE_GAP;
+export const laneX = (lane: number) => GEO.pad + lane * GEO.lane;
 export const avatarColor = (key: string) => laneVar(hashStr(key));
 
 export interface Cols {
@@ -41,12 +89,12 @@ export const GRAPH_MIN_W = 48;
 export const GRAPH_MAX_W = 640;
 
 export function graphWidth(laneCount: number, max: number): number {
-  const cap = Math.min(max, LANE_PAD * 2 + MAX_AUTO_LANES * LANE_GAP);
-  return Math.min(cap, Math.max(64, LANE_PAD * 2 + laneCount * LANE_GAP));
+  const cap = Math.min(max, GEO.pad * 2 + MAX_AUTO_LANES * GEO.lane);
+  return Math.min(cap, Math.max(48, GEO.pad * 2 + laneCount * GEO.lane));
 }
 
 /** Width needed to show every lane. */
-export const lanesWidth = (laneCount: number) => LANE_PAD * 2 + laneCount * LANE_GAP;
+export const lanesWidth = (laneCount: number) => GEO.pad * 2 + laneCount * GEO.lane;
 
 export interface Chip extends RefLabel {
   /** The remote branch of the same name points here too. */
@@ -74,19 +122,19 @@ export function chipsOf(refs: RefLabel[]): Chip[] {
 
 // ───────────── drawing (style B2) ─────────────
 
-export const NODE_R = 10.5;
-export const MERGE_R = 4.5;
-export const HEAD_RING = 15;
-export const HEAD_RING_MERGE = 9.5;
-/** Transparent gap between a node and the lines that meet it. */
-export const NODE_GAP = 2;
-export const ELBOW = 12;
+// Default sizes (GEO holds the live values).
+export const NODE_R = GEO.node;
+export const MERGE_R = GEO.merge;
+export const HEAD_RING = GEO.ring;
+export const HEAD_RING_MERGE = GEO.ringMerge;
+export const NODE_GAP = GEO.gap;
+export const ELBOW = GEO.elbow;
 
 /** Radius of the hole cut into the edge layer around a node. */
 /** Photo nodes use the same disk radius and gap as initials disks: no border (style B2). */
 export function clipRadius(merge: boolean, head: boolean): number {
-  if (head) return (merge ? HEAD_RING_MERGE : HEAD_RING) + 1;
-  return (merge ? MERGE_R : NODE_R) + NODE_GAP;
+  if (head) return (merge ? GEO.ringMerge : GEO.ring) + 1;
+  return (merge ? GEO.merge : GEO.node) + GEO.gap;
 }
 
 /**

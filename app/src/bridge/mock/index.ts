@@ -1,7 +1,7 @@
 // Mock bridge used when the UI runs outside Tauri (plain `vite` in a browser).
 // Simulates hosts, prompts, the bootstrap upload, a server file tree, repos,
 // streaming progress and watcher events.
-import type { DirEntry, Event, HelloMsg, Request, Response, RpcError } from "../../protocol";
+import type { DirEntry, Event, HelloMsg, Request, Response, RpcError, UndoKind } from "../../protocol";
 import type {
   Bridge,
   ConnectionPayload,
@@ -184,6 +184,29 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
   }
 
   async function handle(s: Session, req: Request, cid?: string): Promise<Response> {
+    // Undo history: mutations that the server records.
+    const undoable: Partial<Record<Request["type"], (r: Request) => [UndoKind, string | null]>> = {
+      commit: (r) => [(r as { amend: boolean }).amend ? "amend" : "commit", (r as { message: string }).message.split("\n")[0]],
+      checkout: (r) => ["checkout", (r as { branch: string }).branch],
+      createBranch: (r) => ["createBranch", (r as { name: string }).name],
+      deleteBranch: (r) => ["deleteBranch", (r as { name: string }).name],
+      renameBranch: (r) => ["renameBranch", (r as { to: string }).to],
+      reset: (r) => ["reset", (r as { target: string }).target],
+      merge: (r) => ["merge", (r as { branch: string }).branch],
+      cherryPick: (r) => ["cherryPick", (r as { sha: string }).sha.slice(0, 7)],
+      revert: (r) => ["revert", (r as { sha: string }).sha.slice(0, 7)],
+      rebase: (r) => ["rebase", (r as { onto: string }).onto],
+      rebaseInteractive: (r) => ["interactiveRebase", (r as { onto: string }).onto],
+      createTag: (r) => ["createTag", (r as { name: string }).name],
+      deleteTag: (r) => ["deleteTag", (r as { name: string }).name],
+    };
+    const rec = s.repo && undoable[req.type] ? { before: s.repo.snapshot(), meta: undoable[req.type]!(req) } : null;
+    const res = await handleInner(s, req, cid);
+    if (rec && res.type === "done" && s.repo) s.repo.record(rec.meta[0], rec.meta[1], rec.before);
+    return res;
+  }
+
+  async function handleInner(s: Session, req: Request, cid?: string): Promise<Response> {
     const repo = () => {
       if (!s.repo) throw err("noRepo", "열린 저장소가 없습니다");
       return s.repo;
@@ -193,6 +216,19 @@ export function createMockBridge(): Bridge & { controls: MockControls } {
       return { type: "done", summary };
     };
     switch (req.type) {
+      case "undoInfo":
+        return { type: "undo", ...repo().undoInfo() };
+      case "undo":
+        return done(repo().undo(req.id, false));
+      case "redo":
+        return done(repo().undo(req.id, true));
+      case "rebasePlan":
+        await sleep(200);
+        return { type: "rebasePlan", ...repo().rebasePlan(req.onto) };
+      case "rebaseInteractive": {
+        await stream(s, cid, ["Rebasing (1/3)", "Rebasing (2/3)", "Rebasing (3/3)", "Successfully rebased and updated refs/heads/" + (repo().info().headBranch ?? "HEAD") + "."]);
+        return done(repo().rebaseInteractive(req.onto, req.steps));
+      }
       case "ping":
         return { type: "pong" };
       case "home":
@@ -501,6 +537,10 @@ hint: its remote counterpart. Pull first, then push again.`);
       console.info("mock: code --remote ssh-remote+" + target + " " + path);
     },
 
+    async setZoom(scale: number) {
+      // Browser preview: CSS zoom stands in for the webview zoom.
+      document.documentElement.style.setProperty("zoom", String(scale));
+    },
     async setLanguage() {
       /* the mock answers in Korean */
     },

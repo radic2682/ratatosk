@@ -2,7 +2,7 @@
 // streaming operations and error reporting.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, call, toRpcError } from "../bridge";
-import type { GraphRow, Refs, RepoInfo, Request, RpcError, Status } from "../protocol";
+import type { GraphRow, Refs, RepoInfo, Request, RpcError, Status, UndoEntry } from "../protocol";
 import { errorHint } from "../core/changes";
 import { isDemo } from "../demo";
 import { t } from "../i18n";
@@ -40,7 +40,7 @@ export interface Busy {
   clientId: string;
 }
 
-const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "clone", "pushTag", "deleteRemoteBranch"]);
+const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "rebaseInteractive", "clone", "pushTag", "deleteRemoteBranch"]);
 const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore"]);
 
 /** Wraps an async refresh so calls during a run collapse into one trailing run. */
@@ -312,6 +312,22 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     };
   }, [sessionId, connected]);
 
+  // ───────────── undo history ─────────────
+
+  const [undo, setUndo] = useState<{ undo: UndoEntry | null; redo: UndoEntry | null }>({ undo: null, redo: null });
+  const refreshUndo = useCallback(async () => {
+    try {
+      const r = await call(sessionId, { type: "undoInfo" }, "undo");
+      if (alive.current) setUndo({ undo: r.undo, redo: r.redo });
+    } catch {
+      /* an older server has no undo history: the buttons stay off */
+    }
+  }, [sessionId]);
+  // Ask again after every refs change (mutations, RefsChanged) and on (re)connect.
+  useEffect(() => {
+    if (connected) void refreshUndo();
+  }, [refs, connected, refreshUndo]);
+
   // ───────────── mutations ─────────────
 
   /** Runs a mutation; errors open a dialog titled `failTitle` with git stderr under 자세히. Returns success. */
@@ -342,10 +358,11 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
         if (alive.current) {
           void refreshStatus();
           if (!INDEX_ONLY.has(req.type)) void refreshRefs();
+          void refreshUndo();
         }
       }
     },
-    [sessionId, refreshStatus, refreshRefs, toast],
+    [sessionId, refreshStatus, refreshRefs, refreshUndo, toast],
   );
 
   const cancelBusy = useCallback(() => {
@@ -375,6 +392,8 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     latency,
     watchMode,
     run,
+    undo,
+    refreshUndo,
     refreshStatus,
     readError,
   };

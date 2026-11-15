@@ -79,6 +79,8 @@ export interface Bridge {
   windowControl(action: WindowAction): Promise<void>;
   /** Language for backend messages; null follows the OS. */
   setLanguage(lang: "ko" | "en" | null): Promise<void>;
+  /** UI zoom (1 = 100%) through the webview, so text and canvases render at the new pixel ratio. */
+  setZoom(scale: number): Promise<void>;
   /** Versions, ssh and the log tail, for "copy diagnostics". */
   diagnostics(): Promise<string>;
   /** Opens the repo in VS Code over Remote-SSH (`code --remote ssh-remote+<target> <path>`). */

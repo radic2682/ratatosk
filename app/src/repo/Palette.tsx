@@ -102,6 +102,9 @@ export const SHORTCUTS: { keys: string; what: string }[] = [
   { keys: "Ctrl P / Ctrl Shift P", what: "명령 찾기" }, // i18n-ignore
   { keys: "Ctrl K / Ctrl F", what: "커밋 검색" }, // i18n-ignore
   { keys: "Ctrl /", what: "단축키 보기" }, // i18n-ignore
+  { keys: "Ctrl Z", what: "마지막 작업 되돌리기" }, // i18n-ignore
+  { keys: "Ctrl Shift Z / Ctrl Y", what: "되돌린 작업 다시 실행" }, // i18n-ignore
+  { keys: "Ctrl = / Ctrl - / Ctrl 0", what: "화면 크게, 작게, 100%" }, // i18n-ignore
   { keys: "Ctrl T", what: "새 탭" }, // i18n-ignore
   { keys: "Ctrl W", what: "탭 닫기" }, // i18n-ignore
   { keys: "Ctrl Tab / Ctrl Shift Tab", what: "다음/이전 탭" }, // i18n-ignore
@@ -111,6 +114,7 @@ export const SHORTCUTS: { keys: string; what: string }[] = [
   { keys: "Ctrl Enter", what: "커밋" }, // i18n-ignore
   { keys: "Enter / Space", what: "파일 고르기, 메뉴 실행" }, // i18n-ignore
   { keys: "Shift 클릭", what: "바뀐 내용에서 줄 여러 개 고르기" }, // i18n-ignore
+  { keys: "Alt ↑ / Alt ↓", what: "커밋 정리 창에서 순서 바꾸기" }, // i18n-ignore
 ];
 
 /** Key names that are words, not key caps. */

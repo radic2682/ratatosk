@@ -45,6 +45,9 @@ const probe = () => {
       if (cur === 'pointer') problems.push(`disabled but pointer: ${name(e)}`);
       continue;
     }
+    // Drag handles legitimately use grab/grabbing instead of pointer.
+    const dragHandle = e.draggable || e.matches('[data-drag-handle], .drag-handle, [aria-roledescription="drag handle"]');
+    if (dragHandle && (cur === 'grab' || cur === 'grabbing')) continue;
     if (cur !== 'pointer') problems.push(`clickable without pointer: <${e.tagName.toLowerCase()} class="${e.className}"> ${name(e)} (${cur})`);
     if (e.tagName === 'BUTTON' && !(e.innerText || '').trim() && !e.getAttribute('aria-label') && !e.dataset.tip && !e.title)
       problems.push(`icon button without label/tooltip: class="${e.className}"`);

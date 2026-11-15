@@ -1,5 +1,6 @@
 // In-memory fake repository for the mock bridge. Mutations change state and
 // return the events the real server's watcher would send.
+import type { PlanCommit, RebaseStep, UndoEntry, UndoKind } from "../../protocol";
 import type {
   Branch,
   ChangeKind,
@@ -24,6 +25,22 @@ import type {
 } from "../../protocol";
 import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
 import { layoutRows, type MockCommit } from "./lanes";
+
+interface Snap {
+  headBranch: string | null;
+  headSha: string | null;
+  branches: Map<string, string>;
+  tags: Map<string, string>;
+  commits: MockCommit[];
+}
+interface UndoRec {
+  id: number;
+  kind: UndoKind;
+  detail: string | null;
+  time: number;
+  before: Snap;
+  after: Snap;
+}
 
 interface Part {
   hunk: Hunk | null; // null = binary change
@@ -325,6 +342,7 @@ export class MockRepo {
       commitCount: this.graph().length,
       fileCount: this.commits.length ? 1834 : 0,
       watchMode: this.watchMode,
+      bare: this.root.endsWith(".git"),
     };
   }
 
@@ -900,6 +918,107 @@ export class MockRepo {
     this.prune();
     this.dirty();
     return [{ type: "refsChanged", total: this.commits.length }, { type: "indexChanged" }, { type: "workTreeChanged", paths: [] }];
+  }
+
+  // ── interactive rebase ──
+
+  rebasePlan(onto: string): { ontoSha: string; headSha: string; branch: string; commits: PlanCommit[] } {
+    if (!this.headBranch || !this.headSha) fail("badRequest", "HEAD is detached: check out a branch first");
+    const ontoSha = this.bySha.get(onto)?.sha ?? this.branches.get(onto) ?? this.remote.get(onto) ?? this.tags.get(onto);
+    if (!ontoSha) fail("notFound", `unknown revision '${onto}'`);
+    const base = this.reach(ontoSha);
+    const list = [...this.reach(this.headSha)].filter((x) => !base.has(x)).map((x) => this.bySha.get(x)!);
+    if (list.some((c) => c.parents.length > 1)) fail("badRequest", "the range contains merge commits");
+    list.sort((a, b) => a.time - b.time);
+    return {
+      ontoSha,
+      headSha: this.headSha,
+      branch: this.headBranch,
+      commits: list.map((c) => ({ sha: c.sha, short: c.sha.slice(0, 7), summary: c.summary, author: c.author, time: c.time })),
+    };
+  }
+
+  rebaseInteractive(onto: string, steps: RebaseStep[]): Event[] {
+    const plan = this.rebasePlan(onto);
+    const want = new Set(plan.commits.map((c) => c.sha));
+    if (steps.length !== want.size || steps.some((x) => !want.has(x.sha)) || new Set(steps.map((x) => x.sha)).size !== steps.length)
+      fail("conflict", "the plan changed: reload it");
+    const first = steps.find((x) => x.action !== "drop");
+    if (first && (first.action === "squash" || first.action === "fixup")) fail("badRequest", "the first commit can't be squash or fixup");
+    if (steps.some((x) => x.action === "reword" && !x.message?.trim())) fail("badRequest", "reword needs a message");
+    let cur = plan.ontoSha;
+    for (const st of steps) {
+      if (st.action === "drop") continue;
+      const old = this.bySha.get(st.sha)!;
+      if (st.action === "squash" || st.action === "fixup") {
+        const prev = this.bySha.get(cur)!;
+        if (st.action === "squash") {
+          if (st.message?.trim()) {
+            const [sum, ...rest] = st.message.split("\n");
+            prev.summary = sum;
+            prev.body = rest.join("\n").trim();
+          } else prev.body = [prev.body, old.summary, old.body].filter(Boolean).join("\n\n");
+        }
+        continue;
+      }
+      const msg = st.action === "reword" ? st.message! : [old.summary, old.body].filter(Boolean).join("\n");
+      const [sum, ...rest] = msg.split("\n");
+      cur = this.newCommit([cur], sum, rest.join("\n").trim());
+      const c = this.bySha.get(cur)!;
+      c.author = old.author;
+      c.email = old.email;
+    }
+    this.moveHead(cur);
+    this.prune();
+    return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
+  }
+
+  // ── undo / redo (snapshots of refs and the commit list) ──
+
+  private undoStack: UndoRec[] = [];
+  private redoStack: UndoRec[] = [];
+  private undoSeq = 0;
+
+  snapshot(): Snap {
+    return { headBranch: this.headBranch, headSha: this.headSha, branches: new Map(this.branches), tags: new Map(this.tags), commits: this.commits.slice() };
+  }
+
+  private restore(sn: Snap) {
+    this.headBranch = sn.headBranch;
+    this.headSha = sn.headSha;
+    this.branches = new Map(sn.branches);
+    this.tags = new Map(sn.tags);
+    this.commits = sn.commits.slice();
+    this.bySha = new Map(this.commits.map((c) => [c.sha, c]));
+    this.dirty();
+  }
+
+  /** Records a finished mutation made through the UI. */
+  record(kind: UndoKind, detail: string | null, before: Snap) {
+    this.undoStack.push({ id: ++this.undoSeq, kind, detail, time: Math.floor(Date.now() / 1000), before, after: this.snapshot() });
+    this.redoStack = [];
+  }
+
+  private entry(r: UndoRec | undefined): UndoEntry | null {
+    if (!r) return null;
+    const blocked = this.operation ? "an operation is in progress" : null;
+    return { id: r.id, label: r.kind, kind: r.kind, time: r.time, detail: r.detail, blocked };
+  }
+
+  undoInfo(): { undo: UndoEntry | null; redo: UndoEntry | null } {
+    return { undo: this.entry(this.undoStack[this.undoStack.length - 1]), redo: this.entry(this.redoStack[this.redoStack.length - 1]) };
+  }
+
+  undo(id: number, redo: boolean): Event[] {
+    const from = redo ? this.redoStack : this.undoStack;
+    const to = redo ? this.undoStack : this.redoStack;
+    const r = from[from.length - 1];
+    if (!r || r.id !== id) fail("conflict", "the undo history moved on: try again");
+    if (this.operation) fail("conflict", "an operation is in progress");
+    from.pop();
+    this.restore(redo ? r.after : r.before);
+    to.push(r);
+    return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
   }
 
   private resolveRel(target: string): string | undefined {

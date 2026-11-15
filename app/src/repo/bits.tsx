@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Timer, X } from "lucide-react";
+import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Timer, X, ZoomIn } from "lucide-react";
 import { splitDetails } from "../core/text";
 import { Button, Checkbox, ErrorDialog, Modal, Spinner } from "../ui/primitives";
 import { fmtNum } from "../core/time";
 import { t } from "../i18n";
 import { cx } from "../ui/util";
+import { useMenu } from "../ui/Menu";
+import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import type { Busy, Toast } from "./useRepo";
 
 export function BranchDialog({
@@ -119,7 +121,37 @@ export function StatusBar({
           </span>
         </>
       )}
+      <span className="vsep" />
+      <ZoomPill />
     </div>
+  );
+}
+
+/** 화면 크기 in the floating status bar: shows the zoom, click for the levels. */
+function ZoomPill() {
+  const zoom = useZoom();
+  const menu = useMenu();
+  return (
+    <>
+      <button
+        type="button"
+        className="it it-btn mono"
+        aria-haspopup="menu"
+        aria-label={t("화면 크기 {z}", { z: zoomLabel(zoom) })}
+        data-tip={t("화면 크기")}
+        data-tip-kbd="Ctrl + / −"
+        onClick={(e) =>
+          menu.openAt(
+            e.currentTarget,
+            ZOOMS.map((z) => ({ label: zoomLabel(z), checked: z === zoom, kbd: z === 1 ? "Ctrl 0" : undefined, onSelect: () => setZoom(z) })),
+          )
+        }
+      >
+        <ZoomIn size={14} />
+        {zoomLabel(zoom)}
+      </button>
+      {menu.node}
+    </>
   );
 }
 

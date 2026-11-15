@@ -5,6 +5,7 @@ import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
 import { isDemo } from "../demo";
 import { getAvatarPref, setAvatarPref, type AvatarPref } from "../ui/avatars";
+import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { notify } from "../ui/notify";
 import { IconButton, Spinner, useDismiss } from "../ui/primitives";
@@ -64,6 +65,7 @@ export function AppMenu({
   useDismiss(open, ref, close);
   const lang = getLangPref();
   const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  const zoom = useZoom();
   const [avatarPref, setAvatarPrefState] = useState<AvatarPref>(getAvatarPref);
   const pickAvatar = (p: AvatarPref) => {
     setAvatarPrefState(p);
@@ -113,6 +115,14 @@ export function AppMenu({
               }}
             />
           ))}
+          <div className="menu-h">{t("화면 크기")}</div>
+          <div className="menu-row" role="group" aria-label={t("화면 크기")}>
+            {ZOOMS.map((z) => (
+              <button key={z} type="button" role="menuitemradio" aria-checked={z === zoom} className={cx("menu-chip", z === zoom && "on")} onClick={() => setZoom(z)}>
+                {zoomLabel(z)}
+              </button>
+            ))}
+          </div>
           <div className="menu-h">{t("프로필 사진")}</div>
           <Radio on={avatarPref === "off"} label={t("끄기")} onPick={() => pickAvatar("off")} />
           <Radio on={avatarPref === "gravatar"} label="Gravatar" onPick={() => pickAvatar("gravatar")} />
