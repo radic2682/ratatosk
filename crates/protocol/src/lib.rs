@@ -1,0 +1,463 @@
+//! Wire contract between the desktop app and `strata serve` on the remote host.
+//!
+//! Transport: the server's stdin/stdout, carried by one `ssh` process. No ports.
+//! Framing: 4-byte little-endian length, then that many bytes of UTF-8 JSON.
+//! The app sends [`ClientMsg`] frames; the server sends [`ServerMsg`] frames.
+//! The server writes its [`ServerMsg::Hello`] first, before reading anything.
+//! The server exits when stdin hits EOF.
+//!
+//! JSON shape: enums are internally tagged with `"type"`, fields are camelCase.
+//! The frontend receives these same JSON shapes through Tauri, so keep
+//! `app/src/protocol.ts` in sync with this file.
+
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Write};
+
+/// Bump on any breaking change to the types below.
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Largest frame either side accepts (64 MiB).
+pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+
+// ───────────────────────── envelopes ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ClientMsg {
+    Request { id: u64, req: Request },
+    /// Best effort: stops streaming work (fetch/pull/push) for that id.
+    Cancel { id: u64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ServerMsg {
+    Hello { server_version: String, protocol: u32, pid: u32, arch: String },
+    Response { id: u64, result: RpcResult },
+    /// Pushed without a request: something changed in the open repo.
+    Event { event: Event },
+    /// Output line of a long-running git command (fetch/pull/push/merge).
+    Progress { id: u64, line: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum RpcResult {
+    Ok { value: Response },
+    Err { error: RpcError },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, thiserror::Error)]
+#[serde(rename_all = "camelCase")]
+#[error("{code:?}: {message}")]
+pub struct RpcError {
+    pub code: ErrorCode,
+    /// Human-readable; for git failures this is git's stderr.
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorCode {
+    NoRepo,
+    NotARepo,
+    NotFound,
+    GitFailed,
+    Conflict,
+    BadRequest,
+    Cancelled,
+    Internal,
+}
+
+// ───────────────────────── requests ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Request {
+    Ping,
+    /// Home directory and a few handy starting points for the repo picker.
+    Home,
+    /// Lists one directory (for picking a repo). `~` expands to $HOME.
+    ListDir { path: String },
+    /// Opens a repo (path may be inside the work tree), loads the commit
+    /// graph and starts watching. Replaces any previously open repo.
+    OpenRepo { path: String },
+    Refs,
+    /// A page of graph rows, newest first. `offset` counts rows from the top
+    /// (row 0 is the newest commit; the work-in-progress row is the
+    /// frontend's business, not part of this list).
+    Log { offset: u32, limit: u32 },
+    /// Row index of a commit in the current graph, for "jump to".
+    FindCommit { sha: String },
+    /// Matches message/author/sha; returns row indexes, newest first.
+    Search { query: String, limit: u32 },
+    CommitDetail { sha: String },
+    Status,
+    Diff { target: DiffTarget, path: String },
+    Stage { paths: Vec<String> },
+    Unstage { paths: Vec<String> },
+    /// Stages (or unstages when `reverse`) one hunk of `Diff` output.
+    StageHunk { path: String, hunk: u32, reverse: bool },
+    /// Throws away work-tree changes (and deletes untracked files) for paths.
+    Discard { paths: Vec<String> },
+    Commit { message: String, amend: bool },
+    Checkout { branch: String },
+    CreateBranch { name: String, start: Option<String>, checkout: bool },
+    DeleteBranch { name: String, force: bool },
+    RenameBranch { from: String, to: String },
+    Merge { branch: String },
+    Fetch { remote: Option<String> },
+    Pull,
+    Push { force: bool, set_upstream: bool },
+    StashSave { message: Option<String>, include_untracked: bool },
+    StashApply { index: u32 },
+    StashPop { index: u32 },
+    StashDrop { index: u32 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum DiffTarget {
+    /// Work tree vs index.
+    Unstaged,
+    /// Index vs HEAD.
+    Staged,
+    /// Commit vs its first parent (or empty tree for root commits).
+    Commit { sha: String },
+}
+
+// ───────────────────────── responses ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Response {
+    Pong,
+    Home { home: String, suggestions: Vec<String> },
+    Dir { path: String, entries: Vec<DirEntry> },
+    Repo { info: RepoInfo },
+    Refs { refs: Refs },
+    Log { total: u32, offset: u32, rows: Vec<GraphRow> },
+    Found { row: Option<u32> },
+    SearchHits { rows: Vec<u32> },
+    CommitDetail { detail: CommitDetail },
+    Status { status: Status },
+    Diff { diff: FileDiff },
+    /// Mutations answer with this; the frontend refreshes from events.
+    Done { summary: Option<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntry {
+    pub name: String,
+    pub is_dir: bool,
+    /// Directory containing `.git`.
+    pub is_repo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoInfo {
+    /// Work tree root.
+    pub root: String,
+    pub name: String,
+    /// Branch name, or None when detached.
+    pub head_branch: Option<String>,
+    pub head_sha: Option<String>,
+    pub commit_count: u32,
+    /// Tracked files in the index.
+    pub file_count: u32,
+    /// "inotify" or "poll".
+    pub watch_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Refs {
+    pub head: Option<String>,
+    pub local: Vec<Branch>,
+    pub remotes: Vec<Remote>,
+    pub tags: Vec<Tag>,
+    pub stashes: Vec<Stash>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Branch {
+    /// Short name, e.g. "main" or "origin/main".
+    pub name: String,
+    pub sha: String,
+    pub is_head: bool,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    /// Graph lane color index of its tip (same palette as GraphRow.color).
+    pub color: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Remote {
+    pub name: String,
+    pub url: Option<String>,
+    pub branches: Vec<Branch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tag {
+    pub name: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Stash {
+    pub index: u32,
+    pub message: String,
+    pub sha: String,
+}
+
+/// One commit row of the graph.
+///
+/// Lanes are columns, 0 = leftmost. Drawing rule: the commit dot sits at
+/// (`lane`, row centre). `down` lists every line segment between this row's
+/// centre and the next row's centre: a curve/line from column `from` at this
+/// row to column `to` at the next row. That covers the commit's own edges to
+/// its parents and every lane just passing through. The last loaded row's
+/// `down` still describes lines that continue into rows not loaded yet.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRow {
+    pub sha: String,
+    pub short: String,
+    pub parents: Vec<String>,
+    pub summary: String,
+    pub author: String,
+    pub email: String,
+    /// Unix seconds (author time).
+    pub time: i64,
+    pub lane: u16,
+    /// Palette index; stable per branch line, not per column.
+    pub color: u16,
+    pub down: Vec<Segment>,
+    /// Ref labels pointing here, for drawing chips.
+    pub refs: Vec<RefLabel>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    pub from: u16,
+    pub to: u16,
+    pub color: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefLabel {
+    pub name: String,
+    pub kind: RefKind,
+    pub color: u16,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RefKind {
+    /// Local branch currently checked out.
+    Head,
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetail {
+    pub sha: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub email: String,
+    pub time: i64,
+    pub committer: String,
+    pub commit_time: i64,
+    /// Full message, summary line included.
+    pub message: String,
+    pub files: Vec<FileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// Set for renames/copies.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    /// None for binary files.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    TypeChanged,
+    Untracked,
+    Conflicted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub staged: Vec<FileChange>,
+    /// Includes untracked and conflicted files.
+    pub unstaged: Vec<FileChange>,
+    /// "merge", "rebase", "cherry-pick" … when one is in progress.
+    pub operation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub binary: bool,
+    /// True when cut short because the diff was huge.
+    pub truncated: bool,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    /// The "@@ -a,b +c,d @@ context" line.
+    pub header: String,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    pub kind: LineKind,
+    pub old_no: Option<u32>,
+    pub new_no: Option<u32>,
+    /// Without the leading +/-/space and without the newline.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LineKind {
+    Context,
+    Add,
+    Remove,
+    /// "\ No newline at end of file"
+    NoNewline,
+}
+
+// ───────────────────────── events ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Event {
+    /// Work-tree files changed (debounced ~150 ms). `paths` is a sample,
+    /// relative to the repo root, at most 20 entries.
+    WorkTreeChanged { paths: Vec<String> },
+    /// The index changed (stage/unstage, also by a terminal on the server).
+    IndexChanged,
+    /// Branches, tags, HEAD or stashes moved. The server has already rebuilt
+    /// the graph when this arrives; `total` is the new row count.
+    RefsChanged { total: u32 },
+    /// The watcher had to fall back to polling (e.g. inotify limit).
+    WatchDegraded { reason: String },
+}
+
+// ───────────────────────── framing ─────────────────────────
+
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error("io: {0}")]
+    Io(#[from] io::Error),
+    #[error("frame too large: {0} bytes")]
+    TooLarge(usize),
+    #[error("bad json: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Writes one frame and flushes.
+pub fn write_frame<W: Write, T: Serialize>(w: &mut W, msg: &T) -> Result<(), FrameError> {
+    let body = serde_json::to_vec(msg)?;
+    if body.len() > MAX_FRAME {
+        return Err(FrameError::TooLarge(body.len()));
+    }
+    w.write_all(&(body.len() as u32).to_le_bytes())?;
+    w.write_all(&body)?;
+    w.flush()?;
+    Ok(())
+}
+
+/// Reads one frame. `Ok(None)` on clean EOF before a new frame starts.
+pub fn read_frame<R: Read, T: for<'de> Deserialize<'de>>(r: &mut R) -> Result<Option<T>, FrameError> {
+    let mut len = [0u8; 4];
+    match r.read_exact(&mut len) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    let n = u32::from_le_bytes(len) as usize;
+    if n > MAX_FRAME {
+        return Err(FrameError::TooLarge(n));
+    }
+    let mut buf = vec![0u8; n];
+    r.read_exact(&mut buf)?;
+    Ok(Some(serde_json::from_slice(&buf)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_request() {
+        let msg = ClientMsg::Request { id: 7, req: Request::Log { offset: 0, limit: 200 } };
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &msg).unwrap();
+        let back: ClientMsg = read_frame(&mut buf.as_slice()).unwrap().unwrap();
+        assert_eq!(back, msg);
+    }
+
+    #[test]
+    fn json_shape_is_tagged_camel_case() {
+        let msg = ClientMsg::Request {
+            id: 1,
+            req: Request::CreateBranch { name: "x".into(), start: None, checkout: true },
+        };
+        let v: serde_json::Value = serde_json::to_value(&msg).unwrap();
+        assert_eq!(v["type"], "request");
+        assert_eq!(v["req"]["type"], "createBranch");
+        assert_eq!(v["req"]["checkout"], true);
+        let r = ServerMsg::Response { id: 1, result: RpcResult::Ok { value: Response::Pong } };
+        let v: serde_json::Value = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["result"]["type"], "ok");
+        assert_eq!(v["result"]["value"]["type"], "pong");
+    }
+
+    #[test]
+    fn eof_is_none() {
+        let empty: &[u8] = &[];
+        let got: Option<ClientMsg> = read_frame(&mut &*empty).unwrap();
+        assert!(got.is_none());
+    }
+}

@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH Git Mockup</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lucide-static@0.460.0/font/lucide.css">
+<style>
+:root{
+  --bg0:#121318; --bg1:#17191f; --bg2:#1c1f26; --bg3:#232731; --bg4:#2b303c;
+  --line:#2a2e38; --line2:#343a47;
+  --tx0:#eef0f4; --tx1:#b9becb; --tx2:#7d8496; --tx3:#596073;
+  --acc:#7c9cff; --acc2:#9b7cff; --ok:#3fd49a; --warn:#ffb454; --del:#ff6b7a;
+  --l0:#5b9dff; --l1:#a77bff; --l2:#35d0a0; --l3:#ff9f43; --l4:#ff6bb5;
+  --row:34px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:radial-gradient(1200px 700px at 20% 10%,#2a2350 0%,transparent 60%),radial-gradient(900px 600px at 90% 90%,#123a3a 0%,transparent 60%),#0b0c10;
+  font-family:Pretendard,"Segoe UI",sans-serif;color:var(--tx0);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px;font-size:13px;-webkit-font-smoothing:antialiased}
+.mono{font-family:"JetBrains Mono",Consolas,monospace}
+.win{width:1440px;height:900px;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,rgba(30,32,42,.92),rgba(20,21,27,.96));border:1px solid rgba(255,255,255,.08);
+  box-shadow:0 40px 120px rgba(0,0,0,.6),0 0 0 1px rgba(0,0,0,.4)}
+i[class^="icon-"]{font-size:15px;line-height:1}
+
+/* title bar */
+.title{height:40px;display:flex;align-items:stretch;padding-left:12px;background:rgba(10,11,15,.35);-webkit-app-region:drag}
+.logo{display:flex;align-items:center;gap:8px;padding-right:14px;font-weight:700;letter-spacing:-.2px}
+.logo .mark{width:20px;height:20px;border-radius:6px;background:conic-gradient(from 210deg,var(--l1),var(--l0),var(--l2),var(--l1));position:relative}
+.logo .mark:after{content:"";position:absolute;inset:6px;border-radius:50%;background:#15161c}
+.tabs{display:flex;align-items:flex-end;gap:2px;padding-top:6px}
+.tab{height:34px;display:flex;align-items:center;gap:8px;padding:0 12px 0 14px;border-radius:8px 8px 0 0;color:var(--tx2);min-width:190px}
+.tab.on{background:var(--bg2);color:var(--tx0)}
+.tab .host{color:var(--tx3);font-size:12px}
+.tab .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.tab .dot.off{background:var(--tx3);box-shadow:none}
+.tab .x{margin-left:auto;color:var(--tx3);font-size:13px}
+.tab.add{min-width:0;padding:0 10px}
+.wc{margin-left:auto;display:flex}
+.wc span{width:46px;display:flex;align-items:center;justify-content:center;color:var(--tx1)}
+.wc span:last-child:hover{background:#c42b1c}
+
+/* toolbar */
+.tool{height:52px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--bg2);border-bottom:1px solid var(--line)}
+.sel{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:7px;color:var(--tx1)}
+.sel b{color:var(--tx0);font-weight:600}
+.sel .lbl{font-size:11px;color:var(--tx3);display:block;line-height:1}
+.sel:hover{background:var(--bg3)}
+.sep{width:1px;height:22px;background:var(--line2);margin:0 6px}
+.btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:52px;height:44px;border-radius:8px;color:var(--tx1);font-size:11px;position:relative}
+.btn:hover{background:var(--bg3);color:var(--tx0)}
+.btn .badge{position:absolute;top:3px;right:8px;font-size:10px;background:var(--acc);color:#0d1020;border-radius:8px;padding:0 5px;font-weight:700;line-height:15px}
+.spacer{flex:1}
+.search{display:flex;align-items:center;gap:8px;width:240px;height:32px;border-radius:8px;background:var(--bg1);border:1px solid var(--line);padding:0 10px;color:var(--tx3)}
+.search kbd{margin-left:auto;font-family:inherit;font-size:11px;border:1px solid var(--line2);border-radius:4px;padding:0 5px;color:var(--tx2)}
+.conn{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:16px;background:rgba(63,212,154,.08);border:1px solid rgba(63,212,154,.25);color:#9be8c8;font-size:12px}
+.conn .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);animation:pulse 2s infinite}
+@keyframes pulse{50%{opacity:.4}}
+
+/* body */
+.main{flex:1;display:flex;min-height:0}
+.side{width:248px;background:var(--bg1);border-right:1px solid var(--line);padding:10px 8px;overflow:hidden}
+.grp{margin-bottom:10px}
+.gh{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--tx2);font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+.gh .n{margin-left:auto;color:var(--tx3);font-weight:500}
+.it{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 22px;border-radius:6px;color:var(--tx1);white-space:nowrap}
+.it:hover{background:var(--bg3)}
+.it.on{background:linear-gradient(90deg,rgba(167,123,255,.18),rgba(167,123,255,.04));color:var(--tx0)}
+.it .sw{width:8px;height:8px;border-radius:3px;flex:none}
+.it .ab{margin-left:auto;display:flex;gap:4px;font-size:11px;color:var(--tx2)}
+.it .ab .up{color:var(--ok)} .it .ab .dn{color:var(--warn)}
+.it.sub{padding-left:36px}
+
+.center{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg2);position:relative}
+.ghead{height:30px;display:flex;align-items:center;border-bottom:1px solid var(--line);color:var(--tx3);font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+.ghead div{padding:0 12px}
+.rows{flex:1;position:relative;overflow:hidden}
+.row{position:absolute;left:0;right:0;height:var(--row);display:flex;align-items:center}
+.row:hover{background:rgba(255,255,255,.025)}
+.row.pick{background:rgba(124,156,255,.10);box-shadow:inset 2px 0 0 var(--acc)}
+.c-ref{flex:none;width:210px;padding:0 10px;display:flex;gap:4px;justify-content:flex-end;overflow:hidden}
+.c-graph{width:118px;flex:none}
+.c-msg{flex:1;min-width:0;padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--tx0)}
+.c-msg.dim{color:var(--tx1)}
+.c-auth{flex:none;width:120px;display:flex;align-items:center;gap:8px;color:var(--tx1);font-size:12px}
+.av{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#10121a;flex:none}
+.c-date{flex:none;width:96px;color:var(--tx2);font-size:12px}
+.c-sha{flex:none;width:80px;color:var(--tx3);font-size:12px}
+.ref{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.ref i{font-size:11px}
+.ref.head{box-shadow:0 0 0 1px currentColor inset}
+svg.gr{position:absolute;left:210px;top:0;pointer-events:none}
+.wip{font-style:italic;color:var(--tx1)}
+.wip b{font-style:normal;color:var(--tx0);font-weight:600}
+
+.toast{position:absolute;right:16px;bottom:16px;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:rgba(35,39,49,.92);border:1px solid var(--line2);box-shadow:0 12px 30px rgba(0,0,0,.4);backdrop-filter:blur(10px);font-size:12px;color:var(--tx1)}
+.toast b{color:var(--tx0)}
+.toast .live{width:22px;height:22px;border-radius:6px;background:rgba(63,212,154,.15);color:var(--ok);display:flex;align-items:center;justify-content:center}
+
+/* right panel */
+.panel{width:340px;background:var(--bg1);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.ph{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.ph h3{font-size:14px;font-weight:700;display:flex;align-items:center;gap:8px}
+.ph .meta{margin-top:6px;display:flex;gap:10px;align-items:center;color:var(--tx2);font-size:12px}
+.livechip{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ok);background:rgba(63,212,154,.1);padding:2px 8px;border-radius:10px}
+.livechip:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.sec{padding:8px 8px 4px}
+.sh{display:flex;align-items:center;gap:8px;padding:4px 8px 6px;color:var(--tx2);font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+.sh .act{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;font-size:11.5px;padding:3px 8px;border-radius:5px;background:var(--bg3);color:var(--tx1)}
+.sh .act.stage{background:rgba(63,212,154,.12);color:var(--ok)}
+.f{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:var(--tx1)}
+.f:hover{background:var(--bg3)}
+.f.cur{background:var(--bg3)}
+.st{width:18px;height:18px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;flex:none}
+.st.m{background:rgba(255,180,84,.15);color:var(--warn)}
+.st.a{background:rgba(63,212,154,.15);color:var(--ok)}
+.st.d{background:rgba(255,107,122,.15);color:var(--del)}
+.f .path{color:var(--tx3)}
+.f .nm{color:var(--tx0)}
+.f .pm{margin-left:auto;font-size:11px;display:flex;gap:6px}
+.pm .p{color:var(--ok)} .pm .m{color:var(--del)}
+.flash{animation:flash 2.4s ease-out}
+@keyframes flash{0%{background:rgba(63,212,154,.25)}100%{background:transparent}}
+
+.diffmini{margin:6px 16px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:11.5px;line-height:19px}
+.diffmini .hd{padding:5px 10px;background:var(--bg2);color:var(--tx2);font-size:11px;border-bottom:1px solid var(--line)}
+.dl{display:flex;white-space:pre;color:var(--tx1)}
+.dl span.n{width:34px;text-align:right;padding-right:8px;color:var(--tx3);flex:none}
+.dl.p{background:rgba(63,212,154,.09)} .dl.p span.c{color:#a6f0cf}
+.dl.m{background:rgba(255,107,122,.09)} .dl.m span.c{color:#ffb3bb}
+
+.commit{margin-top:auto;padding:12px 16px 16px;border-top:1px solid var(--line);background:var(--bg1)}
+.inp{width:100%;background:var(--bg0);border:1px solid var(--line2);border-radius:8px;padding:9px 11px;color:var(--tx0);font:inherit;outline:none}
+.inp.focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(124,156,255,.15)}
+.inp.ta{margin-top:8px;height:64px;color:var(--tx2)}
+.crow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.chk{display:flex;align-items:center;gap:6px;color:var(--tx2);font-size:12px}
+.chk span{width:14px;height:14px;border-radius:4px;border:1px solid var(--line2)}
+.cbtn{margin-left:auto;height:34px;padding:0 16px;border-radius:8px;border:0;font:inherit;font-weight:700;color:#0d1020;
+  background:linear-gradient(135deg,#8fa9ff,#a77bff);box-shadow:0 6px 18px rgba(140,120,255,.35);display:flex;align-items:center;gap:8px}
+.count{font-size:11px;color:var(--tx3);margin-left:auto}
+
+/* status bar */
+.status{height:26px;display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--bg1);border-top:1px solid var(--line);color:var(--tx2);font-size:11.5px}
+.status span{display:flex;align-items:center;gap:6px}
+.status i{font-size:12px}
+.status .r{margin-left:auto}
+.status .ok{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="win">
+
+  <!-- title bar -->
+  <div class="title">
+    <div class="logo"><div class="mark"></div>Strata</div>
+    <div class="tabs">
+      <div class="tab on"><span class="dot"></span>strata <span class="host">dev-01</span><span class="x"><i class="icon-x"></i></span></div>
+      <div class="tab"><span class="dot"></span>ml-pipeline <span class="host">gpu-02</span><span class="x"><i class="icon-x"></i></span></div>
+      <div class="tab"><span class="dot off"></span>firmware <span class="host">bastion → lab-07</span><span class="x"><i class="icon-x"></i></span></div>
+      <div class="tab add"><i class="icon-plus"></i></div>
+    </div>
+    <div class="wc"><span><i class="icon-minus"></i></span><span><i class="icon-square" style="font-size:12px"></i></span><span><i class="icon-x"></i></span></div>
+  </div>
+
+  <!-- toolbar -->
+  <div class="tool">
+    <div class="sel"><i class="icon-server" style="color:var(--tx2)"></i><div><span class="lbl">서버</span><b>dev-01</b></div><i class="icon-chevron-down" style="font-size:12px;color:var(--tx3)"></i></div>
+    <div class="sel"><i class="icon-folder-git-2" style="color:var(--tx2)"></i><div><span class="lbl">저장소</span><b>strata</b></div><i class="icon-chevron-down" style="font-size:12px;color:var(--tx3)"></i></div>
+    <div class="sel"><i class="icon-git-branch" style="color:var(--l1)"></i><div><span class="lbl">브랜치</span><b>feature/graph-canvas</b></div><i class="icon-chevron-down" style="font-size:12px;color:var(--tx3)"></i></div>
+    <div class="sep"></div>
+    <div class="btn"><i class="icon-undo-2"></i>Undo</div>
+    <div class="btn"><i class="icon-redo-2"></i>Redo</div>
+    <div class="sep"></div>
+    <div class="btn"><i class="icon-refresh-cw"></i>Fetch</div>
+    <div class="btn"><i class="icon-arrow-down-to-line"></i>Pull<span class="badge">2</span></div>
+    <div class="btn"><i class="icon-arrow-up-from-line"></i>Push<span class="badge">3</span></div>
+    <div class="sep"></div>
+    <div class="btn"><i class="icon-git-branch-plus"></i>Branch</div>
+    <div class="btn"><i class="icon-archive"></i>Stash</div>
+    <div class="btn"><i class="icon-archive-restore"></i>Pop</div>
+    <div class="spacer"></div>
+    <div class="search"><i class="icon-search"></i>커밋, 파일, 작성자 검색<kbd>Ctrl K</kbd></div>
+    <div class="conn"><span class="dot"></span>dev-01 연결됨 · 14ms</div>
+  </div>
+
+  <div class="main">
+    <!-- sidebar -->
+    <div class="side">
+      <div class="grp">
+        <div class="gh"><i class="icon-laptop-minimal"></i>로컬<span class="n">4</span></div>
+        <div class="it on"><span class="sw" style="background:var(--l1)"></span>feature/graph-canvas<span class="ab"><span class="up">↑3</span></span></div>
+        <div class="it"><span class="sw" style="background:var(--l0)"></span>main<span class="ab"><span class="dn">↓2</span></span></div>
+        <div class="it"><span class="sw" style="background:var(--l2)"></span>feature/agent-watch</div>
+        <div class="it"><span class="sw" style="background:var(--l3)"></span>fix/ssh-otp</div>
+      </div>
+      <div class="grp">
+        <div class="gh"><i class="icon-cloud"></i>원격<span class="n">1</span></div>
+        <div class="it"><i class="icon-chevron-down" style="font-size:12px;color:var(--tx3)"></i>origin</div>
+        <div class="it sub"><span class="sw" style="background:var(--l0)"></span>main</div>
+        <div class="it sub"><span class="sw" style="background:var(--l2)"></span>feature/agent-watch</div>
+        <div class="it sub"><span class="sw" style="background:var(--l4)"></span>release/0.1</div>
+      </div>
+      <div class="grp">
+        <div class="gh"><i class="icon-tag"></i>태그<span class="n">3</span></div>
+        <div class="it">v0.1.0</div>
+        <div class="it">v0.0.9</div>
+        <div class="it">v0.0.8</div>
+      </div>
+      <div class="grp">
+        <div class="gh"><i class="icon-archive"></i>Stash<span class="n">2</span></div>
+        <div class="it" style="color:var(--tx2)">WIP on main: 실험용 레인 간격</div>
+        <div class="it" style="color:var(--tx2)">WIP on fix/ssh-otp</div>
+      </div>
+    </div>
+
+    <!-- graph -->
+    <div class="center">
+      <div class="ghead">
+        <div style="width:210px;text-align:right">브랜치 / 태그</div>
+        <div style="width:118px">그래프</div>
+        <div style="flex:1">커밋 메시지</div>
+        <div style="width:120px;padding:0">작성자</div>
+        <div style="width:96px;padding:0">날짜</div>
+        <div style="width:80px;padding:0">SHA</div>
+      </div>
+      <div class="rows" id="rows"></div>
+      <div class="toast"><span class="live"><i class="icon-activity"></i></span><span><b>서버에서 바뀜</b> · src/graph/lanes.ts 수정</span><span style="color:var(--tx3)">방금</span></div>
+    </div>
+
+    <!-- right panel -->
+    <div class="panel">
+      <div class="ph">
+        <h3><i class="icon-pencil-line" style="color:var(--l1)"></i>작업 중인 변경<span class="livechip">실시간</span></h3>
+        <div class="meta"><span><i class="icon-git-branch" style="font-size:12px"></i> feature/graph-canvas</span><span>파일 4개</span></div>
+      </div>
+      <div class="sec">
+        <div class="sh">스테이징 안 됨 · 3<span class="act stage">모두 스테이징</span></div>
+        <div class="f flash cur"><span class="st m">M</span><span><span class="path">src/graph/</span><span class="nm">lanes.ts</span></span><span class="pm mono"><span class="p">+12</span><span class="m">-4</span></span></div>
+        <div class="f"><span class="st m">M</span><span><span class="path">src/graph/</span><span class="nm">canvas.ts</span></span><span class="pm mono"><span class="p">+48</span><span class="m">-19</span></span></div>
+        <div class="f"><span class="st d">D</span><span><span class="path">src/graph/</span><span class="nm">svg-renderer.ts</span></span><span class="pm mono"><span class="m">-212</span></span></div>
+      </div>
+      <div class="diffmini mono">
+        <div class="hd">lanes.ts · @@ -38,6 +38,9 @@</div>
+        <div class="dl"><span class="n">38</span><span class="c">  const lane = free.pop() ?? next++;</span></div>
+        <div class="dl m"><span class="n">39</span><span class="c">- color = PALETTE[lane % 5];</span></div>
+        <div class="dl p"><span class="n">39</span><span class="c">+ color = palette.forBranch(ref);</span></div>
+        <div class="dl p"><span class="n">40</span><span class="c">+ if (ref.isHead) color.glow = true;</span></div>
+        <div class="dl"><span class="n">41</span><span class="c">  lanes.set(sha, { lane, color });</span></div>
+      </div>
+      <div class="sec" style="margin-top:6px">
+        <div class="sh">스테이징됨 · 1<span class="act">모두 빼기</span></div>
+        <div class="f"><span class="st a">A</span><span><span class="path">src/graph/</span><span class="nm">virtual-scroll.ts</span></span><span class="pm mono"><span class="p">+136</span></span></div>
+      </div>
+      <div class="commit">
+        <div class="inp focus">그래프 가상 스크롤 버퍼 조정</div>
+        <div class="inp ta">설명 (선택)</div>
+        <div class="crow">
+          <div class="chk"><span></span>Amend</div>
+          <span class="count mono">24 / 72</span>
+          <button class="cbtn"><i class="icon-check"></i>커밋</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- status bar -->
+  <div class="status">
+    <span class="ok"><i class="icon-shield-check"></i>strata serve 0.1.0 · x86_64</span>
+    <span><i class="icon-eye"></i>파일 감시 중</span>
+    <span><i class="icon-git-commit-horizontal"></i>커밋 128,402개</span>
+    <span><i class="icon-files"></i>파일 48,211개</span>
+    <span class="r"><i class="icon-cpu"></i>서버 메모리 38MB</span>
+    <span><i class="icon-lock"></i>포트 열지 않음 · SSH 표준 입출력</span>
+  </div>
+</div>
+
+<script>
+const LANE=[ 'var(--l0)','var(--l1)','var(--l2)','var(--l3)','var(--l4)' ];
+const HEX=['#5b9dff','#a77bff','#35d0a0','#ff9f43','#ff6bb5'];
+const AV={mj:['MJ','#7c9cff'],jw:['JW','#35d0a0'],dh:['DH','#ff9f43'],sy:['SY','#ff6bb5']};
+// lane, parents, msg, author, date, sha, refs
+const C=[
+ {l:1,p:[1],wip:true},
+ {l:1,p:[2],m:'그래프 캔버스 가상 스크롤',a:'mj',d:'12분 전',s:'a41f0c2',r:[['feature/graph-canvas',1,'head']]},
+ {l:1,p:[4],m:'레인 색상을 브랜치별로 고정',a:'mj',d:'1시간 전',s:'9be27d1'},
+ {l:2,p:[6],m:'inotify 한도 넘으면 주기 확인으로 전환',a:'jw',d:'3시간 전',s:'47c0a19',r:[['feature/agent-watch',2],['origin',2,'cloud']]},
+ {l:0,p:[5,7],m:"Merge branch 'fix/ssh-otp'",a:'dh',d:'어제',s:'e01d5b8',r:[['main',0],['origin/main',0,'cloud']],dim:true},
+ {l:0,p:[8],m:'ssh.exe 경로 자동으로 찾기',a:'dh',d:'어제',s:'c7a3e90'},
+ {l:2,p:[9],m:'notify 크레이트로 작업 폴더 감시',a:'jw',d:'어제',s:'5d91b3f'},
+ {l:3,p:[9],m:'OTP 질문을 askpass로 받아 입력창에 표시',a:'sy',d:'2일 전',s:'8f2c6aa',r:[['fix/ssh-otp',3]]},
+ {l:0,p:[9],m:'통신 형식 v1: postcard + zstd',a:'mj',d:'2일 전',s:'b3e8f14',r:[['v0.1.0',4,'tag']]},
+ {l:0,p:[10],m:'서버 실행 파일 musl 정적 빌드',a:'jw',d:'3일 전',s:'2a6d0c7'},
+ {l:0,p:[11],m:'ssh 한 번으로 버전 확인 · 업로드 · 실행',a:'mj',d:'3일 전',s:'f4c19e2'},
+ {l:0,p:[12,13],m:"Merge branch 'feature/repo-tabs'",a:'sy',d:'4일 전',s:'71be0d3',dim:true},
+ {l:0,p:[14],m:'diff 화면을 CodeMirror 6로 교체',a:'dh',d:'4일 전',s:'0c5f8a1'},
+ {l:1,p:[14],m:'저장소 탭 드래그로 순서 바꾸기',a:'sy',d:'5일 전',s:'d29e3b6'},
+ {l:0,p:[15],m:'gix로 커밋 기록 읽기',a:'jw',d:'5일 전',s:'6e4a7f0'},
+ {l:0,p:[16],m:'Tauri 2로 앱 뼈대 교체',a:'mj',d:'1주 전',s:'93b1d5c'},
+ {l:0,p:[17],m:'Windows 11 반투명 배경 적용',a:'dh',d:'1주 전',s:'ab07e62'},
+ {l:0,p:[18],m:'서버 목록을 ~/.ssh/config에서 읽기',a:'sy',d:'1주 전',s:'4f8c2d9'},
+ {l:0,p:[19],m:'README 정리',a:'mj',d:'2주 전',s:'1d6b9e4'},
+ {l:0,p:[20],m:'첫 연결 화면 시안',a:'jw',d:'2주 전',s:'e8a3c71'},
+ {l:0,p:[21],m:'프로젝트 구조 정리',a:'mj',d:'2주 전',s:'7c2e0b5'},
+ {l:0,p:[22],m:'서버 · 앱 공용 프로토콜 크레이트 분리',a:'dh',d:'2주 전',s:'3b9f1a8'},
+];
+const R=34, LX=22, X0=20;
+const rows=document.getElementById('rows');
+const H=C.length*R+40;
+const x=l=>X0+l*LX, y=i=>i*R+R/2;
+let svg=`<svg class="gr" width="118" height="${H}" xmlns="http://www.w3.org/2000/svg"><defs>`;
+HEX.forEach((h,i)=>svg+=`<filter id="g${i}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>`);
+svg+='</defs>';
+let paths='',nodes='';
+C.forEach((c,i)=>{
+  c.p.forEach(pi=>{
+    const pc=C[pi]; const x1=x(c.l),y1=y(i);
+    if(!pc){ paths+=`<path d="M${x1} ${y1} V ${H}" stroke="${HEX[c.l]}" stroke-width="2" fill="none"/>`; return;}
+    const x2=x(pc.l),y2=y(pi);
+    let d,col;
+    if(x1===x2){d=`M${x1} ${y1} V ${y2}`;col=HEX[c.l];}
+    else if(c.l<pc.l){ // merge: curve near child
+      d=`M${x1} ${y1} C ${x1} ${y1+R*.6}, ${x2} ${y1+R*.4}, ${x2} ${y1+R} V ${y2}`;col=HEX[pc.l];}
+    else { // fork: curve near parent
+      d=`M${x1} ${y1} V ${y2-R} C ${x1} ${y2-R*.4}, ${x2} ${y2-R*.6}, ${x2} ${y2}`;col=HEX[c.l];}
+    paths+=`<path d="${d}" stroke="${col}" stroke-width="2" fill="none" stroke-linecap="round" ${c.wip?'stroke-dasharray="3 4"':''}/>`;
+  });
+  const cx=x(c.l),cy=y(i),h=HEX[c.l];
+  if(c.wip){ nodes+=`<circle cx="${cx}" cy="${cy}" r="7" fill="#1c1f26" stroke="${h}" stroke-width="2" stroke-dasharray="3 3"/>`;}
+  else if(c.p.length>1){ nodes+=`<circle cx="${cx}" cy="${cy}" r="4.5" fill="${h}"/>`;}
+  else{
+    const head=c.r&&c.r.some(r=>r[2]==='head');
+    if(head) nodes+=`<circle cx="${cx}" cy="${cy}" r="10" fill="${h}" opacity=".45" filter="url(#g${c.l})"/>`;
+    nodes+=`<circle cx="${cx}" cy="${cy}" r="9" fill="#1c1f26" stroke="${h}" stroke-width="2"/>`;
+    const [t,bg]=AV[c.a];
+    nodes+=`<circle cx="${cx}" cy="${cy}" r="6.5" fill="${bg}"/><text x="${cx}" y="${cy+2.6}" text-anchor="middle" font-size="6.5" font-weight="800" fill="#10121a" font-family="Pretendard">${t}</text>`;
+  }
+});
+svg+=paths+nodes+'</svg>';
+let html='';
+C.forEach((c,i)=>{
+  let refs='';
+  (c.r||[]).forEach(([n,l,k])=>{
+    const h=HEX[l];
+    const ic=k==='tag'?'icon-tag':k==='cloud'?'icon-cloud':k==='head'?'icon-check':'icon-git-branch';
+    refs+=`<span class="ref ${k==='head'?'head':''}" style="color:${h};background:${h}22">${k==='head'?'<i class="icon-check"></i>':`<i class="${ic}"></i>`}${n}</span>`;
+  });
+  if(c.wip){
+    html+=`<div class="row" style="top:${i*R}px"><div class="c-ref"></div><div class="c-graph"></div><div class="c-msg wip"><b>// 작업 중</b> · 파일 4개 바뀜</div><div class="c-auth"></div><div class="c-date" style="color:var(--ok)">실시간</div><div class="c-sha"></div></div>`;
+    return;
+  }
+  const [t,bg]=AV[c.a];
+  const names={mj:'민준',jw:'재우',dh:'도현',sy:'서연'};
+  html+=`<div class="row ${i===1?'pick':''}" style="top:${i*R}px"><div class="c-ref">${refs}</div><div class="c-graph"></div><div class="c-msg ${c.dim?'dim':''}">${c.m}</div><div class="c-auth"><span class="av" style="background:${bg}">${t}</span>${names[c.a]}</div><div class="c-date">${c.d}</div><div class="c-sha mono">${c.s}</div></div>`;
+});
+rows.innerHTML=html+svg;
+</script>
+</body>
+</html>
