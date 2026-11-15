@@ -20,6 +20,10 @@ import {
   MERGE_R,
   NODE_GAP,
   NODE_R,
+  REF_GUTTER,
+  REF_MAX,
+  refColumnWidth,
+  chipGroupWidth,
   ROW,
   shade,
   type Chip,
@@ -99,6 +103,11 @@ export function Graph(p: GraphProps) {
   const cols = useMemo(() => columnsFor(width), [width]);
   const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("strata.graphW", null));
   const graphW = userW ?? graphWidth(laneMax, cols.graphMax);
+  // Branch-chip column follows the widest chip group on screen (grows at once, shrinks after idle).
+  const [refW, setRefW] = useState(REF_GUTTER);
+  const [refShrinking, setRefShrinking] = useState(false);
+  const refTimer = useRef<number | null>(null);
+  const measureRef = useRef<CanvasRenderingContext2D | null>(null);
   const clipped = lanesWidth(laneMax) > graphW + 4;
 
   // Drag the right edge of the graph header to resize; double-click to go back to auto.
@@ -186,11 +195,37 @@ export function Graph(p: GraphProps) {
       if (r?.email) emails.push(r.email);
     }
     avatars.want(emails, { screen: true });
+    // Chip column width for the rows on screen.
+    if (!measureRef.current) measureRef.current = document.createElement("canvas").getContext("2d");
+    const mctx = measureRef.current;
+    if (mctx) mctx.font = `600 12px ${palette.font}`;
+    const measure = (s: string) => (mctx ? mctx.measureText(s).width : s.length * 7);
+    const groups: number[] = [];
+    for (let d = first; d < visEnd; d++) {
+      const r = p.get(d - wipOff);
+      if (r?.refs.length) groups.push(chipGroupWidth(chipsOf(r.refs), measure));
+    }
+    const want = refColumnWidth(groups, Math.min(REF_MAX, cols.refMax));
+    if (refTimer.current) clearTimeout(refTimer.current);
+    if (want > refW) {
+      setRefShrinking(false);
+      setRefW(want);
+    } else if (want < refW)
+      refTimer.current = window.setTimeout(() => {
+        setRefShrinking(true);
+        setRefW(want);
+      }, 400);
     if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
     if (m > laneMax) setLaneMax(m);
     else if (m < laneMax) shrinkTimer.current = window.setTimeout(() => setLaneMax(m), 400);
   }, [first, height, count, p.version, wipOff, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => void (shrinkTimer.current && clearTimeout(shrinkTimer.current)), []);
+  useEffect(
+    () => () => {
+      if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
+      if (refTimer.current) clearTimeout(refTimer.current);
+    },
+    [],
+  );
 
   const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
   useEffect(() => {
@@ -440,7 +475,7 @@ export function Graph(p: GraphProps) {
       const y = box.top + p.selected * ROW + offset - e.currentTarget.scrollTop + ROW;
       p.onRowMenu(
         {
-          clientX: box.left + cols.ref + graphW + 24,
+          clientX: box.left + refW + graphW + 24,
           clientY: Math.min(box.bottom - 8, y),
         },
         p.selected,
@@ -491,7 +526,7 @@ export function Graph(p: GraphProps) {
           aria-rowindex={d + 1}
           aria-selected={p.selected === d}
         >
-          <div style={{ width: cols.ref + graphW }} />
+          <div className="c-spacer" style={{ width: refW + graphW }} />
           <div className="c-msg">
             <b>{t("작업 중")}</b> · {p.wipLabel}
           </div>
@@ -505,14 +540,16 @@ export function Graph(p: GraphProps) {
       continue;
     }
     rows.push(
-      <Row key={d} d={d} y={d * ROW + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} graphW={graphW} onSelect={p.onSelect} />,
+      <Row key={d} d={d} y={d * ROW + offset} onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} />,
     );
   }
 
   return (
-    <div className="graph" ref={rootRef}>
+    <div className={cx("graph", refShrinking && "ref-shrinking")} ref={rootRef}>
       <div className="ghead">
-        <div style={{ width: cols.ref, textAlign: "right", paddingRight: 10 }}>{t("브랜치")}</div>
+        <div className="ghead-ref" style={{ width: refW }}>
+          {refW > 64 ? t("브랜치") : ""}
+        </div>
         <div className="ghead-graph" style={{ width: graphW }}>
           {t("그래프")}
           <div
@@ -535,7 +572,7 @@ export function Graph(p: GraphProps) {
       <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
-          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW + offset, left: cols.ref }} aria-hidden="true" />
+          <canvas ref={canvasRef} className={cx("gcanvas", clipped && "clipped")} style={{ top: start * ROW + offset, left: refW }} aria-hidden="true" />
         </div>
         {p.total === 0 && !p.loading && (
           <div className="graph-empty" style={{ top: wipOff * ROW }}>
@@ -574,6 +611,7 @@ const Row = memo(function Row({
   sel,
   alt,
   cols,
+  refW,
   graphW,
   onSelect,
   y,
@@ -584,6 +622,7 @@ const Row = memo(function Row({
   sel: boolean;
   alt: boolean;
   cols: Cols;
+  refW: number;
   graphW: number;
   onSelect: (d: number) => void;
   y: number;
@@ -592,7 +631,7 @@ const Row = memo(function Row({
   if (!row) {
     return (
       <div className={cx("grow loading", alt && "alt")} style={{ top: y }}>
-        <div style={{ width: cols.ref + graphW }} />
+        <div className="c-spacer" style={{ width: refW + graphW }} />
         <div className="c-msg">
           <span className="sk" style={{ width: 120 + ((d * 53) % 160) }} />
         </div>
@@ -619,8 +658,8 @@ const Row = memo(function Row({
       aria-rowindex={d + 1}
       aria-selected={sel}
     >
-      <div className="c-ref" style={{ width: cols.ref }}>
-        {chips.length > 0 && <RefChip r={chips[0]} max={cols.ref - 30 - (more > 0 ? 40 : 0)} />}
+      <div className="c-ref" style={{ width: refW }}>
+        {chips.length > 0 && <RefChip r={chips[0]} max={refW - 28 - (more > 0 ? 40 : 0)} />}
         {more > 0 && (
           <span
             className="ref more"

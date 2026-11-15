@@ -3795,3 +3795,31 @@ code,
   object-fit: cover;
   display: block;
 }
+
+/* adaptive branch-chip column: shrinks with a short ease (grows at once) */
+.ghead-ref {
+  flex: none;
+  text-align: right;
+  padding-right: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.c-spacer {
+  flex: none;
+}
+.graph.ref-shrinking .c-ref,
+.graph.ref-shrinking .c-spacer,
+.graph.ref-shrinking .ghead-ref,
+.graph.ref-shrinking .gcanvas {
+  transition:
+    width 150ms ease,
+    left 150ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .graph.ref-shrinking .c-ref,
+  .graph.ref-shrinking .c-spacer,
+  .graph.ref-shrinking .ghead-ref,
+  .graph.ref-shrinking .gcanvas {
+    transition: none;
+  }
+}

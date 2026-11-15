@@ -14,7 +14,8 @@ export const laneX = (lane: number) => LANE_PAD + lane * LANE_GAP;
 export const avatarColor = (key: string) => laneVar(hashStr(key));
 
 export interface Cols {
-  ref: number;
+  /** Upper bound for the adaptive branch-chip column. */
+  refMax: number;
   graphMax: number;
   author: number;
   authorName: boolean;
@@ -25,7 +26,7 @@ export interface Cols {
 /** Column widths for a graph pane `w` px wide. */
 export function columnsFor(w: number): Cols {
   return {
-    ref: w >= 1000 ? 190 : w >= 700 ? 132 : 112,
+    refMax: w >= 1000 ? 240 : w >= 700 ? 160 : 120,
     graphMax: Math.round(Math.max(64, Math.min(240, w * 0.22))),
     author: w >= 700 ? 140 : 34,
     authorName: w >= 700,
@@ -128,4 +129,32 @@ export function shade(color: string, pct: number): string {
   } else return color;
   const f = (v: number) => Math.max(0, Math.min(255, Math.round((v * (100 - pct)) / 100)));
   return `rgb(${f(r)} ${f(g)} ${f(b)})`;
+}
+
+// ───────────── adaptive branch-chip column ─────────────
+
+/** Chip column width bounds: collapses to a gutter when no row on screen has chips. */
+export const REF_GUTTER = 12;
+export const REF_MAX = 240;
+
+/**
+ * Width the chip column needs for one row: left padding, the first chip (padding, icon,
+ * text, synced cloud), the "+N" chip, and the connector stub. `measure` returns text width
+ * in px for 600 12px UI text.
+ */
+export function chipGroupWidth(chips: Chip[], measure: (text: string) => number): number {
+  if (!chips.length) return 0;
+  const c = chips[0];
+  // Canvas text metrics run a little narrower than the laid-out chip; keep some slack.
+  let w = 10 + 18 + measure(c.name) * 1.06 + 6;
+  if (c.kind !== "local") w += 12 + 5;
+  if (c.synced) w += 12 + 5;
+  if (chips.length > 1) w += 6 + 16 + measure(`+${chips.length - 1}`);
+  return Math.ceil(w + 6 + 12);
+}
+
+/** Column width for the rows on screen. */
+export function refColumnWidth(groups: number[], max = REF_MAX): number {
+  const need = Math.max(0, ...groups);
+  return need === 0 ? REF_GUTTER : Math.min(max, Math.max(REF_GUTTER, need));
 }

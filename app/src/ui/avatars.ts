@@ -35,7 +35,7 @@ export class AvatarStore {
 
   constructor(
     private loader: Loader,
-    private urlFor: (email: string) => string | null,
+    private urlFor: (email: string) => string | null | Promise<string | null>,
     private isOn: () => boolean,
     private max = 6,
   ) {}
@@ -90,6 +90,21 @@ export class AvatarStore {
     for (const key of keys) {
       if (this.entries.has(key)) continue;
       const url = this.urlFor(key);
+      if (url instanceof Promise) {
+        // Async source (the dev mock): queue once the URL is known.
+        this.entries.set(key, { state: "loading" });
+        void url.then((u) => {
+          if (this.entries.get(key)?.state !== "loading") return;
+          if (!u) {
+            this.entries.set(key, { state: "miss" });
+            this.changed();
+          } else {
+            this.queue.unshift({ key, url: u, screen: false });
+            this.pump();
+          }
+        });
+        continue;
+      }
       if (!url) {
         this.entries.set(key, { state: "miss" });
         continue;
@@ -133,7 +148,8 @@ function loadImage(url: string): Promise<ImageBitmap> {
 }
 
 let size = avatarSize(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
-let on = typeof window === "undefined" ? false : getAvatarPref() === "gravatar";
+// Mock screenshots can force photos on with "&photos" in the URL hash (dev only).
+let on = typeof window === "undefined" ? false : getAvatarPref() === "gravatar" || (!isTauri && /[#&]photos\b/.test(location.hash));
 
 export const avatars = new AvatarStore(
   loadImage,

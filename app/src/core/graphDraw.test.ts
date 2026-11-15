@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipRadius, edgeShape, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
+import { chipGroupWidth, clipRadius, edgeShape, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
 
 describe("graph drawing (style B2)", () => {
   it("picks the elbow side for each kind of lane change", () => {
@@ -33,5 +33,31 @@ describe("graph drawing (style B2)", () => {
     expect(shade("#6aa6ff", 18)).toBe("rgb(87 136 209)");
     expect(shade("rgb(100 200 50)", 50)).toBe("rgb(50 100 25)");
     expect(shade("var(--x)", 18)).toBe("var(--x)");
+  });
+});
+
+
+describe("adaptive branch-chip column", () => {
+  const measure = (s: string) => s.length * 7;
+  it("sizes a chip group from its first chip, +N and the connector stub", () => {
+    expect(chipGroupWidth([], measure)).toBe(0);
+    const one = chipGroupWidth([{ name: "main", kind: "local", color: 0 }], measure);
+    const head = chipGroupWidth([{ name: "main", kind: "head", color: 0 }], measure);
+    expect(head).toBe(one + 17);
+    const more = chipGroupWidth(
+      [
+        { name: "main", kind: "local", color: 0 },
+        { name: "v1", kind: "tag", color: 1 },
+      ],
+      measure,
+    );
+    expect(more).toBeGreaterThan(one);
+  });
+  it("collapses to a gutter without chips and caps long groups", () => {
+    expect(refColumnWidth([])).toBe(REF_GUTTER);
+    expect(refColumnWidth([0, 0])).toBe(REF_GUTTER);
+    expect(refColumnWidth([90, 130])).toBe(130);
+    expect(refColumnWidth([900])).toBe(REF_MAX);
+    expect(refColumnWidth([900], 160)).toBe(160);
   });
 });

@@ -4,7 +4,7 @@
 //   error-connect · nohosts · merge · detached · empty · binary · huge
 //   closed · push-error · branch · search · discard · loading · wide
 //   menu · about · bigdiff · connect (add &update to show the update card)
-// Add "&dark" or "&light" to force a theme.
+// Add "&dark" or "&light" to force a theme, "&photos" to show the sample profile photos.
 import { isTauri } from "./bridge";
 
 export interface Demo {
