@@ -28,7 +28,7 @@ cargo run -p strata-server --example drive -- \
   open:/home/dev/fixtures/signed log:0:10 detail@1 worktrees flow
 ```
 
-(From Git Bash, set `MSYS_NO_PATHCONV=1` so `/home/...` is not rewritten to a Windows path.)
+(From Git Bash, set `MSYS_NO_PATHCONV=1` so `/home/...` is not rewritten to a Windows path.) <!-- release-scan-allow -->
 
 ## The fixtures
 
@@ -145,7 +145,7 @@ reachable from outside this PC.
 
 - **OTP login:** user `otp` on `localhost:2222`. Log in with your SSH key, then a
   TOTP code (`AuthenticationMethods publickey,keyboard-interactive`, Google
-  Authenticator PAM). The TOTP secret is in `/home/otp/.google_authenticator`
+  Authenticator PAM). The TOTP secret is in `/home/otp/.google_authenticator` <!-- release-scan-allow -->
   inside WSL; `oathtool --totp -b <secret>` prints the current code. Other users
   are unaffected (`nullok`, keyboard-interactive is enabled only for `otp`).
 - **Linux client tests:** WSL root's key (`/root/.ssh/id_ed25519`) is authorized for
