@@ -168,7 +168,8 @@ pub fn remove(
     let mut c = git::cmd(root);
     c.args(["worktree", "remove"]);
     if force {
-        c.arg("--force");
+        // A locked worktree needs the flag twice; the user asked to force.
+        c.args(["--force", "--force"]);
     }
     c.arg(&target);
     let out = git::run_ok(&mut c, "worktree remove")?;
