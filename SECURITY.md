@@ -32,4 +32,4 @@ These are promises. A change that breaks one of them is a security bug.
 - Everything that comes from the server (commit messages, file names, branch names, diffs, git output) is treated as untrusted and rendered as text, never as HTML.
 - The web view runs under a strict Content Security Policy: no remote scripts, no inline scripts, no frames. Tauri capabilities are limited to what the app uses.
 - Release updates are signed with minisign, and the app verifies the signature before installing an update. Signing keys are kept outside the repository and are used only by the release process.
-- Strata has no account, no telemetry and no analytics. Apart from your SSH connections, the only network request it makes is the update check against GitHub Releases.
+- Strata has no account, no telemetry and no analytics. Apart from your SSH connections, the only network request it makes by default is the update check against GitHub Releases. If you turn on profile photos (off by default), it also loads avatars from gravatar.com, which sends an MD5 hash of each visible commit author's email to Gravatar.

@@ -39,7 +39,7 @@ Old versions can also be removed one by one from `~/.strata/bin/`. If Strata con
 
 Yes. The server binary makes no network connections of its own and opens no ports. Everything travels over the SSH connection from your PC. Only Fetch, Pull and Push contact a remote, and only when you click them: they run the server's own `git`, with the same remotes and credentials a terminal would use.
 
-Your PC also needs no internet access to work with servers. The only request Strata makes from your PC, apart from SSH, is the update check against GitHub.
+Your PC also needs no internet access to work with servers. By default the only request Strata makes from your PC, apart from SSH, is the update check against GitHub. Profile photos from Gravatar are off by default; turning them on adds requests to gravatar.com.
 
 ### My company does not allow uploading programs to servers
 

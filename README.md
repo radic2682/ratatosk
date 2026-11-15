@@ -149,7 +149,7 @@ Releases are built on a Windows PC and uploaded with the GitHub CLI. The release
 
 ## Security and privacy
 
-Strata has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
+Strata has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. Profile photos from Gravatar are off by default. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
