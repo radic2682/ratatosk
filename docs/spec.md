@@ -43,10 +43,19 @@ scripts/          build helpers (server musl build runs inside WSL)
   if [ -x "$B" ]; then echo STRATA_READY; exec "$B" serve; fi
   echo "STRATA_NEED $(uname -s) $(uname -m)"
   IFS= read -r SIZE; IFS= read -r SUM
+  M=$(umask); umask 077
   mkdir -p "$D" && head -c "$SIZE" > "$B.tmp" || exit 90
-  if command -v sha256sum >/dev/null; then echo "$SUM  $B.tmp" | sha256sum -c --status || exit 91; fi
+  if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum "$B.tmp")
+  elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 "$B.tmp")
+  elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r "$B.tmp")
+  elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum "$B.tmp")
+  else rm -f "$B.tmp"; exit 92; fi
+  if [ "${H%% *}" != "$SUM" ]; then rm -f "$B.tmp"; exit 91; fi
+  umask "$M"
   chmod 755 "$B.tmp" && mv "$B.tmp" "$B" && echo STRATA_READY && exec "$B" serve
   ```
+  Exit codes: 90 write failed, 91 checksum mismatch, 92 no checksum tool. The binary is
+  never installed unverified.
   The app reads stdout lines until `STRATA_READY`; on `STRATA_NEED <os> <arch>` it
   writes `<size>\n<sha256hex>\n<bytes>` from its bundled binaries
   (`resources/server/<arch>/strata`). After READY, stdout carries frames.
@@ -68,8 +77,12 @@ Commands (`invoke`):
 | `list_hosts` | – | `HostEntry[]` = `{ alias, hostname?, user?, port?, proxyJump? }` |
 | `connect` | `{ target: string }` (alias or user@host:port) | `{ sessionId: string, hello: ServerMsg(hello) }` |
 | `disconnect` | `{ sessionId }` | – |
-| `rpc` | `{ sessionId, req: Request }` | `Response` (rejects with `RpcError` JSON) |
-| `cancel` | `{ sessionId, requestId }` | – |
+| `rpc` | `{ sessionId, req: Request, clientId?: string }` | `Response` (rejects with `RpcError` JSON; code `disconnected` when the session is gone) |
+| `cancel` | `{ sessionId, clientId }` (or `requestId`) | – |
+| `set_language` | `{ lang: "ko" | "en" | null }` | – |
+| `diagnostics` | – | `string`: versions, ssh, sessions, scrubbed log tail |
+| `check_update` | – | `{ available, version?, notes? }` |
+| `install_update` | – | – (relaunches) |
 | `answer_prompt` | `{ promptId, answer: string \| null }` (null = cancel) | – |
 | `window_control` | `{ action: "minimize" \| "toggleMaximize" \| "close" }` | – |
 
@@ -81,9 +94,15 @@ Events (`listen`):
 | event | payload |
 |---|---|
 | `strata://repo-event` | `{ sessionId, event: Event }` |
-| `strata://progress` | `{ sessionId, requestId, line }` |
+| `strata://progress` | `{ sessionId, requestId, clientId?, line }` |
 | `strata://prompt` | `{ promptId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
+| `strata://prompt-closed` | `{ promptId }` |
+| `strata://update-progress` | `{ downloaded, total?, done }` |
 | `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` |
+
+Connect rejections and `closed` details are strings shaped "headline
+
+details": the UI shows the headline and puts the rest under 자세히.
 
 ## UI (v1)
 
