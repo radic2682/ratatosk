@@ -237,7 +237,7 @@ pub fn loop_definitions() -> String {
 /// (`<length>\n<script>`, see [`loop_payload`]) and runs it. The script is
 /// the app's own, sent over the session like the agent binary is; keeping it
 /// off the command line keeps that short (Windows caps it at 32K).
-const LOAD: &str = r#"IFS= read -r S_n || exit 0; case $S_n in ""|*[!0-9]*) exit 95;; esac; eval "$(head -c "$S_n")""#;
+const LOAD: &str = r#"IFS= read -r S_n || exit 0; expr "x$S_n" : "x[0-9][0-9]*$" >/dev/null || exit 95; eval "$(head -c "$S_n")""#;
 
 /// Remote command for agentless mode: announce, then load and run the loop.
 pub fn loop_command() -> String {

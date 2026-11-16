@@ -282,7 +282,7 @@ pub fn bootstrap_command(version: &str, expected: &[(&str, String)]) -> String {
         LEGACY_CLEANUP.into(),
         "head -c \"$SIZE\" > \"$T\" || { rm -f \"$T\"; exit 90; }".into(),
         "h \"$T\"; if [ -z \"$H\" ]; then rm -f \"$T\"; exit 92; fi".into(),
-        "if [ \"$H\" != \"$SUM\" ]; then rm -f \"$T\"; exit 91; fi".into(),
+        "[ \"$H\" = \"$SUM\" ] || { rm -f \"$T\"; exit 91; }".into(),
         "umask \"$M\"".into(),
         "chmod 755 \"$T\" && mv -f \"$T\" \"$B\" && echo RATATOSK_READY && exec \"$B\" serve".into(),
     ]
@@ -295,13 +295,15 @@ pub fn bootstrap_command(version: &str, expected: &[(&str, String)]) -> String {
 /// (not a link) containing a `strata` file and at most `strata.tmp.*` leftovers. Then
 /// `~/.strata` goes too if it ends up empty. Nothing else under `~/.strata` is touched.
 pub const LEGACY_CLEANUP: &str = concat!(
-    "O=\"$HOME/.strata/bin\"; if [ -d \"$O\" ] && [ ! -L \"$O\" ]; then K=1; ",
-    "for v in \"$O\"/* \"$O\"/.[!.]*; do [ -e \"$v\" ] || [ -L \"$v\" ] || continue; ",
-    "if [ -d \"$v\" ] && [ ! -L \"$v\" ] && [ -f \"$v/strata\" ]; then ",
-    "for f in \"$v\"/* \"$v\"/.[!.]*; do [ -e \"$f\" ] || [ -L \"$f\" ] || continue; ",
-    "case ${f##*/} in strata|strata.tmp.*) { [ -f \"$f\" ] && [ ! -L \"$f\" ]; } || K=0 ;; *) K=0 ;; esac; done; ",
+    "O=\"$HOME/.strata/bin\"; if [ -d \"$O\" ]; then [ -L \"$O\" ] || { K=1; ",
+    "for v in \"$O\"/* \"$O\"/.*; do case ${v##*/} in .|..) continue ;; esac; ",
+    "[ -e \"$v\" ] || [ -L \"$v\" ] || continue; ",
+    "if [ -L \"$v\" ]; then K=0; elif [ -d \"$v\" ] && [ -f \"$v/strata\" ]; then ",
+    "for f in \"$v\"/* \"$v\"/.*; do case ${f##*/} in .|..) continue ;; esac; ",
+    "[ -e \"$f\" ] || [ -L \"$f\" ] || continue; ",
+    "case ${f##*/} in strata|strata.tmp.*) if [ -L \"$f\" ]; then K=0; elif [ -f \"$f\" ]; then :; else K=0; fi ;; *) K=0 ;; esac; done; ",
     "else K=0; fi; done; ",
-    "if [ \"$K\" = 1 ]; then rm -rf \"$O\"; rmdir \"$HOME/.strata\" 2>/dev/null; fi; fi"
+    "if [ \"$K\" = 1 ]; then rm -rf \"$O\"; rmdir \"$HOME/.strata\" 2>/dev/null; fi; }; fi"
 );
 
 /// Normalizes `uname -m` to our resource directory names. Only 64-bit userlands map:
@@ -2049,6 +2051,26 @@ mod tests {
         assert!(matches!(lock(&child).try_wait(), Ok(Some(_))));
         // The lock is free afterwards, so `kill`/`cancel` cannot hang on it.
         assert!(child.try_lock().is_ok());
+    }
+
+    /// csh and tcsh expand `!` (history) even inside single quotes, so a `!` in
+    /// a remote command line fails there with "<word>: Event not found."
+    #[test]
+    fn remote_command_lines_have_no_bang() {
+        let sums = [("x86_64", "a".repeat(64)), ("aarch64", "b".repeat(64))];
+        let agent = bootstrap_command("1.2.3", &sums);
+        let auto = crate::agentless::auto_bootstrap_command(&agent).expect("auto bootstrap");
+        for (name, cmd) in [
+            ("agent", agent.as_str()),
+            ("auto", auto.as_str()),
+            ("agentless", &crate::agentless::loop_command()),
+            (
+                "terminal",
+                &crate::terminal::remote_command("~/a!b/c").unwrap(),
+            ),
+        ] {
+            assert!(!cmd.contains('!'), "{name} command has a '!': {cmd}");
+        }
     }
 
     #[test]

@@ -221,7 +221,7 @@ scripts/          build helpers (server musl build runs inside WSL)
   umask "$M"
   chmod 755 "$T" && mv -f "$T" "$B" && echo RATATOSK_READY && exec "$B" serve
   ```
-  (Sent as one line: `sh -c '...'`, statements joined with `; `, no single quotes inside.)
+  (Sent as one line: `sh -c '...'`, statements joined with `; `, no single quotes and no `!` inside: csh and tcsh expand `!` even within single quotes and stop with "Event not found"; a test checks every remote command line.)
   Exit codes: 90 write failed, 91 checksum mismatch, 92 no checksum tool. The binary is
   never installed unverified.
   An installed binary is reused only when its SHA-256 matches the bundled binary for the
