@@ -212,7 +212,7 @@ test.describe("export", () => {
     const path = await d.path();
     const text = (await import("node:fs")).readFileSync(path, "utf8");
     const json = JSON.parse(text);
-    expect(Object.keys(json).sort()).toEqual(["name", "repos", "ratatoskWorkspace"]);
+    expect(Object.keys(json).sort()).toEqual(["name", "ratatoskWorkspace", "repos"]);
     expect(json.ratatoskWorkspace).toBe(1);
     expect(json.name).toBe("결제 서비스");
     expect(json.repos).toEqual(THREE.repos);

@@ -16,7 +16,8 @@ cd app && npx tsc --noEmit -p . && npx tsc -p e2e && npm test && npm run build
 ```sh
 cd app
 rm -rf ~/AppData/Local/ms-playwright/__dirlock
-npx playwright install chromium chromium-headless-shell
+# The browser download stalled on 2026-11-16; the suite ran in Edge instead.
+export RATATOSK_E2E_CHANNEL=msedge
 npx playwright test --reporter=line
 npm run e2e:update-shots && npx playwright test visual.spec.ts   # review every baseline PNG
 ```

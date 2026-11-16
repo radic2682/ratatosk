@@ -35,10 +35,16 @@ export function perfMark(name: string, ms: number, detail: Record<string, unknow
   const at = performance.now();
   buf.push({ ...detail, name, ms: Math.round(ms * 100) / 100, at: Math.round(at) });
   if (buf.length > 500) buf.splice(0, buf.length - 500);
-  try {
-    performance.measure(`ratatosk:${name}`, { start: at - ms, duration: ms, detail });
-  } catch {
-    /* older engines: the buffer is enough */
+  // A measure can't start before time zero, and its detail must survive structured cloning
+  // (a draw's detail can hold values that don't); fall back to a bare measure.
+  const start = Math.max(0, at - ms);
+  for (const opts of [{ start, end: at, detail }, { start, end: at }]) {
+    try {
+      performance.measure(`ratatosk:${name}`, opts);
+      break;
+    } catch {
+      /* try the next shape; older engines: the buffer is enough */
+    }
   }
 }
 

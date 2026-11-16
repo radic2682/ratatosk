@@ -103,6 +103,10 @@ npx playwright test graph         # one file
 npx playwright test --ui          # watch and debug
 ```
 
+If the browser download stalls, run the suite in an installed Chromium-based browser instead:
+`RATATOSK_E2E_CHANNEL=msedge npm run e2e` (or `chrome`). The screenshot baselines in
+`e2e/__screenshots__/win32` were made with Microsoft Edge.
+
 - Every test opens `#demo=<preset>` (see `app/src/demo.ts`) with `window.__RATATOSK_E2E__` set, which makes the mock deterministic: no fake server changes on a timer, fixed delays, a request log at `window.__ratatoskMock.requests`, and controls such as `fireChange`, `drop`, `stall` and `addCommits`. `app/e2e/fixtures.ts` also fixes the clock and clears storage.
 - `app/e2e/interaction.spec.ts` runs the interaction rules from `scripts/dev/check-interaction.mjs` (cursors, labels on icon buttons, centred text) on every screen, in light and dark.
 - `app/e2e/visual.spec.ts` compares about a dozen key screens in both themes with baselines in `app/e2e/__screenshots__/<platform>/`. Baselines differ per OS, so a platform without them skips these tests. After an intended visual change, run `npm run e2e:update-shots`, then look at every changed PNG before committing it. Baselines show only the mock's made-up data.

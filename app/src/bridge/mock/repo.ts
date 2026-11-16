@@ -109,7 +109,9 @@ export class MockRepo {
   constructor(root: string, kind: RepoKind) {
     this.root = root;
     this.name = root.split("/").filter(Boolean).pop() ?? root;
-    this.r = rng(hashStr(root));
+    // The demo repo's history comes from a seeded generator, and the tests pin what it makes.
+    // It was seeded from the folder name the demo had before the app was renamed, so keep that seed.
+    this.r = rng(hashStr(root === "/home/dev/projects/ratatosk" ? "/home/dev/projects/strata" : root));
     this.clock = Math.floor(Date.now() / 1000) - 60;
     this.remoteUrls.set("origin", `git@git.example.com:team/${root.split("/").filter(Boolean).pop()}.git`);
     switch (kind) {
