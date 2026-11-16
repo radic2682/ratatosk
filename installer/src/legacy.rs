@@ -51,6 +51,19 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
+/// The command to run quietly: QuietUninstallString, or else an UninstallString that is an NSIS
+/// `uninstall.exe` (which [`plan`] runs with `/S`). Any other UninstallString would show a window.
+pub fn quiet_command(quiet: Option<String>, uninstall: Option<String>) -> Option<String> {
+    quiet.filter(|q| !q.trim().is_empty()).or_else(|| {
+        uninstall.filter(|u| {
+            split_command(u).is_some_and(|(p, _)| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("uninstall.exe"))
+            })
+        })
+    })
+}
+
 /// The old uninstaller from its QuietUninstallString. `None` when there is none, or when it
 /// lives in `new_dir` (Ratatosk installed over the old folder: running it would remove Ratatosk).
 pub fn plan(quiet: Option<&str>, new_dir: &Path) -> Option<LegacyUninstall> {
@@ -128,6 +141,34 @@ mod tests {
         .unwrap();
         assert!(!p.in_place);
         assert_eq!(p.args, vec!["--quiet"]);
+    }
+
+    #[test]
+    fn falls_back_to_an_nsis_uninstall_string() {
+        let s = |v: &str| Some(v.to_string());
+        // What Strata 0.2.0 actually registered: no QuietUninstallString.
+        let old = s(r#""C:\Apps\Strata\uninstall.exe""#);
+        assert_eq!(quiet_command(None, old.clone()), old);
+        assert_eq!(quiet_command(s("  "), old.clone()), old);
+        assert_eq!(
+            quiet_command(s(r#""C:\x\u.exe" /S"#), old),
+            s(r#""C:\x\u.exe" /S"#)
+        );
+        // Not an NSIS uninstaller: it would open a window, so nothing runs.
+        assert_eq!(
+            quiet_command(None, s(r#""C:\x\uninstall-ui.exe" --uninstall"#)),
+            None
+        );
+        assert_eq!(quiet_command(None, None), None);
+        let p = plan(
+            quiet_command(None, s(r#""C:\Apps\Strata\uninstall.exe""#)).as_deref(),
+            Path::new(r"C:\Apps\Ratatosk"),
+        )
+        .unwrap();
+        assert_eq!(
+            p.args,
+            vec!["/S".to_string(), r"_?=C:\Apps\Strata".to_string()]
+        );
     }
 
     #[test]

@@ -407,7 +407,11 @@ pub fn install(
 /// uninstaller keeps them when quiet, and the app copies them on its first start). A failure is
 /// logged and leaves the old install registered, so it can still be removed from "Installed apps".
 pub fn remove_legacy_install(new_dir: &Path, log: &Log) {
-    let quiet = win::hkcu_string(legacy::LEGACY_UNINSTALL_KEY, "QuietUninstallString");
+    // Strata 0.1/0.2 registered only UninstallString (its NSIS uninstall.exe); plan() adds /S.
+    let quiet = legacy::quiet_command(
+        win::hkcu_string(legacy::LEGACY_UNINSTALL_KEY, "QuietUninstallString"),
+        win::hkcu_string(legacy::LEGACY_UNINSTALL_KEY, "UninstallString"),
+    );
     let product_key = win::hkcu_string(legacy::LEGACY_PRODUCT_KEY, "");
     let Some(plan) = legacy::plan(quiet.as_deref(), new_dir) else {
         if quiet.is_some() {
