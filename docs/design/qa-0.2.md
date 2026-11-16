@@ -12,7 +12,7 @@ Server: git version 2.43.0; target `dev@localhost:2222`; Forgejo up.
 | Scenario | Result | Time | Checked on the server |
 |---|---|---|---|
 | Free-form user@host:port opens the picker at the home folder (`connect.freeform`) | Pass | 1.2 s | picker lists the server's home folder |
-| Key + one-time code (keyboard-interactive) through the OTP dialog (`connect.otp`) | Pass | 1.6 s | the dialog is the OTP question; an OTP question was asked; the picker opened in /home/otp |
+| Key + one-time code (keyboard-interactive) through the OTP dialog (`connect.otp`) | Pass | 1.6 s | the dialog is the OTP question; an OTP question was asked; the picker opened in the otp account's home folder |
 | Cancel while connecting to an unroutable address (`connect.cancel`) | Pass | 0.7 s | no error after a cancel |
 | Unknown host name: short message, ssh output under 자세히 (`connect.badhost`) | Pass | 0.7 s | an error is shown; the headline names the problem; details carry ssh's own words |
 | Server process killed: offline banner, 다시 연결 restores the repo (`connect.reconnect`) | Pass | 2.5 s | exactly one new ratatosk serve for this tab; the changes list is back |

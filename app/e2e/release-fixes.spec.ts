@@ -184,6 +184,32 @@ test.describe("first-run tour leaves the title bar alone", () => {
     await page.locator(".titlebar .tab-plus").click();
     await expect(page.locator(".titlebar [role=tab]")).not.toHaveCount(0);
   });
+
+  test("the ring around a title-bar button stays inside the window", async ({ page }) => {
+    await open(page, "tour-connect", { noTour: false, waitFor: "connect" });
+    await expect(page.locator(".tour-card")).toBeVisible({ timeout: 10_000 });
+    // Step 2 points at the settings button, which touches the window's top edge.
+    await page.locator(".tour-card .btn.primary").click();
+    await expect(page.locator(".tour-count")).toHaveText("2 / 2");
+    // Measured once the hole has slid there: it surrounds the button and its top stays at 2px
+    // or more, so the 1.5px ring drawn outside it is not cut off by the window edge.
+    const fit = () =>
+      page.evaluate(async () => {
+        const hole = document.querySelector(".tour-hole")!;
+        const first = hole.getBoundingClientRect();
+        // Settled: no movement over longer than the 180ms slide.
+        await new Promise((r) => setTimeout(r, 250));
+        const h = hole.getBoundingClientRect();
+        const b = document.querySelector('.titlebar button[aria-label="설정과 정보"]')!.getBoundingClientRect();
+        const still = first.left === h.left && first.top === h.top && first.width === h.width && first.height === h.height;
+        return { around: still && h.left <= b.left && h.right >= b.right && h.bottom >= b.bottom, top: Math.round(h.top), buttonTop: Math.round(b.top) };
+      });
+    await expect.poll(async () => (await fit()).around, { timeout: 3000 }).toBe(true);
+    const f = await fit();
+    // Unclamped, the 6px margin would put the hole above the window top.
+    expect(f.buttonTop - 6).toBeLessThan(2);
+    expect(f.top).toBeGreaterThanOrEqual(2);
+  });
 });
 
 test.describe("toolbar at every zoom and width", () => {

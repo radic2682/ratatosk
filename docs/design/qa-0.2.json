@@ -56,7 +56,7 @@
         },
         {
           "ok": true,
-          "what": "the picker opened in /home/otp",
+          "what": "the picker opened in the otp account's home folder",
           "detail": "/ home otp"
         }
       ],

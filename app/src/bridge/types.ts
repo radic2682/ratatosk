@@ -100,6 +100,8 @@ export interface Bridge {
   cancel(sessionId: string, clientId: string): Promise<void>;
   answerPrompt(promptId: string, answer: string | null): Promise<void>;
   windowControl(action: WindowAction): Promise<void>;
+  /** Calls back with the window's maximized state now and whenever it changes. */
+  onMaximizedChange(cb: (maximized: boolean) => void): Unlisten;
   platform(): Promise<PlatformInfo>;
   /** Language for backend messages; null follows the OS. */
   setLanguage(lang: "ko" | "en" | null): Promise<void>;

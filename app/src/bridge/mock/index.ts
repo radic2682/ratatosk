@@ -644,6 +644,11 @@ hint: its remote counterpart. Pull first, then push again.`);
       /* no window in the browser */
     },
 
+    onMaximizedChange(cb) {
+      cb(false);
+      return () => {};
+    },
+
     async checkUpdate() {
       await sleep(300);
       return location.hash.includes("update")

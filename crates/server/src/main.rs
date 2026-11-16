@@ -156,10 +156,22 @@ fn watch_idle(timeout: Duration, start: Instant, last: Arc<AtomicU64>, procs: gi
                 procs.kill_all();
                 std::process::exit(0);
             }
-            std::thread::sleep((timeout - since).min(Duration::from_secs(1)));
+            let nap = (timeout - since).min(Duration::from_secs(1));
+            let before = Instant::now();
+            std::thread::sleep(nap);
+            // Slept far longer than asked: the whole process was stopped
+            // (SIGSTOP, a paused VM). The app's pings from that time are still
+            // unread in stdin, so let the reader catch up before judging.
+            if before.elapsed() > nap + SUSPEND_GAP {
+                std::thread::sleep(SUSPEND_GAP);
+            }
         })
         .expect("spawn idle watch");
 }
+
+/// How much longer than planned the idle watch may sleep before it assumes
+/// the process was suspended, and how long it then waits for the reader.
+const SUSPEND_GAP: Duration = Duration::from_secs(2);
 
 fn serve() {
     let (tx, rx) = crossbeam_channel::unbounded::<ServerMsg>();

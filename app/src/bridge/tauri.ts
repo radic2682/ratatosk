@@ -44,6 +44,22 @@ export function createTauriBridge(): Bridge {
     cancel: (sessionId, clientId) => invoke<void>("cancel", { sessionId, clientId }),
     answerPrompt: (promptId, answer) => invoke<void>("answer_prompt", { promptId, answer }),
     windowControl: (action: WindowAction) => invoke<void>("window_control", { action }),
+    onMaximizedChange: (cb) => {
+      let stop: UnlistenFn | null = null;
+      let gone = false;
+      void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+        const win = getCurrentWindow();
+        const check = () => void win.isMaximized().then((m) => !gone && cb(m)).catch(() => {});
+        check();
+        const un = await win.onResized(check);
+        if (gone) un();
+        else stop = un;
+      });
+      return () => {
+        gone = true;
+        stop?.();
+      };
+    },
     platform: () => invoke<PlatformInfo>("platform"),
     setLanguage: (lang) => invoke<void>("set_language", { lang }),
     setZoom: async (scale) => {

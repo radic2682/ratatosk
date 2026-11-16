@@ -155,7 +155,7 @@ function TourOverlay({ steps, onDone }: { steps: TourStep[]; onDone: (shown: str
     return () => removeEventListener("keydown", onKey, true);
   }, [go, finish]);
 
-  if (target) lastHole.current = holeRect(target);
+  if (target) lastHole.current = holeRect(target, view.w, view.h);
   const hole = lastHole.current;
   const place = placeCard(target, card, view.w, view.h, step.placement);
   const first = !steps.slice(0, i).some(present);

@@ -122,12 +122,22 @@ export const TOUR_HOLE_PAD = 6;
 export const TOUR_GAP = 14;
 const ARROW_EDGE = 18;
 
-/** Target rounded to whole pixels plus the margin. */
-export function holeRect(target: Rect): Rect {
-  const left = Math.round(target.left) - TOUR_HOLE_PAD;
-  const top = Math.round(target.top) - TOUR_HOLE_PAD;
-  const right = Math.round(target.left + target.width) + TOUR_HOLE_PAD;
-  const bottom = Math.round(target.top + target.height) + TOUR_HOLE_PAD;
+/** Hole to window edge, so the 1.5px ring drawn outside the hole stays on screen. */
+export const TOUR_HOLE_EDGE = 2;
+
+/** Target rounded to whole pixels plus the margin. With the window size, kept inside the window
+ *  (a title-bar button touches the top edge, and its ring would be cut off). */
+export function holeRect(target: Rect, vw?: number, vh?: number): Rect {
+  let left = Math.round(target.left) - TOUR_HOLE_PAD;
+  let top = Math.round(target.top) - TOUR_HOLE_PAD;
+  let right = Math.round(target.left + target.width) + TOUR_HOLE_PAD;
+  let bottom = Math.round(target.top + target.height) + TOUR_HOLE_PAD;
+  if (vw !== undefined && vh !== undefined) {
+    left = Math.max(left, TOUR_HOLE_EDGE);
+    top = Math.max(top, TOUR_HOLE_EDGE);
+    right = Math.min(right, vw - TOUR_HOLE_EDGE);
+    bottom = Math.min(bottom, vh - TOUR_HOLE_EDGE);
+  }
   return { left, top, width: right - left, height: bottom - top };
 }
 

@@ -1,4 +1,5 @@
-import { LayoutGrid, Minus, Plus, Square, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Copy, LayoutGrid, Minus, Plus, Square, X } from "lucide-react";
 import { bridge, type UpdateInfo } from "../bridge";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
@@ -23,14 +24,18 @@ export function tabTitle(tab: Tab): { name: string; host?: string } {
 /** Minimize / maximize / close. Also used by the crash screen. */
 export function WindowButtons() {
   // macOS draws its own traffic lights.
-  if (usePlatform().titleBar === "overlay") return null;
+  const overlay = usePlatform().titleBar === "overlay";
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => (overlay ? undefined : bridge.onMaximizedChange(setMaximized)), [overlay]);
+  if (overlay) return null;
+  const sizeLabel = maximized ? t("이전 크기로") : t("최대화");
   return (
     <div className="wc" data-tauri-drag-region="false">
       <button type="button" aria-label={t("최소화")} data-tip={t("최소화")} data-tip-pos="below" onClick={() => void bridge.windowControl("minimize").catch(() => {})}>
         <Minus size={15} />
       </button>
-      <button type="button" aria-label={t("최대화")} data-tip={t("최대화")} data-tip-pos="below" onClick={() => void bridge.windowControl("toggleMaximize").catch(() => {})}>
-        <Square size={12} />
+      <button type="button" aria-label={sizeLabel} data-tip={sizeLabel} data-tip-pos="below" onClick={() => void bridge.windowControl("toggleMaximize").catch(() => {})}>
+        {maximized ? <Copy size={12} /> : <Square size={12} />}
       </button>
       <button type="button" className="close" aria-label={t("닫기")} data-tip={t("닫기")} data-tip-pos="below" onClick={() => void bridge.windowControl("close").catch(() => {})}>
         <X size={16} />

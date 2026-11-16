@@ -25,6 +25,7 @@ import { t } from "../i18n";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { IconButton, Spinner, useDismiss } from "../ui/primitives";
 import { cx } from "../ui/util";
+import { undoReason } from "../core/undoReason";
 
 type Op = "fetch" | "pull" | "push";
 
@@ -186,8 +187,8 @@ export function Toolbar({
   const remotes = (refs?.remotes ?? []).flatMap((r) => r.branches).filter(match);
   const hasStash = (refs?.stashes.length ?? 0) > 0;
 
-  const undoTip = !undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undo.blocked }) : undo.label;
-  const redoTip = !redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: redo.blocked }) : redo.label;
+  const undoTip = !undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undoReason(undo.blocked) }) : undo.label;
+  const redoTip = !redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: undoReason(redo.blocked) }) : redo.label;
   const fetchTip = hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다");
   const pullTip = detached ? noBranchTip : !hasUpstream ? t("추적 브랜치가 없습니다") : `${behind ? t("받을 커밋 {n}개를 받아 합치기", { n: behind }) : t("받아서 합치기")} · ${pullModeLabel}`;
   const pushTip = detached ? noBranchTip : !hasRemote ? t("원격이 없습니다") : ahead ? t("올릴 커밋 {n}개 올리기", { n: ahead }) : t("원격에 올리기");

@@ -12,7 +12,7 @@
 <p align="center"><sub>이전 이름 Strata</sub></p>
 
 <p align="center">
-  <img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2563eb">
+  <img alt="Version 0.2.1" src="https://img.shields.io/badge/version-0.2.1-2563eb">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24c8db">
   <img alt="Platform: Windows" src="https://img.shields.io/badge/platform-Windows-0078d4">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-16a34a">

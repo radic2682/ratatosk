@@ -63,6 +63,17 @@ describe("bodyParts", () => {
   });
 });
 
+describe("holeRect", () => {
+  it("pads the target", () => {
+    expect(holeRect({ left: 100, top: 100, width: 40, height: 20 })).toEqual({ left: 94, top: 94, width: 52, height: 32 });
+  });
+
+  it("keeps the ring inside the window for a target on its edge", () => {
+    // A title-bar button flush with the top and right edges of a 1440×900 window.
+    expect(holeRect({ left: 1400, top: 0, width: 40, height: 36 }, 1440, 900)).toEqual({ left: 1394, top: 2, width: 44, height: 40 });
+  });
+});
+
 describe("placeCard", () => {
   const card = { width: 320, height: 160 };
   const vw = 1600;

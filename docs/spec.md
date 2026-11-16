@@ -26,7 +26,8 @@ scripts/          build helpers (server musl build runs inside WSL)
   `uname -m`. Talks only over stdin/stdout with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF, and
   when no client frame arrived for 60 s (the app pings every 10 s; a dropped network would
   otherwise keep it, and any git it runs, alive until TCP keepalive; `RATATOSK_IDLE_TIMEOUT`
-  seconds overrides, `0` = never). Either way running git children get SIGTERM first, so they
+  seconds overrides, `0` = never). A server that was itself stopped (SIGSTOP, a paused VM) reads
+  the frames that queued up meanwhile before it judges. Either way running git children get SIGTERM first, so they
   drop their lock files.
 - Process shows as `ratatosk serve`. Installed at `~/.ratatosk/bin/<version>/ratatosk`.
 - Reads (graph/log, refs, commit detail, search) with `gix`, kept in memory: commits in

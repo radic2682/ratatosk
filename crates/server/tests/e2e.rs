@@ -429,6 +429,32 @@ fn silent_client_times_out() {
     assert!(c.stdin.is_some(), "stdin stayed open");
 }
 
+#[cfg(unix)]
+#[test]
+fn stopped_server_keeps_a_live_client() {
+    // A server stopped longer than its idle timeout (SIGSTOP, a paused VM)
+    // must read the pings that queued up meanwhile instead of exiting.
+    let env = Env::new();
+    let mut c = env.serve(&[("RATATOSK_IDLE_TIMEOUT", "1")]);
+    assert_eq!(c.ok(Request::Ping), Response::Pong);
+    let pid = c.child.id().to_string();
+    let signal = |sig: &str| {
+        let st = Command::new("kill").args([sig, &pid]).status().unwrap();
+        assert!(st.success(), "kill {sig}");
+    };
+    signal("-STOP");
+    let id = c.start(Request::Ping);
+    std::thread::sleep(Duration::from_millis(3500));
+    signal("-CONT");
+    assert_eq!(c.wait(id).unwrap(), Response::Pong);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(c.ok(Request::Ping), Response::Pong);
+    assert!(
+        c.child.try_wait().unwrap().is_none(),
+        "server exited after being resumed"
+    );
+}
+
 #[test]
 fn home_and_list_dir() {
     let env = Env::new();

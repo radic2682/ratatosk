@@ -37,7 +37,7 @@ export default [
       });
       c.check(asked >= 1, "an OTP question was asked");
       const listed = await c.ui.text({ sel: `${A} .crumbs` });
-      c.check(/otp/.test(listed), "the picker opened in /home/otp", listed); // release-scan-allow
+      c.check(/otp/.test(listed), "the picker opened in the otp account's home folder", listed);
     },
   },
   {
