@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="design/logo/ratatosk-icon-a-layers.png" width="96" alt="Ratatosk 로고">
+  <img src="design/logo/ratatosk-icon.png" width="96" alt="Ratatosk 로고">
 </p>
 
 <h1 align="center">Ratatosk</h1>

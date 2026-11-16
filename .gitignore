@@ -21,3 +21,6 @@ app/playwright-report/
 app/blob-report/
 docs/design/qa-0.2.json.tmp
 installer/gen/
+
+# Logo candidates (large renders, kept out of the repo)
+design/logo/candidates-*/
