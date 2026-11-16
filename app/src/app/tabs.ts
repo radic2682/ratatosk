@@ -15,6 +15,8 @@ export interface Tab {
   conn: ConnectionState | "idle";
   connDetail?: string | null;
   latencyMs?: number | null;
+  /** The server stopped answering pings (not yet a disconnect). */
+  stalled?: boolean;
   /** Last connect error, shown on the connect screen. */
   error?: string;
   /** Repo to open right after connecting (recent list / reconnect). */

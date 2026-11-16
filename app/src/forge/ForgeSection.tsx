@@ -118,7 +118,11 @@ export const ForgeSection = memo(function ForgeSection(p: {
                   onContextMenu={(e) => p.onMenu(e, pr)}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onMenu(ev, pr))) return;
-                    if (e.key === "Enter") p.onOpen(pr.number);
+                    if (e.key === "Enter") {
+                      // The detail moves focus to its close button: without this, the same Enter would click it.
+                      e.preventDefault();
+                      p.onOpen(pr.number);
+                    }
                   }}
                   data-tip={pr.title.length > 24 ? pr.title : undefined}
                 >

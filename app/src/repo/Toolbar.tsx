@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -6,6 +6,7 @@ import {
   ArrowUpFromLine,
   Check,
   ChevronDown,
+  Ellipsis,
   Cloud,
   GitBranch,
   GitBranchPlus,
@@ -21,7 +22,8 @@ import type { Branch, GraphRow, Refs } from "../protocol";
 import { laneVar } from "../core/graph";
 import { relTime } from "../core/time";
 import { t } from "../i18n";
-import { Spinner, useDismiss } from "../ui/primitives";
+import { useMenu, type MenuItem } from "../ui/Menu";
+import { IconButton, Spinner, useDismiss } from "../ui/primitives";
 import { cx } from "../ui/util";
 
 type Op = "fetch" | "pull" | "push";
@@ -60,7 +62,15 @@ function TB({
   busy,
   className,
   ...rest
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: React.ReactNode; label?: string; count?: number; tip: string; kbd?: string; showLabel?: boolean; busy?: boolean }) {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  icon: React.ReactNode;
+  label?: string;
+  count?: number;
+  tip: string;
+  kbd?: string;
+  showLabel?: boolean;
+  busy?: boolean;
+}) {
   return (
     <button type="button" className={cx("tb", (!label || !showLabel) && "icon", count ? "has-c" : "", className)} data-tip={tip} data-tip-kbd={kbd} aria-label={tip} {...rest}>
       {busy ? <Spinner size={15} /> : icon}
@@ -70,8 +80,17 @@ function TB({
   );
 }
 
+/**
+ * How much of the toolbar to keep, from everything (0) to the least (5). Each step drops the
+ * least needed part: 1 button labels, 2 the new-branch / stash / terminal group goes into the ⋯
+ * menu, 3 the search box shrinks to an icon, 4 undo and redo go into the menu and the branch
+ * picker may shrink more, 5 Fetch / Pull / Push go into the menu too and the conflict chip is
+ * left out (only a very narrow pane, e.g. 150 % zoom in a small window, gets this far).
+ * Starts from 0 whenever the width changes and steps up until the content fits, before paint.
+ */
+const MAX_TIER = 5;
+
 export function Toolbar({
-  width,
   refs,
   headBranch,
   headSha,
@@ -98,7 +117,6 @@ export function Toolbar({
   search,
   chip,
 }: {
-  width: number;
   refs: Refs | null;
   headBranch: string | null;
   headSha: string | null;
@@ -124,7 +142,8 @@ export function Toolbar({
   onTerminal: () => void;
   undo: UndoButton;
   redo: UndoButton;
-  search: React.ReactNode;
+  /** The search box; `icon` asks for the one-button form when there is no room. */
+  search: (icon: boolean) => React.ReactNode;
   /** Warning chip before the search box (early conflict warning). */
   chip?: React.ReactNode;
 }) {
@@ -137,7 +156,28 @@ export function Toolbar({
     if (open) setFilter("");
   }, [open]);
 
-  const compact = width < 700;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [tier, setTier] = useState(0);
+  const [boxW, setBoxW] = useState(0);
+  const moreMenu = useMenu();
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setBoxW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // New width or branch name: try the full toolbar again.
+  useLayoutEffect(() => setTier(0), [boxW, headBranch]);
+  // Still too wide: take the next step.
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (el && tier < MAX_TIER && el.scrollWidth > el.clientWidth) setTier(tier + 1);
+  });
+  const compact = tier >= 1;
+  const folded = tier >= 2;
+  const foldUndo = tier >= 4;
+  const foldSync = tier >= 5;
   const detached = !headBranch;
   const busy = busyOp !== null;
   const noBranchTip = t("분리된 HEAD에서는 쓸 수 없습니다");
@@ -146,9 +186,91 @@ export function Toolbar({
   const remotes = (refs?.remotes ?? []).flatMap((r) => r.branches).filter(match);
   const hasStash = (refs?.stashes.length ?? 0) > 0;
 
+  const undoTip = !undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undo.blocked }) : undo.label;
+  const redoTip = !redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: redo.blocked }) : redo.label;
+  const fetchTip = hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다");
+  const pullTip = detached ? noBranchTip : !hasUpstream ? t("추적 브랜치가 없습니다") : `${behind ? t("받을 커밋 {n}개를 받아 합치기", { n: behind }) : t("받아서 합치기")} · ${pullModeLabel}`;
+  const pushTip = detached ? noBranchTip : !hasRemote ? t("원격이 없습니다") : ahead ? t("올릴 커밋 {n}개 올리기", { n: ahead }) : t("원격에 올리기");
+  // What the ⋯ button holds when the toolbar is narrow: the parts that did not fit, in toolbar order.
+  const moreItems: MenuItem[] = [
+    ...(foldUndo
+      ? ([
+          {
+            label: undoTip,
+            icon: <Undo2 size={14} />,
+            kbd: "Ctrl Z",
+            disabled: offline || !!busy || !undo.label || !!undo.blocked,
+            onSelect: undo.onClick,
+          },
+          {
+            label: redoTip,
+            icon: <Redo2 size={14} />,
+            kbd: "Ctrl Shift Z",
+            disabled: offline || !!busy || !redo.label || !!redo.blocked,
+            onSelect: redo.onClick,
+          },
+          { kind: "sep" },
+        ] as MenuItem[])
+      : []),
+    ...(foldSync
+      ? ([
+          {
+            label: "Fetch",
+            icon: <RefreshCw size={14} />,
+            tip: fetchTip,
+            disabled: offline || busy || !hasRemote,
+            onSelect: () => onOp("fetch"),
+          },
+          {
+            label: "Pull",
+            icon: <ArrowDownToLine size={14} />,
+            tip: pullTip,
+            disabled: offline || busy || detached || !hasUpstream,
+            onSelect: () => onOp("pull"),
+          },
+          {
+            label: "Push",
+            icon: <ArrowUpFromLine size={14} />,
+            tip: pushTip,
+            disabled: offline || busy || detached || !hasRemote,
+            onSelect: () => onOp("push"),
+          },
+          { kind: "sep" },
+        ] as MenuItem[])
+      : []),
+    {
+      label: t("새 브랜치"),
+      icon: <GitBranchPlus size={14} />,
+      disabled: offline || !headSha,
+      onSelect: onNewBranch,
+    },
+    {
+      label: t("Stash"),
+      icon: <Archive size={14} />,
+      disabled: offline || !canStash,
+      tip: canStash ? undefined : t("치워 둘 변경이 없습니다"),
+      onSelect: onStash,
+    },
+    {
+      label: t("Pop"),
+      icon: <ArchiveRestore size={14} />,
+      disabled: offline || !hasStash,
+      tip: hasStash ? undefined : t("Stash가 없습니다"),
+      onSelect: onPop,
+    },
+    { kind: "sep" },
+    {
+      label: t("터미널"),
+      icon: <SquareTerminal size={14} />,
+      kbd: "Ctrl `",
+      checked: termOpen,
+      onSelect: onTerminal,
+    },
+  ];
+
   return (
-    <div className="toolbar">
-      <div className="pick-wrap" ref={menuRef}>
+    <div className="toolbar" ref={rootRef}>
+      <div className={cx("pick-wrap", foldUndo && "narrow")} ref={menuRef}>
         <button
           type="button"
           className={cx("pick", detached && "detached")}
@@ -216,68 +338,93 @@ export function Toolbar({
         )}
       </div>
 
-      <div className="grpb">
-        <SoftTB
-          icon={<Undo2 size={15} />}
-          kbd="Ctrl Z"
-          unavailable={offline || !!busy || !undo.label || !!undo.blocked}
-          tip={!undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undo.blocked }) : undo.label}
-          onClick={undo.onClick}
-        />
-        <SoftTB
-          icon={<Redo2 size={15} />}
-          kbd="Ctrl Shift Z"
-          unavailable={offline || !!busy || !redo.label || !!redo.blocked}
-          tip={!redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: redo.blocked }) : redo.label}
-          onClick={redo.onClick}
-        />
-      </div>
+      {!foldUndo && (
+        <div className="grpb">
+          <SoftTB icon={<Undo2 size={15} />} kbd="Ctrl Z" unavailable={offline || !!busy || !undo.label || !!undo.blocked} tip={undoTip} onClick={undo.onClick} />
+          <SoftTB icon={<Redo2 size={15} />} kbd="Ctrl Shift Z" unavailable={offline || !!busy || !redo.label || !!redo.blocked} tip={redoTip} onClick={redo.onClick} />
+        </div>
+      )}
 
-      <div className="grpb" data-tour="sync">
-        <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={hasRemote ? t("원격의 새 커밋 받아 오기") : t("원격이 없습니다")} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />
-        <button type="button" className="tb split" aria-label={t("Fetch 옵션")} data-tip={t("Fetch 옵션")} aria-haspopup="menu" disabled={offline || busy || !hasRemote} onClick={(e) => onFetchMenu(e.currentTarget)}>
-          <ChevronDown size={12} />
-        </button>
-        <span className="vsep" />
-        <TB
-          icon={<ArrowDownToLine size={15} />}
-          label="Pull"
-          showLabel={!compact}
-          count={behind}
-          tip={detached ? noBranchTip : !hasUpstream ? t("추적 브랜치가 없습니다") : `${behind ? t("받을 커밋 {n}개를 받아 합치기", { n: behind }) : t("받아서 합치기")} · ${pullModeLabel}`}
-          busy={busyOp === "pull"}
-          disabled={offline || busy || detached || !hasUpstream}
-          onClick={() => onOp("pull")}
-        />
-        <button type="button" className="tb split" aria-label={t("Pull 방식")} data-tip={t("Pull 방식")} aria-haspopup="menu" disabled={offline || busy || detached || !hasUpstream} onClick={(e) => onPullMenu(e.currentTarget)}>
-          <ChevronDown size={12} />
-        </button>
-        <span className="vsep" />
-        <TB
-          icon={<ArrowUpFromLine size={15} />}
-          label="Push"
-          showLabel={!compact}
-          count={ahead}
-          tip={detached ? noBranchTip : !hasRemote ? t("원격이 없습니다") : ahead ? t("올릴 커밋 {n}개 올리기", { n: ahead }) : t("원격에 올리기")}
-          busy={busyOp === "push"}
-          disabled={offline || busy || detached || !hasRemote}
-          onClick={() => onOp("push")}
-        />
-        <button type="button" className="tb split" aria-label={t("Push 옵션")} data-tip={t("Push 옵션")} aria-haspopup="menu" disabled={offline || busy || detached || !hasRemote} onClick={(e) => onPushMenu(e.currentTarget)}>
-          <ChevronDown size={12} />
-        </button>
-      </div>
+      {!foldSync && (
+        <div className="grpb" data-tour="sync">
+          <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={fetchTip} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />
+          <button
+            type="button"
+            className="tb split"
+            aria-label={t("Fetch 옵션")}
+            data-tip={t("Fetch 옵션")}
+            aria-haspopup="menu"
+            disabled={offline || busy || !hasRemote}
+            onClick={(e) => onFetchMenu(e.currentTarget)}
+          >
+            <ChevronDown size={12} />
+          </button>
+          <span className="vsep" />
+          <TB
+            icon={<ArrowDownToLine size={15} />}
+            label="Pull"
+            showLabel={!compact}
+            count={behind}
+            tip={pullTip}
+            busy={busyOp === "pull"}
+            disabled={offline || busy || detached || !hasUpstream}
+            onClick={() => onOp("pull")}
+          />
+          <button
+            type="button"
+            className="tb split"
+            aria-label={t("Pull 방식")}
+            data-tip={t("Pull 방식")}
+            aria-haspopup="menu"
+            disabled={offline || busy || detached || !hasUpstream}
+            onClick={(e) => onPullMenu(e.currentTarget)}
+          >
+            <ChevronDown size={12} />
+          </button>
+          <span className="vsep" />
+          <TB
+            icon={<ArrowUpFromLine size={15} />}
+            label="Push"
+            showLabel={!compact}
+            count={ahead}
+            tip={pushTip}
+            busy={busyOp === "push"}
+            disabled={offline || busy || detached || !hasRemote}
+            onClick={() => onOp("push")}
+          />
+          <button
+            type="button"
+            className="tb split"
+            aria-label={t("Push 옵션")}
+            data-tip={t("Push 옵션")}
+            aria-haspopup="menu"
+            disabled={offline || busy || detached || !hasRemote}
+            onClick={(e) => onPushMenu(e.currentTarget)}
+          >
+            <ChevronDown size={12} />
+          </button>
+        </div>
+      )}
 
-      <div className="grpb">
-        <TB icon={<GitBranchPlus size={15} />} tip={t("새 브랜치")} disabled={offline || !headSha} onClick={onNewBranch} />
-        <TB icon={<Archive size={15} />} tip={canStash ? t("Stash: 작업 중인 변경을 치워 두기") : t("치워 둘 변경이 없습니다")} disabled={offline || !canStash} onClick={onStash} />
-        <TB icon={<ArchiveRestore size={15} />} tip={hasStash ? t("Pop: 마지막 Stash 되살리기") : t("Stash가 없습니다")} disabled={offline || !hasStash} onClick={onPop} />
-        <TB icon={<SquareTerminal size={15} />} tip={termOpen ? t("터미널 숨기기") : t("터미널")} kbd="Ctrl `" aria-pressed={termOpen} className={termOpen ? "on" : undefined} onClick={onTerminal} />
-      </div>
+      {folded ? (
+        <div className="grpb">
+          <IconButton tip={t("더 보기")} aria-haspopup="menu" aria-expanded={moreMenu.isOpen} active={moreMenu.isOpen} onClick={(e) => moreMenu.openAt(e.currentTarget, moreItems)}>
+            <Ellipsis size={15} />
+          </IconButton>
+        </div>
+      ) : (
+        <div className="grpb">
+          <TB icon={<GitBranchPlus size={15} />} tip={t("새 브랜치")} disabled={offline || !headSha} onClick={onNewBranch} />
+          <TB icon={<Archive size={15} />} tip={canStash ? t("Stash: 작업 중인 변경을 치워 두기") : t("치워 둘 변경이 없습니다")} disabled={offline || !canStash} onClick={onStash} />
+          <TB icon={<ArchiveRestore size={15} />} tip={hasStash ? t("Pop: 마지막 Stash 되살리기") : t("Stash가 없습니다")} disabled={offline || !hasStash} onClick={onPop} />
+          <TB icon={<SquareTerminal size={15} />} tip={termOpen ? t("터미널 숨기기") : t("터미널")} kbd="Ctrl `" aria-pressed={termOpen} className={termOpen ? "on" : undefined} onClick={onTerminal} />
+        </div>
+      )}
 
       <span className="flex1" />
-      {chip}
-      {search}
+      {!foldSync && chip}
+      {search(tier >= 3)}
+      {moreMenu.node}
     </div>
   );
 }
@@ -292,6 +439,8 @@ export const SearchBox = forwardRef<
   SearchHandle,
   {
     compact: boolean;
+    /** No room for the field: show a search button that opens it over the toolbar. */
+    iconOnly?: boolean;
     search: (q: string) => Promise<number[]>;
     get: (i: number) => GraphRow | undefined;
     ensure: (start: number, end: number) => void;
@@ -301,7 +450,7 @@ export const SearchBox = forwardRef<
     onJump: (row: number) => void;
     initialQuery?: string;
   }
->(function SearchBox({ compact, search, get, ensure, version, gen, onJump, initialQuery }, ref) {
+>(function SearchBox({ compact, iconOnly, search, get, ensure, version, gen, onJump, initialQuery }, ref) {
   const [q, setQ] = useState(initialQuery ?? "");
   const [open, setOpen] = useState(!!initialQuery);
   const [hits, setHits] = useState<number[] | null>(null);
@@ -310,14 +459,30 @@ export const SearchBox = forwardRef<
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
-  const close = useCallback(() => setOpen(false), []);
+  // Icon form: the field exists only while expanded.
+  const [expanded, setExpanded] = useState(!!initialQuery);
+  const shut = iconOnly && !expanded;
+  const close = useCallback(() => {
+    setOpen(false);
+    setExpanded(false);
+  }, []);
   useDismiss(open, wrapRef, close);
+  const wantFocus = useRef(false);
+  useEffect(() => {
+    if (!shut && wantFocus.current) {
+      wantFocus.current = false;
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  });
 
   useImperativeHandle(ref, () => ({
     focus: () => {
+      wantFocus.current = true;
+      setExpanded(true);
+      setOpen(true);
       inputRef.current?.focus();
       inputRef.current?.select();
-      setOpen(true);
     },
   }));
 
@@ -344,7 +509,7 @@ export const SearchBox = forwardRef<
     const row = hits?.[i];
     if (row === undefined) return;
     onJump(row);
-    setOpen(false);
+    close();
     inputRef.current?.blur();
   };
 
@@ -354,7 +519,7 @@ export const SearchBox = forwardRef<
     else if (e.key === "ArrowUp") setCur((c) => Math.max(0, c - 1));
     else if (e.key === "Enter") pick(cur);
     else if (e.key === "Escape") {
-      setOpen(false);
+      close();
       inputRef.current?.blur();
     } else return;
     e.preventDefault();
@@ -362,8 +527,26 @@ export const SearchBox = forwardRef<
 
   void version; // re-render when pages arrive
   const shown = (hits ?? []).slice(0, 30);
+  if (shut) {
+    return (
+      <div className="search-wrap icon" ref={wrapRef}>
+        <IconButton
+          tip={t("커밋 검색")}
+          kbd="Ctrl K"
+          active={!!q.trim()}
+          onClick={() => {
+            wantFocus.current = true;
+            setExpanded(true);
+            setOpen(true);
+          }}
+        >
+          <Search size={15} />
+        </IconButton>
+      </div>
+    );
+  }
   return (
-    <div className={cx("search-wrap", compact && "compact")} ref={wrapRef}>
+    <div className={cx("search-wrap", compact && "compact", iconOnly && "icon")} ref={wrapRef}>
       <div className="search" onClick={() => inputRef.current?.focus()}>
         <Search size={14} />
         <input
@@ -404,7 +587,17 @@ export const SearchBox = forwardRef<
                 {shown.map((r, i) => {
                   const row = get(r);
                   return (
-                    <button key={r} type="button" role="option" aria-selected={i === cur} className={cx("hit", i === cur && "on")} onMouseEnter={() => setCur(i)} onClick={() => pick(i)}>
+                    <button
+                      key={r}
+                      type="button"
+                      role="option"
+                      aria-selected={i === cur}
+                      className={cx("hit", i === cur && "on")}
+                      onMouseEnter={() => setCur(i)}
+                      onClick={() => pick(i)}
+                      aria-label={row ? undefined : t("불러오는 중")}
+                      aria-busy={row ? undefined : true}
+                    >
                       {row ? (
                         <>
                           <span className="hit-msg">{row.summary}</span>

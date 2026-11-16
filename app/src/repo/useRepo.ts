@@ -6,6 +6,9 @@ import type { GraphRow, Refs, RepoInfo, Request, RpcError, Status, UndoEntry } f
 import { errorHint } from "../core/changes";
 import { expandCompactPage } from "../core/graph";
 import { isDemo } from "../demo";
+import { pingMs, stallMs } from "../core/stall";
+import { coalesce, type Coalescer } from "../core/coalesce";
+import { perfMark } from "../core/perf";
 import { t } from "../i18n";
 
 export const PAGE = 200;
@@ -44,27 +47,23 @@ export interface Busy {
 const STREAMING = new Set<Request["type"]>(["fetch", "pull", "push", "merge", "rebase", "rebaseInteractive", "clone", "pushTag", "deleteRemoteBranch", "submoduleUpdate", "worktreeAdd", "flowFinish"]);
 const INDEX_ONLY = new Set<Request["type"]>(["stage", "unstage", "stageHunk", "stageLines", "discard", "discardHunk", "resolveConflict", "ignore", "writeFile"]);
 
-/** Wraps an async refresh so calls during a run collapse into one trailing run. */
-function useCoalesced(fn: () => Promise<void>): () => Promise<void> {
-  const st = useRef({ running: false, again: false, fn });
-  st.current.fn = fn;
-  return useCallback(async () => {
-    const s = st.current;
-    if (s.running) {
-      s.again = true;
-      return;
-    }
-    s.running = true;
-    try {
-      do {
-        s.again = false;
-        await s.fn();
-      } while (s.again);
-    } finally {
-      s.running = false;
-    }
-  }, []);
+/**
+ * Wraps an async refresh so a burst of calls (our own refresh after a mutation plus the watcher's
+ * events for the same change) collapses into one run after `delayMs`; calls during a run share
+ * one trailing run (core/coalesce.ts).
+ */
+function useCoalesced(fn: () => Promise<void>, delayMs: number): () => Promise<void> {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const c = useRef<Coalescer | null>(null);
+  c.current ??= coalesce(() => fnRef.current(), delayMs);
+  useEffect(() => () => c.current?.cancel(), []);
+  return c.current;
 }
+
+/** Batch windows: Status is cheap and should feel live; Refs can wait for a burst to end. */
+export const STATUS_BATCH_MS = 40;
+export const REFS_BATCH_MS = 80;
 
 let clientSeq = 0;
 const newClientId = () => `ui-${Date.now().toString(36)}-${++clientSeq}`;
@@ -143,10 +142,13 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
       if (pending.current.get(p) === g) return;
       pending.current.set(p, g);
       try {
+        const t0 = performance.now();
         const res = await call(sessionId, { type: "log", offset: p * PAGE, limit: PAGE, compact: true }, "log");
+        const t1 = performance.now();
         if (!alive.current || g !== genRef.current) return;
         // No laneColors: an older server sent full rows.
         const rows = res.laneColors ? expandCompactPage(res.laneColors, res.rows) : res.rows;
+        perfMark("page", t1 - t0, { page: p, decodeMs: performance.now() - t1, rows: rows.length });
         pages.current.set(p, { gen: g, rows });
         setTotal(res.total);
         setVersion((v) => v + 1);
@@ -228,8 +230,8 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   // One request in flight per kind plus at most one queued: answers arrive in order and a
   // burst of watcher events doesn't pile up `git status` runs on the server.
-  const refreshStatus = useCoalesced(refreshStatusNow);
-  const refreshRefs = useCoalesced(refreshRefsNow);
+  const refreshStatus = useCoalesced(refreshStatusNow, STATUS_BATCH_MS);
+  const refreshRefs = useCoalesced(refreshRefsNow, REFS_BATCH_MS);
 
   const reloadGraph = useCallback(
     (newTotal: number) => {
@@ -253,6 +255,16 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   // ───────────── live events ─────────────
 
+  const pendingTotal = useRef<number | null>(null);
+  const reloadTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (reloadTimer.current !== null) clearTimeout(reloadTimer.current);
+      reloadTimer.current = null;
+    },
+    [],
+  );
+
   useEffect(() => {
     return bridge.onRepoEvent(({ sessionId: sid, event }) => {
       if (sid !== sessionId) return;
@@ -275,7 +287,14 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
           void refreshStatus();
           break;
         case "refsChanged":
-          reloadGraph(event.total);
+          // A rebase or fetch can send several in a row: rebuild the graph once, with the last total.
+          pendingTotal.current = event.total;
+          if (reloadTimer.current === null)
+            reloadTimer.current = window.setTimeout(() => {
+              reloadTimer.current = null;
+              if (alive.current && pendingTotal.current !== null) reloadGraph(pendingTotal.current);
+              pendingTotal.current = null;
+            }, REFS_BATCH_MS);
           void refreshRefs();
           void refreshStatus();
           break;
@@ -294,21 +313,35 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     });
   }, [sessionId]);
 
-  // Round-trip time for the status bar.
+  // Round-trip time for the status bar. A ping that stays unanswered past stallMs() marks the
+  // server as not responding (a stopped `strata serve`, a frozen network); the next reply clears
+  // it, and ssh's own keepalive turns a dead link into the disconnected state.
+  const [stalled, setStalled] = useState(false);
   useEffect(() => {
-    if (!connected) return;
+    if (!connected) {
+      setStalled(false);
+      return;
+    }
     let stop = false;
+    let inflight = false;
     const ping = async () => {
+      if (inflight) return;
+      inflight = true;
       const t0 = performance.now();
+      const timer = window.setTimeout(() => !stop && setStalled(true), stallMs());
       try {
         await call(sessionId, { type: "ping" }, "pong");
         if (!stop) setLatency(Math.round(performance.now() - t0));
       } catch {
         /* shown by connection state */
+      } finally {
+        clearTimeout(timer);
+        inflight = false;
+        if (!stop) setStalled(false);
       }
     };
     void ping();
-    const id = window.setInterval(ping, 15000);
+    const id = window.setInterval(ping, pingMs());
     return () => {
       stop = true;
       clearInterval(id);
@@ -393,6 +426,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     error,
     setError,
     latency,
+    stalled,
     watchMode,
     run,
     undo,

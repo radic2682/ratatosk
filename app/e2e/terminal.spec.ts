@@ -1,0 +1,225 @@
+// The built-in terminal against the mock's pretend shell. xterm draws with WebGL, so the screen
+// is read from the terminal buffer that the app exposes to tests (window.__strataTerms).
+import type { Page } from "@playwright/test";
+import { expect as baseExpect, open, test, view } from "./fixtures";
+
+// Several suites run in parallel on one dev server: allow slow moments.
+const expect = baseExpect.configure({ timeout: 12_000 });
+
+const panel = (page: Page) => view(page).locator(".term-panel");
+const termBtn = (page: Page) => view(page).getByRole("button", { name: /^터미널( 숨기기)?$/ }).first();
+
+/** All text on the first (or n-th) terminal's screen and scrollback, trailing blanks trimmed. */
+async function screen(page: Page, n = 0): Promise<string> {
+  return page.evaluate((i) => {
+    const t = (window as unknown as { __strataTerms?: { buffer: { active: { length: number; getLine(y: number): { translateToString(trim: boolean): string } | undefined } } }[] }).__strataTerms?.[i];
+    if (!t) return "";
+    const b = t.buffer.active;
+    const out: string[] = [];
+    for (let y = 0; y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) ?? "");
+    return out.join("\n").trimEnd();
+  }, n);
+}
+const shows = (page: Page, text: string | RegExp, n = 0) => expect.poll(() => screen(page, n)).toMatch(typeof text === "string" ? new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : text);
+const focusTerm = async (page: Page) => {
+  await panel(page).locator(".term-view:not([hidden]) .xterm-helper-textarea").focus();
+};
+
+test.describe("terminal", () => {
+  test("opens docked, shows the welcome and a prompt in the repo folder", async ({ page }) => {
+    await open(page, "terminal");
+    await expect(panel(page)).toBeVisible();
+    await expect(panel(page).getByRole("tab")).toHaveText("dev-server");
+    await shows(page, "Welcome to Ubuntu 24.04 LTS");
+    await shows(page, /dev@dev-server:~\/projects\/strata\$/);
+    await expect(termBtn(page)).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("toolbar button toggles the panel; the shell keeps running while hidden", async ({ page }) => {
+    await open(page, "main");
+    await expect(page.locator(".term-panel")).toHaveCount(0);
+    await view(page).getByRole("button", { name: "터미널", exact: true }).click();
+    await expect(panel(page)).toBeVisible();
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("pwd");
+    await view(page).getByRole("button", { name: "터미널 숨기기" }).first().click();
+    await expect(panel(page)).toBeHidden();
+    await view(page).getByRole("button", { name: "터미널", exact: true }).click();
+    await expect(panel(page)).toBeVisible();
+    // Same shell: what was typed is still on the line.
+    await shows(page, /\$ pwd$/);
+  });
+
+  test("Ctrl+` toggles from anywhere", async ({ page }) => {
+    await open(page, "main");
+    await page.keyboard.press("Control+`");
+    await expect(panel(page)).toBeVisible();
+    await page.keyboard.press("Control+`");
+    await expect(panel(page)).toBeHidden();
+  });
+
+  test("pwd, ls, git status and an unknown command", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("pwd");
+    await page.keyboard.press("Enter");
+    await shows(page, /\n\/home\/dev\/projects\/strata\n/);
+    await page.keyboard.type("ls");
+    await page.keyboard.press("Enter");
+    await shows(page, /docs\s+src\s+tests\s+Cargo\.toml/);
+    await page.keyboard.type("git status");
+    await page.keyboard.press("Enter");
+    await shows(page, "On branch feature/graph-canvas");
+    await shows(page, "modified:   src/graph/lanes.ts");
+    await page.keyboard.type("frobnicate --now");
+    await page.keyboard.press("Enter");
+    await shows(page, "frobnicate: this is the example repository's pretend shell");
+  });
+
+  test("Backspace edits the line and Ctrl+C abandons it", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("pwdx");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    await shows(page, /\n\/home\/dev\/projects\/strata\n/);
+    await page.keyboard.type("uname -a");
+    await page.keyboard.press("Control+c");
+    await shows(page, /uname -a\^C/);
+    // The abandoned line was not run.
+    expect(await screen(page)).not.toContain("GNU/Linux");
+  });
+
+  test("clear wipes the screen", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("uname -a");
+    await page.keyboard.press("Enter");
+    await shows(page, "GNU/Linux");
+    await page.keyboard.type("clear");
+    await page.keyboard.press("Enter");
+    // The visible rows no longer hold the old output.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const t = (window as unknown as { __strataTerms: { rows: number; buffer: { active: { baseY: number; getLine(y: number): { translateToString(b: boolean): string } } } }[] }).__strataTerms[0];
+          const b = t.buffer.active;
+          const rows: string[] = [];
+          for (let y = 0; y < t.rows; y++) rows.push(b.getLine(b.baseY + y).translateToString(true));
+          return rows.join("\n");
+        }),
+      )
+      .not.toContain("GNU/Linux");
+  });
+
+  test("Ctrl+W inside the terminal goes to the shell and does not close the app tab", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await view(page).getByRole("button", { name: "새 탭" }).or(page.getByRole("button", { name: "새 탭" })).first().click();
+    const tabs = page.locator(".titlebar [role=tab]:visible");
+    await expect(tabs).toHaveCount(2);
+    await page.getByRole("tab").first().click();
+    await focusTerm(page);
+    await page.keyboard.press("Control+w");
+    await expect(tabs).toHaveCount(2);
+    await expect(panel(page)).toBeVisible();
+    // Outside the terminal the same chord closes the tab.
+    await view(page).locator(".graph-pane").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("Control+w");
+    await expect(tabs).toHaveCount(1);
+  });
+
+  test("exit ends the shell: the tab is marked and a note says so", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("exit");
+    await page.keyboard.press("Enter");
+    await shows(page, "터미널이 끝났습니다. (0)");
+    await expect(panel(page).locator(".term-tab")).toHaveClass(/exited/);
+  });
+
+  test("several terminals: numbered tabs, switching keeps each screen, closing the last hides the panel", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await panel(page).getByRole("button", { name: "새 터미널" }).click();
+    const tabs = panel(page).getByRole("tab");
+    await expect(tabs).toHaveCount(2);
+    await expect(tabs.nth(0)).toContainText("1. dev-server");
+    await expect(tabs.nth(1)).toContainText("2. dev-server");
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await shows(page, /\$$/, 1);
+    await focusTerm(page);
+    await page.keyboard.type("uname -a");
+    await page.keyboard.press("Enter");
+    await shows(page, "GNU/Linux", 1);
+    expect(await screen(page, 0)).not.toContain("GNU/Linux");
+    await tabs.nth(0).click();
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(panel(page).locator(".term-view").nth(0)).toBeVisible();
+    await expect(panel(page).locator(".term-view").nth(1)).toBeHidden();
+    // Close both.
+    await tabs.nth(1).getByRole("button", { name: "터미널 닫기" }).click();
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs.first()).toContainText("dev-server");
+    await expect(tabs.first()).not.toContainText("1.");
+    await tabs.first().getByRole("button", { name: "터미널 닫기" }).click();
+    await expect(panel(page)).toBeHidden();
+  });
+
+  test("dragging the top edge resizes the panel within limits and remembers the height", async ({ page }) => {
+    await open(page, "terminal");
+    const handle = panel(page).getByRole("separator", { name: "터미널 높이" });
+    const h0 = (await panel(page).boundingBox())!.height;
+    expect(Math.round(h0)).toBe(240);
+    const hb = (await handle.boundingBox())!;
+    await page.mouse.move(hb.x + 50, hb.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + 50, hb.y - 98, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await panel(page).boundingBox())!.height)).toBe(340);
+    // The shell is refitted to the new size.
+    const rows = await page.evaluate(() => (window as unknown as { __strataTerms: { rows: number }[] }).__strataTerms[0].rows);
+    expect(rows).toBeGreaterThan(12);
+    expect(await page.evaluate(() => localStorage.getItem("strata.termH"))).toBe("340");
+    // Too small clamps to 120.
+    const hb2 = (await handle.boundingBox())!;
+    await page.mouse.move(hb2.x + 50, hb2.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(hb2.x + 50, hb2.y + 700, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.round((await panel(page).boundingBox())!.height)).toBe(120);
+  });
+
+  test("a saved height is used on open", async ({ page }) => {
+    await open(page, "terminal", { storage: { "strata.termH": 180 } });
+    await expect.poll(async () => Math.round((await panel(page).boundingBox())!.height)).toBe(180);
+  });
+
+  test("keys typed in the terminal do not trigger app shortcuts (Ctrl+P palette)", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.press("Control+p");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("combobox")).toHaveCount(0);
+  });
+
+  test("typing after the shell has exited does nothing and the panel stays usable", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("exit");
+    await page.keyboard.press("Enter");
+    await shows(page, "터미널이 끝났습니다.");
+    await page.keyboard.type("pwd");
+    await page.keyboard.press("Enter");
+    expect(await screen(page)).not.toMatch(/\n\/home\/dev\/projects\/strata\n/);
+    await panel(page).getByRole("button", { name: "새 터미널" }).click();
+    await shows(page, /\$$/, 1);
+  });
+});

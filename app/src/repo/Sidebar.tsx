@@ -71,6 +71,8 @@ export interface SidebarProps {
   refs: Refs | null;
   hostLabel: string;
   conn: "ok" | "wait" | "off";
+  /** Connected, but the server has stopped answering. */
+  stalled?: boolean;
   latency: number | null;
   themePref: ThemePref;
   onTheme: (p: ThemePref) => void;
@@ -288,9 +290,9 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       <div className="side-foot">
         <span
           className="side-host"
-          data-tip={`${p.hostLabel} · ${p.conn === "ok" ? t("연결됨") : p.conn === "wait" ? t("연결 중") : t("연결 끊김")}${p.conn === "ok" && p.latency != null ? ` · ${p.latency}ms` : ""}`}
+          data-tip={`${p.hostLabel} · ${p.conn === "ok" && p.stalled ? t("서버가 응답하지 않습니다") : p.conn === "ok" ? t("연결됨") : p.conn === "wait" ? t("연결 중") : t("연결 끊김")}${p.conn === "ok" && p.latency != null ? ` · ${p.latency}ms` : ""}`}
         >
-          <span className={cx("st", p.conn)} />
+          <span className={cx("st", p.conn === "ok" && p.stalled ? "stall" : p.conn)} />
           <span className="ellipsis">{p.hostLabel}</span>
         </span>
         <AppMenu themePref={p.themePref} onTheme={p.onTheme} onUpdate={p.onUpdate} up />

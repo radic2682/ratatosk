@@ -91,15 +91,25 @@ export function createMockAi(): AiApi {
       if (!s.ready) throw { code: "notConfigured", message: "No AI provider is set up." };
       if (acked !== `${provider} ${s.endpoint}`) throw { code: "consent", message: "Confirm before sending." };
       if (!prompt.trim()) throw { code: "invalid", message: "Nothing to send." };
+      // Tests pick a failure by the model name (OpenAI-compatible providers take any name).
+      if (s.model === "limit") throw { code: "rateLimited", message: "Too many requests.", retryAfter: 30 };
+      if (s.model === "bad") throw { code: "notFound", message: "The endpoint or model wasn't found.", detail: "HTTP 404: model 'bad' not found" };
+      if (s.model === "empty") return "";
       running.add(id);
       await wait(350);
       const words = ANSWER.split(/(?<=\s)/);
       let out = "";
-      for (const w of words) {
+      // "slow" gives a test time to press stop; "cut" fails halfway.
+      const step = s.model === "slow" ? 250 : 28;
+      for (const [i, w] of words.entries()) {
         if (!running.has(id)) throw { code: "cancelled", message: "Stopped." };
+        if (s.model === "cut" && i === 4) {
+          running.delete(id);
+          throw { code: "network", message: "The connection was lost." };
+        }
         out += w;
         onDelta(w);
-        await wait(28);
+        await wait(step);
       }
       running.delete(id);
       return out;

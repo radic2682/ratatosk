@@ -148,7 +148,10 @@ macOS and Linux desktops, 32-bit ARM and non-Linux servers are not supported yet
 
 Installers are published on the [Releases](https://github.com/radic2682/strata/releases) page.
 
-- `Strata_<version>_x64-setup.exe`: the Windows installer. Installs for the current user.
+- `Strata_<version>_x64-setup.exe`: the Windows installer. Installs for the current user (no administrator rights), by default into `%LOCALAPPDATA%\Strata`. The setup window has one **Install** button, a **Change location** link and a language menu (Korean or English, following Windows at first). Strata starts in the language you picked there until you choose another one in Settings. It adds a Start menu entry, no Desktop shortcut.
+  - Updates from inside the app run the same setup and keep your settings.
+  - Uninstall from Windows Settings > Apps > Installed apps. Your settings and history (`%APPDATA%\dev.strata.app`, `%LOCALAPPDATA%\dev.strata.app`) stay; delete those folders yourself if you want them gone.
+  - Scripted installs: `Strata_<version>_x64-setup.exe /S` installs without a window (`/D=<folder>` last to pick the folder). `"%LOCALAPPDATA%\Strata\uninstall.exe" /S` uninstalls without a window.
 - `strata-<version>-x86_64-unknown-linux-musl`, `strata-<version>-aarch64-unknown-linux-musl` and their `.sha256` files: the server binaries, for administrators who pre-install them. The app already contains both.
 - The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC" on the first run. Click **More info**, then **Run anyway**. Updates are still checked against Strata's own signature before they install. See the [FAQ](docs/FAQ.md#windows-says-windows-protected-your-pc) and [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 

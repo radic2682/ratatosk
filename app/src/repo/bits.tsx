@@ -75,8 +75,10 @@ export function StatusBar({
   latency,
   compact,
   offline,
+  stalled = false,
 }: {
   offline: boolean;
+  stalled?: boolean;
   version: string;
   watchMode: string;
   commits: number | null;
@@ -116,10 +118,17 @@ export function StatusBar({
         {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
       </span>
       <span className="vsep" />
-      <span className="it" data-tip={t("서버 왕복 시간")}>
-        <Timer size={14} />
-        {latency === null || offline ? "–" : `${latency}ms`}
-      </span>
+      {stalled && !offline ? (
+        <span className="it warn" data-tip={t("서버가 응답하지 않습니다")}>
+          <Timer size={14} />
+          {compact ? t("응답 없음") : t("서버가 응답하지 않습니다")}
+        </span>
+      ) : (
+        <span className="it" data-tip={t("서버 왕복 시간")}>
+          <Timer size={14} />
+          {latency === null || offline ? "–" : `${latency}ms`}
+        </span>
+      )}
       {!compact && (
         <>
           <span className="vsep" />

@@ -539,6 +539,9 @@ code,
 .st.ok {
   background: var(--success);
 }
+.st.stall {
+  background: var(--warn);
+}
 .st.wait {
   background: var(--warn);
   animation: pulse 1.2s ease-in-out infinite;
@@ -751,7 +754,9 @@ code,
   display: flex;
 }
 .row-s.stash:hover .row-acts,
-.row-s.stash:focus-within .row-acts {
+.row-s.stash:focus-within .row-acts,
+.row-s.sub:hover .row-acts,
+.row-s.sub:focus-within .row-acts {
   display: flex;
   gap: 0;
 }
@@ -4455,6 +4460,16 @@ code,
   inset: 0;
   z-index: 160;
   animation: tour-fade 120ms ease-out backwards;
+  /* Only .tour-block and the card take the pointer: the title bar stays usable. */
+  pointer-events: none;
+}
+.tour-block {
+  position: absolute;
+  inset: var(--bar-h) 0 0 0;
+}
+.tour-block,
+.tour-card {
+  pointer-events: auto;
 }
 .tour-dim {
   position: absolute;
@@ -4619,6 +4634,21 @@ code,
   font-family: var(--font-ui);
   font-size: 11px;
   color: var(--text-muted);
+}
+/* Login banner or yes/no question from ssh: the server's own text, as it came. */
+.prompt-notice {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--chrome);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .prompt-retry {
   margin: -4px 0 12px;
@@ -5259,5 +5289,44 @@ body.graph-refuse * {
 }
 .reorder-list li.moved {
   background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+/* Narrow toolbar: the search box is a button; its field opens over the toolbar's right end. */
+.search-wrap.icon {
+  width: var(--tool-h);
+  flex: none;
+  min-width: 0;
+}
+.search-wrap.icon .search {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  width: 240px;
+  max-width: calc(100vw - 24px);
+  z-index: 31;
+  background: var(--paper);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* Narrowest toolbars: the branch picker gives up more width (icon, a few letters, chevron). */
+.pick-wrap.narrow {
+  min-width: 56px;
+}
+/* The ⋯ button sits in a button group like the .tb buttons; the search button matches the field. */
+.grpb > .ib {
+  width: var(--tb-h);
+  height: var(--tb-h);
+}
+.search-wrap.icon > .ib {
+  width: var(--tool-h);
+  height: var(--tool-h);
+  background: var(--field);
+  color: var(--text-muted);
+}
+.search-wrap.icon > .ib:hover:not(:disabled),
+.search-wrap.icon > .ib.on {
+  background: var(--field-hover);
   color: var(--text-strong);
 }

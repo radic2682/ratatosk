@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  DEFAULT_ENV_FILE, bashCommand, buildSteps, distDir, fixedEnv, ghCreateArgs, ghUploadArgs, manifestEnv, parseArgs, parseEnvFile,
+  DEFAULT_ENV_FILE, SETUP_DIR, bashCommand, buildSteps, distDir, fixedEnv, ghCreateArgs, ghUploadArgs, manifestEnv, parseArgs, parseEnvFile,
   macUpdaterAssetName, resolveSecrets, selectLinuxArtifacts, selectMacArtifacts, selectWindowsArtifacts, serverAssetName, sha256Line,
   uploadList,
 } from './release-local.mjs'
+import { setupName } from './build-setup.mjs'
 
 test('parses KEY=VALUE lines, comments, quotes, BOM and CRLF', () => {
   const parsed = parseEnvFile('\uFEFF# comment\r\nA=1\r\n\r\nexport B = "two words" \nC=\nD=\'x\'\nnot a line\nE=a=b\n')
@@ -187,4 +188,14 @@ test('extra platforms add their files before latest.json and their bundles to th
   const steps = buildSteps({ publish: false, clobber: false, skipChecks: true, serverBins: {}, hasBuildScript: true, linuxDir: 'L', macDir: 'M' })
   assert.ok(steps.some((s) => s.includes('Linux') && s.includes('L')))
   assert.ok(steps.some((s) => s.includes('latest.json') && s.includes('linux-x86_64') && s.includes('darwin-aarch64')))
+})
+
+test('the Windows download is the signed setup window from build-setup, not the bare NSIS file', () => {
+  const steps = buildSteps({ publish: false, clobber: false, skipChecks: true, serverBins: {}, hasBuildScript: true, linuxDir: null, macDir: null })
+  const tauri = steps.findIndex((s) => s.includes('tauri -- build'))
+  const setup = steps.findIndex((s) => s.includes('build-setup.mjs --sign'))
+  assert.ok(tauri >= 0 && setup > tauri, 'build-setup runs after tauri build')
+  assert.equal(SETUP_DIR, 'setup')
+  const name = setupName('0.3.0')
+  assert.deepEqual(selectWindowsArtifacts([name, `${name}.sig`], [], '0.3.0'), { nsis: name, nsisSig: `${name}.sig`, msi: null, msiSig: null })
 })

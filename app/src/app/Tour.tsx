@@ -178,6 +178,8 @@ function TourOverlay({ steps, onDone }: { steps: TourStep[]; onDone: (shown: str
         if (!(e.target as HTMLElement).closest(".tour-card")) e.preventDefault();
       }}
     >
+      {/* Swallows clicks below the title bar; the bar itself (window buttons, tabs, drag region) stays live. */}
+      <div className="tour-block" />
       <div className="tour-dim" data-on={target ? undefined : ""} />
       {hole && <div className="tour-hole" data-on={target ? "" : undefined} style={{ width: hole.width, height: hole.height, transform: `translate(${hole.left}px, ${hole.top}px)` }} />}
       <div

@@ -14,6 +14,8 @@ function title(kind: PromptPayload["kind"]): string {
       return t("처음 보는 서버");
     case "passphrase":
       return t("키 암호");
+    case "notice":
+      return t("서버 안내");
     default:
       return t("ssh 질문");
   }
@@ -73,6 +75,38 @@ export function PromptDialog({ prompt, retry = false, onAnswer }: { prompt: Prom
           </div>
         )}
         <Details text={prompt.text} />
+      </Modal>
+    );
+  }
+
+  // A notice has nothing to type (the old text box kept 확인 disabled, so it could only be
+  // cancelled); a yes/no question gets two buttons instead of a box that wants "yes" typed.
+  if (prompt.kind === "notice" || prompt.kind === "confirm") {
+    const notice = prompt.kind === "notice";
+    return (
+      <Modal
+        title={title(prompt.kind)}
+        icon={icon}
+        onClose={cancel}
+        footer={
+          notice ? (
+            <Button variant="primary" onClick={cancel} data-autofocus>
+              {t("확인")}
+            </Button>
+          ) : (
+            <>
+              <Button onClick={cancel} data-autofocus>
+                {t("취소")}
+              </Button>
+              <Button variant="primary" onClick={() => onAnswer("yes")}>
+                {t("계속")}
+              </Button>
+            </>
+          )
+        }
+      >
+        <p className="dialog-sub">{prompt.sessionTarget}</p>
+        <pre className="prompt-notice selectable">{prompt.text.trim()}</pre>
       </Modal>
     );
   }

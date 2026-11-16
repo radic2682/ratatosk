@@ -65,6 +65,10 @@ fn detect() -> Lang {
     if cfg!(test) {
         return Lang::Ko;
     }
+    // The language picked in the setup window, like the UI (see locale.rs).
+    if let Some(l) = crate::locale::installer_language_code().and_then(parse_lang) {
+        return l;
+    }
     os_lang()
 }
 

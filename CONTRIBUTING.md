@@ -42,6 +42,7 @@ crates/graph-core commit ordering and graph lane layout (no I/O), shared by the 
 crates/server     the `strata` binary; `strata serve` runs on the remote host
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap and upload, askpass, bridge
 app/src           React + TypeScript interface; app/src/protocol.ts mirrors crates/protocol
+installer/        the Windows setup window (crate strata-setup) that runs the NSIS installer silently
 design/           mockups, logo and screenshots
 docs/             spec, copy guide, FAQ, release notes
 scripts/          build and release scripts (dependency-free Node, tested with node --test)
@@ -58,13 +59,71 @@ Run all of these; CI runs the same ones.
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd app && npm ci && npm test && npm run build
+cd app && npm ci && npm test && npm run build && npm run e2e
 node --test scripts/
 ```
 
 The Tauri crate embeds `app/dist`, so build the frontend (`npm run build`) before running clippy or tests on a fresh checkout.
 
+## The Windows installer
+
+The download is a small Tauri window (`installer/`, crate `strata-setup`, identifier `dev.strata.setup`) with Tauri's NSIS installer appended to it. The window runs NSIS with `/S` and shows its own progress (bytes written against the file list made at build time).
+
+```sh
+cd app && npm run tauri -- build          # the app and the inner NSIS setup
+cd .. && node scripts/build-setup.mjs     # target/release/bundle/setup/Strata_<version>_x64-setup.exe
+```
+
+- `--sign` signs the result with the updater key; `release-local` and the release workflow pass it, so `latest.json` and in-app updates keep working.
+- Modes come from the command line: none is the install window; `/P /UPDATE /R /ARGS …` is the in-app updater (starts at the progress screen, restarts Strata); `/S` installs without a window; `--uninstall` is the uninstall window.
+- The uninstall window is `uninstall-ui.exe`: the same exe without the payload, registered as `UninstallString`. `QuietUninstallString` is `uninstall.exe /S`.
+- The setup writes `installer-language` (an LCID) next to the app. The app's language order is saved choice, then installer language, then Windows.
+- NSIS hooks live in `app/src-tauri/installer/installer-hooks.nsh`; the window's text is in `installer/ui/strings.js`. After changing that text, run `node scripts/subset-installer-font.mjs` (needs `uv`) to rebuild the bundled Pretendard subset.
+- NSIS always gets `/D=<folder>` last: the chosen location, else the existing install (`InstallLocation`, else `HKCU\Software\Strata\Strata`), else `%LOCALAPPDATA%\Strata`.
+- NSIS and the uninstaller are not tied to the setup window: if setup is killed they finish. The next run waits for a still-running inner setup (`%TEMP%\Strata-inner-setup.pid`), installs again and redoes the steps after it, which only overwrite.
+- Logs go to `%TEMP%\Strata-setup-<time>.log`.
+
+Try installs only into a scratch folder (`/D=<folder>` as the last argument) and uninstall afterwards: an install writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Strata`, which a real Strata install shares.
+
 When you change the server, also build it for Linux (above) and try it against a real SSH server. For interface changes, look at every changed screen in the light and dark themes and attach screenshots of both to the pull request.
+
+## End-to-end tests
+
+There are two suites. Both live outside `app/src`, so the app bundle never carries them.
+
+### Browser suite (fast, runs in CI)
+
+Playwright drives the real interface in Chromium against the mock bridge (`app/src/bridge/mock`), with no Tauri and no ssh. Specs are in `app/e2e/`.
+
+```sh
+cd app
+npx playwright install chromium   # once
+npm run e2e                       # headless, parallel; starts its own Vite server on port 1430
+npx playwright test graph         # one file
+npx playwright test --ui          # watch and debug
+```
+
+- Every test opens `#demo=<preset>` (see `app/src/demo.ts`) with `window.__STRATA_E2E__` set, which makes the mock deterministic: no fake server changes on a timer, fixed delays, a request log at `window.__strataMock.requests`, and controls such as `fireChange`, `drop`, `stall` and `addCommits`. `app/e2e/fixtures.ts` also fixes the clock and clears storage.
+- `app/e2e/interaction.spec.ts` runs the interaction rules from `scripts/dev/check-interaction.mjs` (cursors, labels on icon buttons, centred text) on every screen, in light and dark.
+- `app/e2e/visual.spec.ts` compares about a dozen key screens in both themes with baselines in `app/e2e/__screenshots__/<platform>/`. Baselines differ per OS, so a platform without them skips these tests. After an intended visual change, run `npm run e2e:update-shots`, then look at every changed PNG before committing it. Baselines show only the mock's made-up data.
+- To find selectors, `node scripts/e2e/explore.mjs "#demo=main" ".tabview:not([hidden]) .side"` prints the DOM outline of a preset. It needs a Vite server on port 1430.
+- Type-check the specs with `npx tsc -p e2e`.
+
+### Real-app suite (local, slower)
+
+`scripts/e2e/run.mjs` drives the running debug app over the Chrome DevTools Protocol (port 9223) against the WSL test server (`dev@localhost:2222`, see docs/spec.md, Test environment). It uses real mouse and keyboard events and checks every result on the server with `git`. Forge scenarios also check the local Forgejo through its API.
+
+```sh
+cd app
+npx tauri dev --config src-tauri/tauri.debug.conf.json   # once; keep it running
+npm run e2e:real                                         # all scenarios
+npm run e2e:real -- --only '^commit\.' --no-reset        # a subset, keep the fixtures
+npm run e2e:real -- --list
+```
+
+- Before the run it rebuilds `/home/dev/fixtures` (`scripts/dev/make-fixtures.sh`) and builds throwaway repositories under `/home/dev/e2e` (`scripts/e2e/sandbox.sh`).
+- The OTP scenario reads the current code with `oathtool` inside WSL. The forge scenarios read the Forgejo test token inside WSL, connect an account in the app, and remove it again afterwards. Neither secret is logged.
+- Results go to `docs/design/qa-0.2.json` (machine-readable) and `docs/design/qa-0.2.md` (summary, including slow steps). Screenshots of failures go to `target/e2e-real/` and are never committed.
 
 ## A local SSH test server
 

@@ -428,9 +428,15 @@ impl Terminals {
         lock(&self.0).get(id).cloned()
     }
 
-    /// Kills every terminal (app exit, page reload); returns how many.
+    /// Removes every terminal from the table without killing it (the caller closes them off
+    /// the UI thread).
+    pub fn take_all(&self) -> Vec<Arc<Terminal>> {
+        lock(&self.0).drain().map(|(_, t)| t).collect()
+    }
+
+    /// Kills every terminal (app exit); returns how many.
     pub fn close_all(&self) -> usize {
-        let all: Vec<Arc<Terminal>> = lock(&self.0).drain().map(|(_, t)| t).collect();
+        let all = self.take_all();
         for t in &all {
             t.close();
         }

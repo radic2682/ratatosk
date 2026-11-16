@@ -74,10 +74,13 @@ export function TitleBar({
       <div className="tabs" role="tablist">
         {tabs.map((tab) => {
           const { name, host } = tabTitle(tab);
-          const dot = tab.conn === "ready" ? "ok" : tab.conn === "connecting" || tab.conn === "uploading" ? "wait" : "off";
+          const stall = tab.conn === "ready" && !!tab.stalled;
+          const dot = stall ? "stall" : tab.conn === "ready" ? "ok" : tab.conn === "connecting" || tab.conn === "uploading" ? "wait" : "off";
           const stateText = tab.demo
             ? t("예제 저장소, 서버 없음")
-            : dot === "ok"
+            : dot === "stall"
+              ? t("서버가 응답하지 않습니다")
+              : dot === "ok"
               ? t("연결됨")
               : dot === "wait"
                 ? t("연결 중")

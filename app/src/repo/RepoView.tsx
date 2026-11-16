@@ -119,6 +119,7 @@ export function RepoView({
   onReconnect,
   onOpenPicker,
   onDisconnected,
+  onStalled,
   onOpenRepoTab,
 }: {
   tab: Tab;
@@ -132,6 +133,8 @@ export function RepoView({
   onReconnect: () => void;
   onOpenPicker: () => void;
   onDisconnected: (detail: string) => void;
+  /** The server stopped (or resumed) answering pings. */
+  onStalled: (stalled: boolean) => void;
   /** Opens another repository on this host in a new tab (submodule, worktree). */
   onOpenRepoTab: (path: string) => void;
 }) {
@@ -139,6 +142,12 @@ export function RepoView({
   const target = tab.target ?? "";
   const offline = tab.conn !== "ready";
   const api = useRepo(sessionId, info, !offline, onDisconnected);
+  const stalled = api.stalled && !offline;
+  const stalledCb = useRef(onStalled);
+  stalledCb.current = onStalled;
+  useEffect(() => {
+    stalledCb.current(stalled);
+  }, [stalled]);
   const { status, refs } = api;
   const repoKey = `${target}:${info.root}`;
   const [sel, setSel] = useState<Sel>({ kind: "wip" });
@@ -280,7 +289,7 @@ export function RepoView({
       setSel((cur) => {
         if (cur.kind !== "row" || cur.sha !== sha) return cur;
         if (row === null) return { kind: "wip" };
-        if (row !== cur.index) setScrollTo({ index: row + wipOff, nonce: Date.now() });
+        // The graph keeps the view on this row itself (Graph.tsx), so no scroll request here.
         return row === cur.index ? cur : { kind: "row", index: row, sha };
       });
     });
@@ -1282,6 +1291,7 @@ export function RepoView({
         refs={refs}
         hostLabel={isExample ? t("예제 저장소, 서버 없음") : (tab.hostLabel ?? tab.target ?? "")}
         conn={conn}
+        stalled={stalled}
         latency={api.latency ?? tab.latencyMs ?? null}
         themePref={themePref}
         onTheme={onTheme}
@@ -1324,7 +1334,6 @@ export function RepoView({
         <div className="panes split">
           <div className="pane graph-pane" ref={paneRef} style={term.open ? { ["--term-h" as string]: `${termH}px` } : undefined}>
             <Toolbar
-              width={paneW}
               refs={refs}
               headBranch={headBranch ?? null}
               headSha={api.info.headSha}
@@ -1349,9 +1358,10 @@ export function RepoView({
               undo={undoBtn}
               redo={redoBtn}
               chip={<OverlapChip state={overlap.state} compact={paneW < 900} onRefresh={() => void overlap.refresh()} onPick={() => setSel({ kind: "wip" })} />}
-              search={
+              search={(iconOnly) => (
                 <SearchBox
                   ref={searchRef}
+                  iconOnly={iconOnly}
                   // The overlap chip takes its room from the search box, not the branch picker.
                   compact={paneW < 640 || (overlap.state.files.size > 0 && paneW < 900)}
                   search={searchFn}
@@ -1362,7 +1372,7 @@ export function RepoView({
                   onJump={(row) => selectRow(row, true)}
                   initialQuery={isDemo("search") ? "lane" : undefined}
                 />
-              }
+              )}
             />
             {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
             {status?.operation && (
@@ -1382,6 +1392,7 @@ export function RepoView({
               ensure={api.ensure}
               version={api.version}
               gen={api.gen}
+              findRow={api.findRow}
               selected={selectedDisplay}
               onSelect={onSelect}
               onRowMenu={rowMenu}
@@ -1409,6 +1420,7 @@ export function RepoView({
               latency={api.latency ?? tab.latencyMs ?? null}
               compact={paneW < 640}
               offline={offline}
+              stalled={stalled}
             />
             {term.mounted && target && (
               <div className="term-dock" hidden={!term.open}>

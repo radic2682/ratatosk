@@ -14,3 +14,10 @@ app/src-tauri/tauri.updater.conf.json
 app/src-tauri/tauri.debug.conf.json
 .claude/
 design/logo/raw/
+
+# Browser e2e output
+app/test-results/
+app/playwright-report/
+app/blob-report/
+docs/design/qa-0.2.json.tmp
+installer/gen/

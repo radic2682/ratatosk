@@ -50,11 +50,53 @@ export function validateReleaseConfiguration({ env, config, updaterConfig = null
   return errors
 }
 
+/**
+ * The Windows setup: Tauri NSIS settings and hooks the setup window relies on, and the setup
+ * window's own config (installer/tauri.conf.json): its own identifier and a strict CSP.
+ */
+export function validateSetupConfiguration({ config, setupConfig, hooks }) {
+  const errors = []
+  const nsis = config?.bundle?.windows?.nsis ?? {}
+  if (config?.bundle?.publisher !== 'Strata') errors.push('bundle.publisher in tauri.conf.json must be "Strata"')
+  if (nsis.installMode !== 'currentUser') errors.push('bundle.windows.nsis.installMode must be currentUser')
+  if (nsis.installerHooks !== 'installer/installer-hooks.nsh') errors.push('bundle.windows.nsis.installerHooks must be installer/installer-hooks.nsh')
+  if (hooks === null) errors.push('app/src-tauri/installer/installer-hooks.nsh is missing')
+  else {
+    if (!hooks.includes('installer-language')) errors.push('installer-hooks.nsh must write installer-language')
+    if (!hooks.includes('DeleteRegKey HKCU "${MANUPRODUCTKEY}"')) errors.push('installer-hooks.nsh must remove HKCU\\Software\\Strata on uninstall')
+    if (!hooks.includes('$UpdateMode')) errors.push('installer-hooks.nsh must skip the uninstall cleanup during updates ($UpdateMode)')
+  }
+  if (setupConfig === null) errors.push('installer/tauri.conf.json is missing')
+  else {
+    if (setupConfig.identifier !== 'dev.strata.setup' || setupConfig.identifier === config?.identifier) {
+      errors.push('installer/tauri.conf.json identifier must be dev.strata.setup (not the app identifier)')
+    }
+    const csp = setupConfig?.app?.security?.csp
+    if (csp == null || typeof csp !== 'object') errors.push('installer/tauri.conf.json needs a CSP')
+    else {
+      for (const key of ['script-src', 'style-src', 'connect-src']) {
+        const value = String(csp[key] ?? '')
+        if (value === '' || /unsafe-|https?:\/\/(?!ipc\.localhost)|\*/u.test(value)) {
+          errors.push(`installer CSP ${key} must be strict (got: ${value || 'missing'})`)
+        }
+      }
+    }
+  }
+  return errors
+}
+
 export function preflight(root, env, { skipServer = false } = {}) {
   const config = JSON.parse(readFileSync(repoPath(root, 'app/src-tauri/tauri.conf.json'), 'utf8'))
+  const optional = (rel) => (existsSync(repoPath(root, rel)) ? readFileSync(repoPath(root, rel), 'utf8') : null)
+  const setupText = optional('installer/tauri.conf.json')
   const updaterPath = repoPath(root, UPDATER_CONFIG)
   const updaterConfig = existsSync(updaterPath) ? JSON.parse(readFileSync(updaterPath, 'utf8')) : null
   const errors = validateReleaseConfiguration({ env, config, updaterConfig })
+  errors.push(...validateSetupConfiguration({
+    config,
+    setupConfig: setupText === null ? null : JSON.parse(setupText),
+    hooks: optional('app/src-tauri/installer/installer-hooks.nsh'),
+  }))
   try {
     agreedVersion(collectVersions(root))
   } catch (error) {

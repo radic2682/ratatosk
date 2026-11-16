@@ -95,15 +95,30 @@ interface Session {
 }
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+/**
+ * End-to-end tests (app/e2e) set `window.__STRATA_E2E__` before the page loads: no fake
+ * server-side changes on a timer and fixed short delays, so every run sees the same states.
+ */
+export const e2e = typeof window !== "undefined" && !!(window as unknown as { __STRATA_E2E__?: boolean }).__STRATA_E2E__;
+/** A delay with jitter outside tests; tests get the fixed base. */
+const jitter = (base: number, spread: number) => (e2e ? base : base + Math.random() * spread);
 const err = (code: RpcError["code"], message: string): RpcError => ({ code, message });
 
 export interface MockControls {
+  /** Every request the app sent, oldest first (browser tests only: `__STRATA_E2E__`). */
+  requests: Request[];
   /** Fire a fake server-side file change now. */
   fireChange(sessionId?: string): void;
   /** Simulate the ssh process dying. */
   drop(sessionId?: string): void;
   /** Toggle slow responses (for loading states). */
   setSlow(on: boolean): void;
+  /** While on, `ping` never answers (a stopped server); turning it off answers the waiting pings. */
+  stall(on: boolean): void;
+  /** Someone else stashed on the server: the list moves without any event (stale-index tests). */
+  pushStashQuietly(sessionId?: string): void;
+  /** Someone else pushed `n` commits onto HEAD (every open repo without an id): the graph reloads with a refsChanged event. */
+  addCommits(n: number, sessionId?: string): void;
 }
 
 export interface MockOptions {
@@ -127,10 +142,12 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
   const sessions = new Map<string, Session>();
   const prompts = new Map<string, (answer: string | null) => void>();
   const uploaded = new Set<string>();
-  const knownHosts = new Set(HOSTS.map((h) => h.alias));
+  const knownHosts = new Set([...HOSTS.map((h) => h.alias), "passphrase.example.com", "banner.example.com"]);
   const repos = new Map<string, MockRepo>(); // keep state across reconnects
   let seq = 0;
   let slow = false;
+  let stalled = false;
+  let stallWaiters: (() => void)[] = [];
 
   const emitConn = (p: ConnectionPayload) => connL.forEach((l) => l(p));
   const emitRepo = (sessionId: string, event: Event) => repoL.forEach((l) => l({ sessionId, event }));
@@ -170,7 +187,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
 
   function startWatcher(s: Session) {
     if (s.timer) clearInterval(s.timer);
-    if (demoMode) return;
+    if (demoMode || e2e) return;
     const demo = location.hash.includes("demo=");
     const tick = () => {
       if (!s.repo || s.closed) return;
@@ -189,7 +206,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
   async function stream(s: Session, cid: string | undefined, lines: string[]): Promise<number> {
     const id = ++s.nextReq;
     for (const line of lines) {
-      await sleep(220 + Math.random() * 200);
+      await sleep(e2e ? (slow ? 600 : 40) : jitter(220, 200));
       if (s.closed) throw err("internal", "연결이 끊겼습니다");
       if (cid && s.cancelled.has(cid)) throw err("cancelled", "취소했습니다");
       progL.forEach((l) => l({ sessionId: s.id, requestId: id, clientId: cid ?? null, line }));
@@ -214,6 +231,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       createTag: (r) => ["createTag", (r as { name: string }).name],
       deleteTag: (r) => ["deleteTag", (r as { name: string }).name],
     };
+    if (e2e) bridge.controls.requests.push(req);
     const rec = s.repo && undoable[req.type] ? { before: s.repo.snapshot(), meta: undoable[req.type]!(req) } : null;
     const res = await handleInner(s, req, cid);
     if (rec && res.type === "done" && s.repo) s.repo.record(rec.meta[0], rec.meta[1], rec.before);
@@ -238,12 +256,13 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return done(repo().undo(req.id, true));
       case "rebasePlan":
         await sleep(200);
-        return { type: "rebasePlan", ...repo().rebasePlan(req.onto) };
+        return { type: "rebasePlan", ...repo().rebasePlan(req.onto, !!req.keepMerges) };
       case "rebaseInteractive": {
         await stream(s, cid, ["Rebasing (1/3)", "Rebasing (2/3)", "Rebasing (3/3)", "Successfully rebased and updated refs/heads/" + (repo().info().headBranch ?? "HEAD") + "."]);
-        return done(repo().rebaseInteractive(req.onto, req.steps));
+        return done(repo().rebaseInteractive(req.onto, req.steps, !!req.keepMerges));
       }
       case "ping":
+        if (stalled) await new Promise<void>((r) => stallWaiters.push(r));
         return { type: "pong" };
       case "home":
         return { type: "home", home: s.home, suggestions: ["~/projects", "/srv/git", "/opt"] };
@@ -304,6 +323,11 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
           if (msg === null) throw err("notFound", "cannot read file\n.git/MERGE_MSG: No such file or directory");
           const data = btoa(String.fromCharCode(...new TextEncoder().encode(msg)));
           return { type: "blob", data, size: msg.length, truncated: false };
+        }
+        // An LFS image (`&lfsimg`): the index has its object, the work tree's isn't on the server.
+        if (req.path === "assets/hero.png" && location.hash.includes("lfsimg")) {
+          const smudged = req.rev === ":";
+          return { type: "blob", data: smudged ? PNG_BEFORE : "", size: smudged ? 1200 : 0, truncated: false, lfs: { oid: "c".repeat(64), size: smudged ? 40960 : 81920, smudged } };
         }
         // Before (any revision) and after (work tree / index) differ, so the image diff shows a change.
         const data = req.rev && req.rev !== ":" ? PNG_BEFORE : PNG_AFTER;
@@ -429,11 +453,13 @@ hint: its remote counterpart. Pull first, then push again.`);
       case "worktreeRemove":
         return done(repo().worktreeRemove(req.path));
       case "worktreePrune":
-        return done([]);
+        return done(repo().worktreePrune());
       case "lfsLocks":
       case "lfsLock":
       case "lfsUnlock":
-        throw err("notFound", "no LFS server for this repository");
+        if (!repo().extras || location.hash.includes("nolfsserver")) throw err("notFound", "no LFS server for this repository");
+        if (req.type === "lfsLocks") return { type: "lfsLocks", locks: repo().locks };
+        return done(req.type === "lfsLock" ? repo().lfsLock(req.path) : repo().lfsUnlock(req.path));
       case "writeFile":
         return done(repo().writeFile(req.path, req.stage));
       case "flowConfig":
@@ -477,6 +503,7 @@ hint: its remote counterpart. Pull first, then push again.`);
   const bridge: Bridge & { controls: MockControls } = {
     kind: "mock",
     controls: {
+      requests: [],
       fireChange(sessionId) {
         const s = pick(sessionId);
         if (s?.repo) emitRepo(s.id, { type: "workTreeChanged", paths: s.repo.externalChange() });
@@ -487,6 +514,22 @@ hint: its remote counterpart. Pull first, then push again.`);
       },
       setSlow(on) {
         slow = on;
+      },
+      stall(on) {
+        stalled = on;
+        if (!on) {
+          const w = stallWaiters;
+          stallWaiters = [];
+          w.forEach((r) => r());
+        }
+      },
+      pushStashQuietly(sessionId) {
+        pick(sessionId)?.repo?.pushStashQuietly();
+      },
+      addCommits(n, sessionId) {
+        // No id: every open repo, since a test cannot tell which tab is the active session.
+        const all = sessionId ? [sessions.get(sessionId)] : [...sessions.values()];
+        for (const s of all) if (s?.repo && !s.closed) for (const e of s.repo.externalCommits(n)) emitRepo(s.id, e);
       },
     },
 
@@ -532,9 +575,28 @@ hint: its remote counterpart. Pull first, then push again.`);
           if (/^\d{6}$/.test(ans.trim())) break;
         }
       }
+      // Free-form targets for the other askpass kinds (known hosts, so no host-key question first):
+      // key@passphrase.example.com asks for a key passphrase, dev@banner.example.com shows a login
+      // banner (notice, dismissing it doesn't cancel) and then a yes/no question.
+      if (alias === "passphrase.example.com") {
+        for (;;) {
+          const ans = await ask(target, "passphrase", "Enter passphrase for key '/home/dev/.ssh/id_ed25519':", true);
+          if (ans === null) throw err("cancelled", "인증을 취소했습니다");
+          if (ans === "correct horse") break;
+        }
+      }
+      if (alias === "banner.example.com") {
+        await ask(target, "notice", "Authorized use only.\nThis system is monitored.", false);
+        const ans = await ask(target, "confirm", "Allow use of key /home/dev/.ssh/id_ed25519?\nKey fingerprint SHA256:Xq3c9mJ1T0pE8yqzS3d7kVbN2wH5uLfR6aYgC4oKjQs.", false);
+        if (ans !== "yes") throw err("cancelled", "인증을 취소했습니다");
+      }
       if (host?.alias === "legacy-nas") {
-        const ans = await ask(target, "password", `${host.user}@${host.hostname}'s password:`, true);
-        if (ans === null) throw err("cancelled", "인증을 취소했습니다");
+        // "wrong" is refused, so ssh asks again (the dialog's retry note).
+        for (;;) {
+          const ans = await ask(target, "password", `${host.user}@${host.hostname}'s password:`, true);
+          if (ans === null) throw err("cancelled", "인증을 취소했습니다");
+          if (ans !== "wrong") break;
+        }
       }
       if (host?.alias === "build-01" && !uploaded.has(target)) {
         emitConn({ sessionId: id, state: "uploading", detail: "Linux x86_64 · strata 0.1.0 (4.1MB)" });
@@ -559,7 +621,7 @@ hint: its remote counterpart. Pull first, then push again.`);
     async rpc(sessionId, req, clientId) {
       const s = sessions.get(sessionId);
       if (!s || s.closed) throw err("disconnected", "서버 연결이 끊겼습니다.");
-      await sleep(slow ? 400 : req.type === "log" ? 25 : 10 + Math.random() * 12);
+      await sleep(slow ? 400 : req.type === "log" ? 25 : jitter(10, 12));
       return handle(s, req, clientId);
     },
 

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkServerBinary, preflight, validateReleaseConfiguration } from './release-preflight.mjs'
+import { checkServerBinary, preflight, validateReleaseConfiguration, validateSetupConfiguration } from './release-preflight.mjs'
 
 const config = { app: { security: { csp: "default-src 'self'" } }, bundle: { resources: { 'resources/server/': 'server/' } } }
 
@@ -76,4 +76,24 @@ test('preflight requires both server binaries', () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('the repository setup config passes the setup checks', () => {
+  const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+  assert.deepEqual(validateSetupConfiguration({
+    config: JSON.parse(read('app/src-tauri/tauri.conf.json')),
+    setupConfig: JSON.parse(read('installer/tauri.conf.json')),
+    hooks: read('app/src-tauri/installer/installer-hooks.nsh'),
+  }), [])
+})
+
+test('setup checks catch a lowercase publisher, missing hooks and a loose setup CSP', () => {
+  const config = { identifier: 'dev.strata.app', bundle: { publisher: 'strata', windows: { nsis: { installMode: 'perMachine' } } } }
+  const setupConfig = { identifier: 'dev.strata.app', app: { security: { csp: { 'script-src': "'self' 'unsafe-inline'", 'style-src': "'self'", 'connect-src': 'ipc: https://example.org' } } } }
+  const errors = validateSetupConfiguration({ config, setupConfig, hooks: 'nothing here' }).join('\n')
+  for (const part of ['publisher', 'installMode', 'installerHooks', 'installer-language', 'HKCU', 'UpdateMode', 'identifier', 'script-src', 'connect-src']) {
+    assert.ok(errors.includes(part), `expected an error about ${part}`)
+  }
+  assert.ok(!errors.includes('style-src'))
+  assert.match(validateSetupConfiguration({ config, setupConfig: null, hooks: null }).join(), /installer-hooks\.nsh is missing.*installer\/tauri\.conf\.json is missing/su)
 })

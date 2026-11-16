@@ -56,6 +56,9 @@
     "targets": [
       "nsis"
     ],
+    "publisher": "Strata",
+    "copyright": "Copyright (c) 2026 Strata contributors",
+    "shortDescription": "Git GUI for repositories on SSH servers",
     "resources": {
       "resources/server/": "server/"
     },
@@ -73,7 +76,9 @@
           "English",
           "Korean"
         ],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer/installer-hooks.nsh"
       }
     }
   },

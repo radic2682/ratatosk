@@ -10,6 +10,7 @@ pub mod askpass;
 pub mod diagnostics;
 pub mod forge;
 pub mod hosts;
+pub mod locale;
 pub mod platform;
 pub mod session;
 pub mod terminal;
@@ -514,34 +515,72 @@ fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if payload.event() == tauri::webview::PageLoadEvent::Started
                 && webview.label() == "main"
             {
-                if let Some(state) = webview.try_state::<AppState>() {
-                    let n = close_all_sessions(&state);
-                    if n > 0 {
-                        log::info!("page load: closed {n} session(s) left from the previous page");
-                    }
-                }
-                if let Some(t) = webview.try_state::<terminal::Terminals>() {
-                    let n = t.close_all();
-                    if n > 0 {
-                        log::info!("page load: closed {n} terminal(s) left from the previous page");
-                    }
+                let stale = StaleSet::take(
+                    webview.try_state::<AppState>().as_deref(),
+                    webview.try_state::<terminal::Terminals>().as_deref(),
+                );
+                if !stale.is_empty() {
+                    // Never block the webview thread: killing children and waiting for them can
+                    // take seconds (or hang) and would freeze the whole window.
+                    stale.close_in_background();
                 }
             }
         })
         .build()
 }
 
-/// Cancels every connect attempt and disconnects every session; returns how many.
-fn close_all_sessions(state: &AppState) -> usize {
-    let attempts: Vec<_> = lock(&state.attempts).drain().map(|(_, a)| a).collect();
-    for a in &attempts {
-        a.cancel();
+/// Everything the previous page left running. Taking the set is quick (it only drains maps, so
+/// the new page's own sessions are never in it); closing it can be slow and runs off-thread.
+#[derive(Default)]
+struct StaleSet {
+    attempts: Vec<Arc<Attempt>>,
+    sessions: Vec<Arc<Session>>,
+    terminals: Vec<Arc<terminal::Terminal>>,
+}
+
+impl StaleSet {
+    fn take(state: Option<&AppState>, terminals: Option<&terminal::Terminals>) -> StaleSet {
+        let mut set = StaleSet::default();
+        if let Some(state) = state {
+            set.attempts = lock(&state.attempts).drain().map(|(_, a)| a).collect();
+            set.sessions = lock(&state.sessions).drain().map(|(_, s)| s).collect();
+        }
+        if let Some(t) = terminals {
+            set.terminals = t.take_all();
+        }
+        set
     }
-    let sessions: Vec<_> = lock(&state.sessions).values().cloned().collect();
-    for s in &sessions {
-        s.disconnect();
+
+    fn is_empty(&self) -> bool {
+        self.attempts.is_empty() && self.sessions.is_empty() && self.terminals.is_empty()
     }
-    attempts.len() + sessions.len()
+
+    /// Cancels attempts, disconnects sessions, kills terminals. No lock is held meanwhile.
+    fn close(self) -> usize {
+        let n = self.attempts.len() + self.sessions.len() + self.terminals.len();
+        for a in &self.attempts {
+            a.cancel();
+        }
+        for s in &self.sessions {
+            s.disconnect();
+        }
+        for t in &self.terminals {
+            t.close();
+        }
+        n
+    }
+
+    fn close_in_background(self) {
+        let spawned = std::thread::Builder::new()
+            .name("page-load-cleanup".into())
+            .spawn(move || {
+                let n = self.close();
+                log::info!("page load: closed {n} leftover session(s), attempt(s) and terminal(s)");
+            });
+        if let Err(e) = spawned {
+            log::warn!("page load: could not start the cleanup thread: {e}");
+        }
+    }
 }
 
 /// Installs state, the navigation guard and all bridge commands.
@@ -563,6 +602,7 @@ pub fn configure<R: Runtime>(
         // AI commit messages: opt-in, idle until a provider is set in 설정 → AI.
         .manage(ai::AiState::default())
         .invoke_handler(tauri::generate_handler![
+            locale::installer_language,
             list_hosts,
             connect,
             disconnect,
@@ -727,6 +767,8 @@ pub fn run() {
                 .cloned();
             if let Some(config) = config {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                    // Installer language for the UI's first-run language (see locale.rs).
+                    .initialization_script(locale::init_script())
                     .on_new_window(|url, _features| {
                         log::warn!(
                             "blocked a new window for {}",
@@ -780,5 +822,49 @@ mod tests {
         assert_eq!(ok("http://localhost:1420/"), cfg!(debug_assertions));
         assert!(!ok("http://localhost:8080/"));
         assert!(!ok("http://tauri.localhost:8080/"));
+    }
+
+    fn state() -> AppState {
+        AppState {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            attempts: Arc::new(Mutex::new(HashMap::new())),
+            askpass: Mutex::new(None),
+            opts: BackendOptions::default(),
+        }
+    }
+
+    #[test]
+    fn stale_set_empties_the_maps_at_once_and_closes_off_thread() {
+        let st = state();
+        let attempts: Vec<Arc<Attempt>> = (0..20).map(|_| Arc::new(Attempt::default())).collect();
+        for (i, a) in attempts.iter().enumerate() {
+            lock(&st.attempts).insert(format!("a{i}"), a.clone());
+        }
+        let terminals = terminal::Terminals::default();
+        let t0 = std::time::Instant::now();
+        let stale = StaleSet::take(Some(&st), Some(&terminals));
+        assert!(t0.elapsed() < Duration::from_millis(200));
+        // Anything registered after the take (the new page's connect) is untouched.
+        lock(&st.attempts).insert("new".into(), Arc::new(Attempt::default()));
+        assert!(!stale.is_empty());
+        assert_eq!(stale.close(), 20);
+        assert!(attempts.iter().all(|a| a.is_cancelled()));
+        let left = lock(&st.attempts);
+        assert_eq!(left.len(), 1);
+        assert!(!left["new"].is_cancelled());
+        assert!(StaleSet::take(None, None).is_empty());
+    }
+
+    #[test]
+    fn stale_set_survives_poisoned_locks() {
+        let st = state();
+        let a = st.attempts.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = a.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        lock(&st.attempts).insert("x".into(), Arc::new(Attempt::default()));
+        assert_eq!(StaleSet::take(Some(&st), None).close(), 1);
     }
 }

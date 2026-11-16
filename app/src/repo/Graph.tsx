@@ -36,6 +36,7 @@ import type { GraphOrder, GraphRow } from "../protocol";
 import { useGraphDrag, type GraphDnd, type RowDnd } from "./useGraphDrag";
 import { orderLabels } from "../app/settingsText";
 import { cx } from "../ui/util";
+import { perfMark, perfOn } from "../core/perf";
 
 const OVERSCAN = 10;
 const MAX_VIRT = 12_000_000;
@@ -77,6 +78,8 @@ export interface GraphProps {
   ensure: (start: number, end: number) => void;
   version: number;
   gen: number;
+  /** Where a commit is now (graph row, no WIP), for keeping the view steady across reloads. */
+  findRow?: (sha: string) => Promise<number | null>;
   selected: number | null;
   onSelect: (displayIndex: number) => void;
   /** Right-click / menu key on a row (display index). */
@@ -186,6 +189,31 @@ export function Graph(p: GraphProps) {
     prevWip.current = p.hasWip;
   }, [p.hasWip]);
 
+  // Live updates reload the graph and new commits land above the view: keep the selected row
+  // (when it is on screen) or else the top row where it was, by moving the scroll by the number
+  // of rows it shifted. At the very top nothing moves, so new commits show up there.
+  const seenGen = useRef(p.gen);
+  const anchorNow = useRef<() => void>(() => {});
+  anchorNow.current = () => {
+    const el = scrollRef.current;
+    if (!el || !p.findRow || el.scrollTop <= 0) return;
+    const lastVisible = Math.min(count - 1, first + Math.floor((height - BOTTOM_SPACE) / GEO.row));
+    const sel = p.selected;
+    const d = sel !== null && sel >= wipOff && sel >= first && sel <= lastVisible ? sel : Math.max(first, wipOff);
+    const sha = p.get(d - wipOff)?.sha;
+    if (!sha) return;
+    void p.findRow(sha).then((row) => {
+      const now = scrollRef.current;
+      if (row === null || !now || row + wipOff === d) return;
+      now.scrollTop += ((row + wipOff - d) * GEO.row) / ratio;
+    });
+  };
+  useLayoutEffect(() => {
+    if (seenGen.current === p.gen) return;
+    seenGen.current = p.gen;
+    anchorNow.current();
+  }, [p.gen]);
+
   // Graph column follows the widest row on screen: it grows at once and
   // shrinks only after scrolling has been idle for a moment (no jumping).
   const shrinkTimer = useRef<number | null>(null);
@@ -255,6 +283,7 @@ export function Graph(p: GraphProps) {
   useLayoutEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
+    const perfT0 = perfOn() ? performance.now() : 0;
     const h = Math.max(1, (end - start) * GEO.row);
     cv.width = Math.round(graphW * dpr);
     cv.height = Math.round(h * dpr);
@@ -478,6 +507,7 @@ export function Graph(p: GraphProps) {
         ctx.fillText(initials(r.author), x, y + GEO.initials * 0.36);
       }
     }
+    if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start });
   }, [start, end, graphW, clipped, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
@@ -574,7 +604,9 @@ export function Graph(p: GraphProps) {
           key="wip"
           className={cx("grow wip", p.selected === d && "sel")}
           style={{ top: d * GEO.row + offset }}
+          data-d={d}
           onClick={() => p.onSelect(d)}
+          onContextMenu={p.onRowMenu ? (e) => (p.onSelect(d), p.onRowMenu!(e, d)) : undefined}
           role="row"
           aria-rowindex={d + 1}
           aria-selected={p.selected === d}

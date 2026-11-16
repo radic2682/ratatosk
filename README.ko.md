@@ -144,7 +144,10 @@ macOS와 Linux 데스크톱, 32비트 ARM 서버, Linux가 아닌 서버는 아�
 
 설치 파일은 [Releases](https://github.com/radic2682/strata/releases) 페이지에 있습니다.
 
-- `Strata_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 현재 사용자에게만 설치합니다.
+- `Strata_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 관리자 권한 없이 현재 사용자에게만 설치하고, 기본 위치는 `%LOCALAPPDATA%\Strata`입니다. 설치 창에는 **설치** 단추, **설치 위치 바꾸기** 링크, 언어 메뉴(한국어 또는 English, 처음에는 Windows 언어)가 있습니다. Strata는 설정에서 언어를 따로 고르기 전까지 여기서 고른 언어로 켜집니다. 시작 메뉴에 등록하고, 바탕화면 바로가기는 만들지 않습니다.
+  - 앱 안에서 업데이트하면 같은 설치 창이 뜨고, 설정은 그대로 남습니다.
+  - 지울 때는 Windows 설정 > 앱 > 설치된 앱에서 지웁니다. 설정과 기록(`%APPDATA%\dev.strata.app`, `%LOCALAPPDATA%\dev.strata.app`)은 남깁니다. 이것까지 지우려면 두 폴더를 직접 지우세요.
+  - 스크립트로 설치할 때는 `Strata_<버전>_x64-setup.exe /S`로 창 없이 설치합니다. 위치를 정하려면 `/D=<폴더>`를 맨 끝에 붙입니다. 창 없이 지우려면 `"%LOCALAPPDATA%\Strata\uninstall.exe" /S`를 실행합니다.
 - `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 둘 다 들어 있습니다.
 - 설치 파일에 아직 코드 서명이 없어서, 처음 실행할 때 Windows SmartScreen이 "Windows의 PC 보호"를 띄울 수 있습니다. **추가 정보**를 누르고 **실행**을 누르세요. 업데이트는 설치 전에 Strata 자체 서명으로 확인합니다. [FAQ](docs/FAQ.ko.md)와 [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)를 참고하세요.
 

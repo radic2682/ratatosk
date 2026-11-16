@@ -1,0 +1,49 @@
+// Helpers shared by the branch / history / stash / dnd specs (selectors for the repo view).
+import type { Locator, Page } from "@playwright/test";
+import { dialog, expect, menu, open, pick, view } from "./fixtures";
+
+/** A plain repo (strata, 5000 commits, feature/graph-canvas checked out, 7 changed files). */
+export const openPlain = (page: Page, flags: string[] = []) => open(page, "plain", { waitFor: "repo", flags });
+
+const exact = (s: string) => new RegExp(`^${s.replace(/[.*+?^${}()|[\]\/]/g, "\$&")}$`);
+
+export const side = (page: Page) => view(page).locator(".side");
+/** Local branch row in the sidebar. */
+export const localRow = (page: Page, name: string) => side(page).locator(".row-s[aria-selected]:not(.sub)").filter({ has: page.locator(".row-t", { hasText: exact(name) }) });
+/** Remote-tracking branch row (name without the remote prefix) in the sidebar. */
+export const remoteRow = (page: Page, short: string) => side(page).locator(".row-s.sub").filter({ has: page.locator(".row-t", { hasText: exact(short) }) });
+export const tagRow = (page: Page, name: string) => side(page).locator(".row-s.dim[role=treeitem]").filter({ has: page.locator(".row-t", { hasText: exact(name) }) });
+export const stashRows = (page: Page) => side(page).locator(".row-s.stash");
+/** Names of the local branches listed in the sidebar. */
+export const localNames = (page: Page) => side(page).locator(".row-s[aria-selected]:not(.sub) .row-t").allTextContents();
+
+/** The checked-out branch, as the toolbar's branch button shows it. */
+export const currentBranch = (page: Page) => view(page).locator(".toolbar .pick-t");
+/** A branch chip in the graph (local, head or remote). */
+export const chip = (page: Page, name: string) => view(page).locator(".graph-pane .ref[data-ref]").filter({ has: page.locator(".ref-t", { hasText: exact(name) }) }).first();
+/** Graph row (display order, 0 = work-in-progress row) carrying the chip `name`. */
+export const rowWithChip = (page: Page, name: string) => view(page).locator(".graph-pane [role=row]").filter({ has: page.locator(".ref-t", { hasText: exact(name) }) }).first();
+
+export const tb = (page: Page, name: string | RegExp) => view(page).locator(".toolbar").getByRole("button", { name });
+export const confirmBtn = (page: Page, name: string | RegExp) => dialog(page).getByRole("button", { name, exact: typeof name === "string" });
+
+/** Context menu on a locator, then a click on an item. */
+export async function ctx(page: Page, target: Locator, item: string | RegExp) {
+  await target.scrollIntoViewIfNeeded();
+  await target.click({ button: "right" });
+  await pick(page, item);
+}
+
+
+/** Error dialog (the app's ErrorDialog). */
+export const errorDialog = (page: Page) => page.getByRole("dialog").filter({ hasText: /못했습니다/ }).last();
+
+/** Summaries (message column) of the graph rows from `from` on. */
+export async function summaries(page: Page, from = 0, n = 8): Promise<string[]> {
+  const rs = view(page).locator(".graph-pane [role=row] .c-msg");
+  await expect(rs.nth(from)).toBeVisible();
+  const all = await rs.allTextContents();
+  return all.slice(from, from + n).map((s) => s.trim());
+}
+
+export { menu };

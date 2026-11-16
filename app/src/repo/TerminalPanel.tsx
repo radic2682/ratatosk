@@ -72,8 +72,10 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    // WebGL draws to a canvas: xterm's DOM renderer injects <style> elements, which release
-    // builds' CSP nonce would block. Without WebGL we fall back to the DOM renderer.
+    // WebGL draws to a canvas, so nothing is injected at runtime. xterm's DOM renderer injects
+    // <style> elements: today's CSP allows inline styles, but Tauri adds a nonce to style-src when
+    // the CSP lists hashes or nonces, and then inline styles stop working (see CLAUDE.md).
+    // Without WebGL we fall back to the DOM renderer.
     try {
       const gl = new WebglAddon();
       gl.onContextLoss(() => gl.dispose());
@@ -83,6 +85,9 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
     }
     termRef.current = term;
     fitRef.current = fit;
+    // Browser tests (app/e2e) read the screen from the buffer: the WebGL renderer has no DOM rows.
+    const e2eTerms = (window as unknown as { __STRATA_E2E__?: boolean; __strataTerms?: Terminal[] });
+    if (e2eTerms.__STRATA_E2E__) (e2eTerms.__strataTerms ??= []).push(term);
     try {
       fit.fit();
     } catch {
@@ -158,12 +163,18 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
       bin.dispose();
       resize.dispose();
       if (idRef.current) void bridge.terminalClose(idRef.current).catch(() => {});
+      if (e2eTerms.__strataTerms) e2eTerms.__strataTerms = e2eTerms.__strataTerms.filter((x) => x !== term);
       term.dispose();
     };
   }, [target, cwd]);
 
+  // App sets data-theme in its own effect, which runs after this child's: read the tokens a frame
+  // later, or the terminal shows the previous theme (Graph.tsx waits the same way).
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = themeOf();
+    const id = requestAnimationFrame(() => {
+      if (termRef.current) termRef.current.options.theme = themeOf();
+    });
+    return () => cancelAnimationFrame(id);
   }, [theme]);
 
   useEffect(() => {

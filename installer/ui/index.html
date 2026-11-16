@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Strata</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main id="app" data-state="loading">
+      <section class="hero">
+        <img class="logo" src="logo.png" alt="" width="64" height="64" draggable="false" />
+        <h1 class="name">Strata</h1>
+      </section>
+
+      <section class="body">
+        <p id="line1" class="line1"></p>
+        <p id="line2" class="line2"></p>
+        <div id="progress" class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+          <div id="bar" class="bar"></div>
+        </div>
+        <div class="actions">
+          <button id="primary" class="btn primary" type="button"></button>
+          <button id="secondary" class="btn" type="button"></button>
+        </div>
+        <div id="links" class="links">
+          <span id="path" class="path"></span>
+          <button id="link" class="link" type="button"></button>
+        </div>
+      </section>
+
+      <div id="lang" class="lang">
+        <button id="langBtn" class="lang-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span id="langName"></span>
+          <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" /></svg>
+        </button>
+        <div id="langMenu" class="lang-menu" role="menu" hidden>
+          <button type="button" role="menuitemradio" data-lang="ko">한국어</button>
+          <button type="button" role="menuitemradio" data-lang="en">English</button>
+        </div>
+      </div>
+
+      <!-- Last in the tab order: Tab goes to the main button first. -->
+      <button id="close" class="close" type="button">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </main>
+  </body>
+</html>

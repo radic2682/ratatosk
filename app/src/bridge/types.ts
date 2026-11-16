@@ -31,7 +31,12 @@ export interface PromptClosedPayload {
   promptId: string;
 }
 
-export type PromptKind = "password" | "otp" | "hostKey" | "passphrase" | "other";
+/**
+ * `notice`: information only (ssh's askpass hint `none`, e.g. a login banner): nothing to type,
+ * dismissing answers null and does not cancel the login. `confirm`: a yes/no question (hint
+ * `confirm`): answer "yes" or null.
+ */
+export type PromptKind = "password" | "otp" | "hostKey" | "passphrase" | "other" | "notice" | "confirm";
 
 export interface PromptPayload {
   promptId: string;

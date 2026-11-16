@@ -411,6 +411,7 @@ export default function App() {
               onReconnect={() => t.target && connect(t.id, t.target, t.info?.root)}
               onOpenPicker={() => patch(t.id, { phase: "picker", pickerPath: t.info ? parentDir(t.info.root) : undefined })}
               onDisconnected={(detail) => patch(t.id, (x) => (x.conn === "closed" ? {} : { conn: "closed", connDetail: detail }))}
+              onStalled={(stalled) => patch(t.id, (x) => ((x.stalled ?? false) === stalled ? {} : { stalled }))}
               onOpenRepoTab={(path) => {
                 if (!t.target) return;
                 const id = addTab();

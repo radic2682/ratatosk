@@ -192,6 +192,7 @@ export function RebaseDialog({
                   <button
                     type="button"
                     className="rb-grip"
+                    data-drag-handle
                     aria-label={t("{n}번째 커밋 옮기기 (Alt+↑/↓)", { n: i + 1 })}
                     data-tip={t("끌거나 Alt+↑/↓로 순서 바꾸기")}
                     onKeyDown={(e) => {

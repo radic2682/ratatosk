@@ -103,11 +103,12 @@ export function useGraphDrag(opts: {
       if (!rowEl) return;
       const d = Number(rowEl.dataset.d);
       const row = rowAt(d);
-      if (!row) return;
+      // The work-in-progress row has no commit, but dragging it still explains why it can't move.
+      if (!row && !rowEl.classList.contains("wip")) return;
       const chipEl = el.closest<HTMLElement>(".ref[data-drag]");
       const chip = chipEl ? chipOf(d) : undefined;
       const src: Source =
-        chip && chipEl ? { kind: "branch", d, name: chipEl.dataset.ref!, sha: row.sha, chip } : { kind: "commit", d, row };
+        chip && chipEl && row ? { kind: "branch", d, name: chipEl.dataset.ref!, sha: row.sha, chip } : { kind: "commit", d, row: row as GraphRow };
       const x0 = e.clientX;
       const y0 = e.clientY;
       let started = false;

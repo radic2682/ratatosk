@@ -1,11 +1,12 @@
 // In-memory fake repository for the mock bridge. Mutations change state and
 // return the events the real server's watcher would send.
-import type { FlowConfig, FlowKind, FlowPrefixes, GraphOrder, PlanCommit, RebaseStep, UndoEntry, UndoKind, Worktree } from "../../protocol";
+import type { FlowConfig, FlowKind, FlowPrefixes, GraphOrder, PlanCommit, PlanLine, RebaseStep, UndoEntry, UndoKind, Worktree } from "../../protocol";
 import type {
   Branch,
   ChangeKind,
   CommitDetail,
   DiffTarget,
+  DiffLine,
   Event,
   FileChange,
   FileDiff,
@@ -22,6 +23,9 @@ import type {
   RepoInfo,
   RpcError,
   Status,
+  Submodule,
+  SubmoduleStatus,
+  LfsLockInfo,
 } from "../../protocol";
 import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
 import { compactDowns, dateOrder, layoutRows, mockAuthorTime, type MockCommit } from "./lanes";
@@ -53,6 +57,9 @@ interface WFile {
   kind: ChangeKind;
   parts: Part[];
   truncated?: boolean;
+  /** Tracked by Git LFS / a submodule entry (the "#demo=extras" repo). */
+  lfs?: boolean;
+  submodule?: SubmoduleStatus;
 }
 interface MockStash {
   message: string;
@@ -109,6 +116,7 @@ export class MockRepo {
       case "big":
         this.generate(5000, "feature/graph-canvas");
         this.seedWorkTree(true);
+        if (typeof location !== "undefined" && location.hash.includes("demo=extras")) this.seedExtras();
         break;
       case "wide":
         this.generate(900, null, 18);
@@ -259,7 +267,44 @@ export class MockRepo {
       huge.truncated = true;
       this.files.push(huge);
       this.files.push(this.modified(LONG_PATH, 1, "untracked"));
+      // Opt-in states for the browser tests: `#demo=main&lfsimg` / `&rename`.
+      if (hashHas("lfsimg")) this.seedLfsImage();
+      if (hashHas("rename")) this.seedRename();
+      if (hashHas("worddiff")) this.seedWordDiff();
+      if (hashHas("binfile")) this.files.push({ path: "assets/data.bin", oldPath: null, kind: "modified", parts: [{ hunk: null, staged: false }] });
     }
+  }
+
+  /** An LFS-tracked image: the diff is of pointer text, the new blob's object isn't on the server. */
+  private seedLfsImage() {
+    const lines: DiffLine[] = [
+      { kind: "context", oldNo: 1, newNo: 1, text: "version https://git-lfs.github.com/spec/v1" },
+      { kind: "context", oldNo: 2, newNo: 2, text: `oid sha256:${"c".repeat(64)}` },
+      { kind: "remove", oldNo: 3, newNo: null, text: "size 40960" },
+      { kind: "add", oldNo: null, newNo: 3, text: "size 81920" },
+    ];
+    const hunk = withId({ header: "@@ -1,3 +1,3 @@", oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines });
+    this.files.push({ path: "assets/hero.png", oldPath: null, kind: "modified", lfs: true, parts: [{ hunk, staged: false }] });
+  }
+
+  /** One changed line whose old and new text differ by a single word (intra-line marks). */
+  private seedWordDiff() {
+    const lines: DiffLine[] = [
+      { kind: "context", oldNo: 4, newNo: 4, text: "let lane = 0;" },
+      { kind: "remove", oldNo: 5, newNo: null, text: "const lane = free.pop() ?? next++;" },
+      { kind: "add", oldNo: null, newNo: 5, text: "const lane = free.shift() ?? next++;" },
+      { kind: "context", oldNo: 6, newNo: 6, text: "lanes.set(sha, { lane, color });" },
+    ];
+    const hunk = withId({ header: "@@ -4,3 +4,3 @@", oldStart: 4, oldLines: 3, newStart: 4, newLines: 3, lines });
+    this.files.push({ path: "src/graph/colors.ts", oldPath: null, kind: "modified", parts: [{ hunk, staged: false }] });
+  }
+
+  private seedRename() {
+    const f = this.modified("src/graph/draw.ts", 1);
+    f.kind = "renamed";
+    f.oldPath = "src/graph/render.ts";
+    f.parts.forEach((p) => (p.staged = true));
+    this.files.push(f);
   }
 
   private seedMerge() {
@@ -283,13 +328,67 @@ export class MockRepo {
 
   // ───────────── v0.2: worktrees, merge editor, gitflow ─────────────
 
-  extraWorktrees: { path: string; branch: string }[] = [{ path: "/home/dev/projects/strata-hotfix", branch: "hotfix/1.2.1" }];
+  extraWorktrees: { path: string; branch: string; prunable?: boolean }[] = [{ path: "/home/dev/projects/strata-hotfix", branch: "hotfix/1.2.1" }];
   flow: FlowConfig | null = null;
+
+  /** "#demo=extras": the big repo also has submodules, LFS files with locks and a prunable worktree. */
+  extras = false;
+  submodules: Submodule[] = [];
+  locks: LfsLockInfo[] = [];
+
+  private seedExtras() {
+    this.extras = true;
+    this.submodules = [
+      { path: "vendor/lib", name: "lib", url: "https://user:secret@git.example.com/team/lib.git", recordedSha: "3f2a1b9c0d", headSha: "3f2a1b9c0d", status: "clean" },
+      { path: "vendor/ui-kit", name: "ui-kit", url: "git@git.example.com:team/ui-kit.git", recordedSha: "8c7d6e5f4a", headSha: null, status: "uninitialized" },
+      { path: "vendor/codec", name: "codec", url: "git@git.example.com:team/codec.git", recordedSha: "1a2b3c4d5e", headSha: "9f8e7d6c5b", status: "outOfDate" },
+    ];
+    const ptr = (before: number, after: number) => ({
+      hunk: withId({
+        header: "@@ -1,3 +1,3 @@",
+        oldStart: 1,
+        oldLines: 3,
+        newStart: 1,
+        newLines: 3,
+        lines: [
+          { kind: "context" as const, oldNo: 1, newNo: 1, text: "version https://git-lfs.github.com/spec/v1" },
+          { kind: "context" as const, oldNo: 2, newNo: 2, text: "oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393" },
+          { kind: "remove" as const, oldNo: 3, newNo: null, text: `size ${before}` },
+          { kind: "add" as const, oldNo: null, newNo: 3, text: `size ${after}` },
+        ],
+      }),
+      staged: false,
+    });
+    this.files.push(
+      { path: "design/mockup.psd", oldPath: null, kind: "modified", lfs: true, parts: [ptr(1048576, 2097152)] },
+      { path: "design/other-people.psd", oldPath: null, kind: "modified", lfs: true, parts: [ptr(2048, 4096)] },
+      { path: "vendor/codec", oldPath: null, kind: "modified", submodule: "outOfDate", parts: [{ hunk: null, staged: false }] },
+    );
+    this.locks = [{ id: "7", path: "design/other-people.psd", owner: "mina", lockedAt: "2026-11-14T09:00:00Z", ours: false }];
+    this.extraWorktrees.push({ path: "/home/dev/projects/strata-gone", branch: "spike/old", prunable: true });
+  }
+
+  lfsLock(path: string): Event[] {
+    if (this.locks.some((l) => l.path === path)) fail("conflict", `${path} is already locked`);
+    this.locks.push({ id: String(10 + this.locks.length), path, owner: "dev", lockedAt: "2026-11-15T01:00:00Z", ours: true });
+    return [{ type: "workTreeChanged", paths: [path] }];
+  }
+
+  lfsUnlock(path: string): Event[] {
+    this.locks = this.locks.filter((l) => l.path !== path);
+    return [{ type: "workTreeChanged", paths: [path] }];
+  }
+
+  worktreePrune(): Event[] {
+    this.extraWorktrees = this.extraWorktrees.filter((w) => !w.prunable);
+    this.rows = null;
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
 
   worktrees(): Worktree[] {
     return [
       { path: this.root, branch: this.headBranch, head: this.headSha, locked: false, prunable: false, isMain: true, isCurrent: true },
-      ...this.extraWorktrees.map((w) => ({ path: w.path, branch: w.branch, head: this.headSha, locked: false, prunable: false, isMain: false, isCurrent: false })),
+      ...this.extraWorktrees.map((w) => ({ path: w.path, branch: w.branch, head: this.headSha, locked: false, prunable: !!w.prunable, isMain: false, isCurrent: false })),
     ];
   }
 
@@ -304,7 +403,7 @@ export class MockRepo {
 
   worktreeRemove(path: string): Event[] {
     this.extraWorktrees = this.extraWorktrees.filter((w) => w.path !== path);
-    return [];
+    return [{ type: "refsChanged", total: this.commits.length }];
   }
 
   /** Index stages of a conflicted file for the merge editor (made-up C source with two conflicts). */
@@ -431,6 +530,7 @@ export class MockRepo {
       watchMode: this.watchMode,
       bare: this.root.endsWith(".git"),
       order: this.order,
+      ...(this.extras ? { submodules: this.submodules, lfs: { installed: true, trackedPatterns: ["*.psd", "assets/*.bin"] } } : {}),
     };
   }
 
@@ -524,7 +624,7 @@ export class MockRepo {
       let kind = f.kind;
       if (staged && (kind === "untracked" || kind === "conflicted")) kind = kind === "untracked" ? "added" : "modified";
       if (!staged && partial && kind === "untracked") kind = "modified";
-      return { path: f.path, oldPath: f.oldPath, kind, added: binary ? null : n.added, removed: binary ? null : n.removed };
+      return { path: f.path, oldPath: f.oldPath, kind, added: binary ? null : n.added, removed: binary ? null : n.removed, ...(f.lfs ? { lfs: true } : {}), ...(f.submodule ? { submodule: f.submodule } : {}) };
     };
     return {
       branch: this.headBranch,
@@ -551,7 +651,7 @@ export class MockRepo {
     const hunks = binary ? [] : parts.map((p) => p.hunk!);
     // Conflicted files and the cut-off last hunk of a truncated diff must not be staged.
     const marked = hunks.map((h, i) => ({ ...h, complete: f.kind !== "conflicted" && !(f.truncated && i === hunks.length - 1) }));
-    return { path, oldPath: f.oldPath, binary, truncated: !!f.truncated, hunks: marked };
+    return { path, oldPath: f.oldPath, binary, truncated: !!f.truncated, hunks: marked, ...(f.lfs ? { lfs: true } : {}) };
   }
 
   private commitFiles(sha: string): FileChange[] {
@@ -656,6 +756,16 @@ export class MockRepo {
     return c.sha;
   }
 
+  /** Someone else committed on the server: `n` new commits on top of HEAD (browser tests). */
+  externalCommits(n: number): Event[] {
+    let head = this.headSha;
+    for (let i = 0; i < n; i++) {
+      head = this.newCommit(head ? [head] : [], `Remote commit ${++this.changeSeq}`, "");
+      this.moveHead(head);
+    }
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
   private moveHead(sha: string) {
     this.headSha = sha;
     if (this.headBranch) this.branches.set(this.headBranch, sha);
@@ -715,6 +825,10 @@ export class MockRepo {
     } else if (this.bySha.has(branch)) {
       this.headBranch = null;
       this.headSha = branch;
+    } else if (this.tags.has(branch)) {
+      // A tag name checks out the tagged commit, detached.
+      this.headBranch = null;
+      this.headSha = this.tags.get(branch)!;
     } else fail("gitFailed", `error: pathspec '${branch}' did not match any file(s) known to git`);
     this.dirty();
     return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
@@ -848,6 +962,11 @@ export class MockRepo {
     return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: take.map((f) => f.path) }, { type: "indexChanged" }];
   }
 
+  /** A stash made by someone else (no event): moves every index, so the client's list goes stale. */
+  pushStashQuietly() {
+    this.stashes.unshift({ message: "On main: 다른 사람의 Stash", sha: this.r.sha(), files: [this.modified("README.md", 1)] });
+  }
+
   stashApply(index: number, drop: boolean): Event[] {
     const s = this.stashes[index];
     if (!s) fail("notFound", `stash@{${index}} is not a valid reference`);
@@ -931,7 +1050,9 @@ export class MockRepo {
 
   ignore(pattern: string): Event[] {
     const re = globToRe(pattern);
-    this.files = this.files.filter((x) => !(x.kind === "untracked" && (re.test(x.path) || x.path.startsWith(pattern.replace(/\/$/, "") + "/"))));
+    // Like .gitignore: a pattern without a slash matches the name in any folder.
+    const base = pattern.includes("/") ? null : globToRe(pattern);
+    this.files = this.files.filter((x) => !(x.kind === "untracked" && (re.test(x.path) || base?.test(x.path.split("/").pop()!) || x.path.startsWith(pattern.replace(/\/$/, "") + "/"))));
     let gi = this.files.find((x) => x.path === ".gitignore");
     if (!gi) {
       gi = this.modified(".gitignore", 1, "modified");
@@ -942,6 +1063,7 @@ export class MockRepo {
   }
 
   template(): string | null {
+    if (hashHas("tpl")) return "Add feature\n\n# Describe what and why.\nWhy this change";
     return this.name === "strata" ? "\n\n# 무엇을 왜 바꿨는지 적으세요.\n# Co-authored-by: 이름 <메일>" : null;
   }
 
@@ -1044,12 +1166,23 @@ export class MockRepo {
 
   // ── interactive rebase ──
 
-  rebasePlan(onto: string): { ontoSha: string; headSha: string; branch: string; commits: PlanCommit[] } {
+  rebasePlan(onto: string, keepMerges = false): { ontoSha: string; headSha: string; branch: string; commits: PlanCommit[]; lines?: PlanLine[] } {
     if (!this.headBranch || !this.headSha) fail("badRequest", "HEAD is detached: check out a branch first");
     const ontoSha = this.bySha.get(onto)?.sha ?? this.branches.get(onto) ?? this.remote.get(onto) ?? this.tags.get(onto);
     if (!ontoSha) fail("notFound", `unknown revision '${onto}'`);
     const base = this.reach(ontoSha);
     const list = [...this.reach(this.headSha)].filter((x) => !base.has(x)).map((x) => this.bySha.get(x)!);
+    if (keepMerges) {
+      if (this.files.length) fail("badRequest", "cannot rebase with merges: your work tree has uncommitted changes");
+      const todo = this.mergeTodo(ontoSha);
+      return {
+        ontoSha,
+        headSha: this.headSha,
+        branch: this.headBranch,
+        commits: todo.map((t) => ({ sha: t.c.sha, short: t.c.sha.slice(0, 7), summary: t.c.summary, author: t.c.author, time: t.c.time, ...(t.c.parents.length > 1 ? { merge: true } : {}) })),
+        lines: todo.map((t) => ({ kind: t.c.parents.length > 1 ? "merge" : "pick", line: `${t.c.parents.length > 1 ? "merge" : "pick"} ${t.c.sha.slice(0, 7)} ${t.c.summary}`, sha: t.c.sha, segment: t.seg })),
+      };
+    }
     if (list.some((c) => c.parents.length > 1)) fail("badRequest", "the range contains merge commits");
     list.sort((a, b) => a.time - b.time);
     return {
@@ -1060,7 +1193,97 @@ export class MockRepo {
     };
   }
 
-  rebaseInteractive(onto: string, steps: RebaseStep[]): Event[] {
+  /**
+   * Todo order of a --rebase-merges plan: oldest first, a merge after both of its sides. Picks of one
+   * line of history share a segment; a side branch and everything after a merge start a new one.
+   */
+  private mergeTodo(ontoSha: string): { c: MockCommit; seg: number }[] {
+    const base = this.reach(ontoSha);
+    const out: { c: MockCommit; seg: number }[] = [];
+    const seen = new Set<string>();
+    let seg = 0;
+    const walk = (sha: string) => {
+      const c = this.bySha.get(sha);
+      if (!c || base.has(sha) || seen.has(sha)) return;
+      seen.add(sha);
+      if (c.parents.length > 1) {
+        walk(c.parents[0]);
+        for (const p of c.parents.slice(1)) {
+          if (!base.has(p) && !seen.has(p)) seg++;
+          walk(p);
+        }
+        seg++;
+        out.push({ c, seg: seg - 1 });
+        return;
+      }
+      if (c.parents[0]) walk(c.parents[0]);
+      out.push({ c, seg });
+    };
+    walk(this.headSha!);
+    return out;
+  }
+
+  /** RebaseInteractive with keepMerges: merges are replayed on the rewritten sides, picks follow the steps. */
+  private rebaseMerges(onto: string, steps: RebaseStep[]): Event[] {
+    const plan = this.rebasePlan(onto, true);
+    const todo = this.mergeTodo(plan.ontoSha);
+    const base = this.reach(plan.ontoSha);
+    const want = new Set(todo.filter((t) => t.c.parents.length === 1).map((t) => t.c.sha));
+    if (steps.length !== want.size || steps.some((x) => !want.has(x.sha)) || new Set(steps.map((x) => x.sha)).size !== steps.length) fail("conflict", "the plan changed: reload it");
+    if (steps.some((x) => x.action === "reword" && !x.message?.trim())) fail("badRequest", "reword needs a message");
+    const segOf = new Map(todo.map((t) => [t.c.sha, t.seg]));
+    const bySeg = new Map<number, RebaseStep[]>();
+    for (const st of steps) bySeg.set(segOf.get(st.sha)!, [...(bySeg.get(segOf.get(st.sha)!) ?? []), st]);
+    for (const g of bySeg.values()) {
+      const f = g.find((x) => x.action !== "drop");
+      if (f && (f.action === "squash" || f.action === "fixup")) fail("badRequest", "the first commit of a segment can't be squash or fixup");
+    }
+    const map = new Map<string, string>(); // old sha -> the new commit it became
+    const tip = new Map<number, string>(); // segment -> its new tip
+    const done = new Set<number>();
+    const mapped = (sha: string) => {
+      const s = segOf.get(sha);
+      if (s !== undefined && done.has(s)) return tip.get(s)!;
+      return map.get(sha) ?? (base.has(sha) && sha !== plan.ontoSha ? plan.ontoSha : sha);
+    };
+    let last = plan.ontoSha;
+    for (const t of todo) {
+      if (t.c.parents.length > 1) {
+        const parents = t.c.parents.map((p, i) => (i === 0 || !base.has(p) ? mapped(p) : p));
+        last = this.newCommit(parents, t.c.summary, t.c.body);
+        map.set(t.c.sha, last);
+        continue;
+      }
+      if (done.has(t.seg)) continue;
+      let cur = mapped(t.c.parents[0]);
+      done.add(t.seg);
+      for (const st of bySeg.get(t.seg) ?? []) {
+        const old = this.bySha.get(st.sha)!;
+        if (st.action === "drop") {
+          map.set(st.sha, cur);
+          continue;
+        }
+        if (st.action === "squash" || st.action === "fixup") {
+          const prev = this.bySha.get(cur)!;
+          if (st.action === "squash") prev.body = [prev.body, old.summary, old.body].filter(Boolean).join("\n\n");
+          map.set(st.sha, cur);
+          continue;
+        }
+        const msg = st.action === "reword" ? st.message! : [old.summary, old.body].filter(Boolean).join("\n");
+        const [sum, ...rest] = msg.split("\n");
+        cur = this.newCommit([cur], sum, rest.join("\n").trim());
+        map.set(st.sha, cur);
+      }
+      tip.set(t.seg, cur);
+      last = cur;
+    }
+    this.moveHead(map.get(this.headSha!) ?? last);
+    this.prune();
+    return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
+  }
+
+  rebaseInteractive(onto: string, steps: RebaseStep[], keepMerges = false): Event[] {
+    if (keepMerges) return this.rebaseMerges(onto, steps);
     const plan = this.rebasePlan(onto);
     const want = new Set(plan.commits.map((c) => c.sha));
     if (steps.length !== want.size || steps.some((x) => !want.has(x.sha)) || new Set(steps.map((x) => x.sha)).size !== steps.length)
@@ -1280,6 +1503,11 @@ export class MockRepo {
     this.files.push(this.modified(p, 1, "untracked"));
     return [p];
   }
+}
+
+/** True when the page's hash carries this flag (`#demo=main&lfsimg`); false outside a browser. */
+function hashHas(flag: string): boolean {
+  return typeof location !== "undefined" && new RegExp(`[&#]${flag}(&|$)`).test(location.hash);
 }
 
 /** `*.log` style pattern → RegExp (only `*` is special). */

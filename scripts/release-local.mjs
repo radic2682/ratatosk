@@ -2,7 +2,8 @@
 // Linux and macOS bundles built elsewhere can be attached (--linux-dir, --mac-dir).
 //
 //   node scripts/release-local.mjs                    dry run: print the plan and what is missing (default)
-//   node scripts/release-local.mjs --build            checks, server binary, tauri build, collect dist-release/v<version>/
+//   node scripts/release-local.mjs --build            checks, server binary, tauri build, setup window
+//                                                     (scripts/build-setup.mjs --sign), collect dist-release/v<version>/
 //   node scripts/release-local.mjs --build --publish  the same, then `gh release create --verify-tag`
 //   --server-bin <arch>=<file>  use this Linux musl server binary for <arch> (x86_64 or aarch64) instead of
 //                         running scripts/build-server.sh; repeatable. An arch not given must already be in
@@ -130,7 +131,10 @@ export function serverAssetName(version, arch) {
 }
 export const sha256Line = (bytes, name) => `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`
 
-/** Picks the NSIS (with its updater .sig) and MSI artifacts for `version` from file names. */
+/** Bundle subfolder of the Windows download: scripts/build-setup.mjs writes the setup window there. */
+export const SETUP_DIR = 'setup'
+
+/** Picks the setup .exe (with its updater .sig) and MSI artifacts for `version` from file names. */
 export function selectWindowsArtifacts(nsisNames, msiNames, version) {
   const exes = nsisNames.filter((name) => name.endsWith('-setup.exe') && name.includes(`_${version}_`))
   if (exes.length === 0) throw new Error(`NSIS -setup.exe for ${version} was not generated.`)
@@ -237,8 +241,9 @@ export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildS
   steps.push(
     'node scripts/release-preflight.mjs (STRATA_REQUIRE_UPDATER=1)',
     `node scripts/write-updater-config.mjs -> ${UPDATER_CONFIG}`,
-    'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json',
-    'check NSIS -setup.exe and its .sig',
+    'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json (the inner NSIS setup)',
+    'node scripts/build-setup.mjs --sign: setup window + inner NSIS -> bundle/setup/Strata_<version>_x64-setup.exe, signed with the updater key',
+    'check the setup -setup.exe and its .sig',
     'collect installers, server binaries (x86_64, aarch64) + .sha256 into dist-release/v<version>/',
   )
   if (linuxDir !== null) steps.push(`attach the Linux .deb, .AppImage and its .sig from ${linuxDir}`)
@@ -430,15 +435,18 @@ async function main() {
   run('node', [join(root, 'scripts', 'release-preflight.mjs')], { env, cwd: root })
   run('node', [join(root, 'scripts', 'write-updater-config.mjs')], { env, cwd: root })
   run('npm', ['run', 'tauri', '--', 'build', '--config', 'src-tauri/tauri.updater.conf.json'], { env, cwd: app })
+  // The download is the setup window with the NSIS setup inside; it is signed again, so latest.json
+  // and the updater keep working. The inner NSIS file itself is not uploaded.
+  run('node', [join(root, 'scripts', 'build-setup.mjs'), '--sign'], { env, cwd: root })
 
   const target = process.env.CARGO_TARGET_DIR?.trim() || join(root, 'target')
   const bundle = join(target, 'release', 'bundle')
-  const windows = selectWindowsArtifacts(listDir(join(bundle, 'nsis')), listDir(join(bundle, 'msi')), version)
+  const windows = selectWindowsArtifacts(listDir(join(bundle, SETUP_DIR)), listDir(join(bundle, 'msi')), version)
 
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  copyFileSync(join(bundle, 'nsis', windows.nsis), join(dir, windows.nsis))
-  copyFileSync(join(bundle, 'nsis', windows.nsisSig), join(dir, windows.nsisSig))
+  copyFileSync(join(bundle, SETUP_DIR, windows.nsis), join(dir, windows.nsis))
+  copyFileSync(join(bundle, SETUP_DIR, windows.nsisSig), join(dir, windows.nsisSig))
   if (windows.msi) copyFileSync(join(bundle, 'msi', windows.msi), join(dir, windows.msi))
   if (windows.msiSig) copyFileSync(join(bundle, 'msi', windows.msiSig), join(dir, windows.msiSig))
   for (const { arch } of SERVER_ARCHES) {

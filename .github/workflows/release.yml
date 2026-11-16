@@ -222,6 +222,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --config src-tauri/tauri.updater.conf.json
+      # The download is the setup window (installer/) with the NSIS setup inside, signed again with
+      # the updater key so latest.json keeps working. The bare NSIS file is not uploaded.
+      - name: Build the setup window
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/build-setup.mjs --sign
       - name: Collect release files and write latest.json
         shell: pwsh
         run: |
@@ -231,8 +238,8 @@ jobs:
           $out = "dist-release/$tag"
           New-Item -ItemType Directory -Force $out | Out-Null
           $bundle = 'target/release/bundle'
-          $setup = Get-ChildItem "$bundle/nsis/*_${version}_*-setup.exe" | Select-Object -First 1
-          if ($null -eq $setup) { throw 'NSIS -setup.exe was not generated.' }
+          $setup = Get-ChildItem "$bundle/setup/*_${version}_*-setup.exe" | Select-Object -First 1
+          if ($null -eq $setup) { throw 'Setup -setup.exe was not generated (scripts/build-setup.mjs).' }
           if (-not (Test-Path "$($setup.FullName).sig")) { throw 'Updater signature (.sig) was not generated.' }
           Copy-Item $setup.FullName, "$($setup.FullName).sig" $out
           Get-ChildItem "$bundle/msi/*_${version}_*.msi*" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
