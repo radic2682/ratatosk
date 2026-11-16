@@ -1,5 +1,5 @@
-//! `strata serve`: the remote half of Strata. Speaks the Strata protocol
-//! (`strata-protocol`) over stdin/stdout and nothing else: no sockets, no
+//! `ratatosk serve`: the remote half of Ratatosk. Speaks the Ratatosk protocol
+//! (`ratatosk-protocol`) over stdin/stdout and nothing else: no sockets, no
 //! files written outside the repository.
 
 mod diff;
@@ -28,38 +28,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use strata_protocol::{
+use ratatosk_protocol::{
     read_frame, write_frame, ClientMsg, ErrorCode, FrameError, RpcError, RpcResult, ServerMsg,
     PROTOCOL_VERSION,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Diagnostics go to stderr only when `STRATA_LOG=1`: stdout carries frames,
+/// Diagnostics go to stderr only when `RATATOSK_LOG=1`: stdout carries frames,
 /// and over ssh stderr ends up in the app's log.
 pub fn log_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("STRATA_LOG").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var("RATATOSK_LOG").is_ok_and(|v| v == "1"))
 }
 
 #[macro_export]
 macro_rules! log {
     ($($t:tt)*) => {
         if $crate::log_enabled() {
-            eprintln!("[strata {}] {}", std::process::id(), format!($($t)*));
+            eprintln!("[ratatosk {}] {}", std::process::id(), format!($($t)*));
         }
     };
 }
 
-const USAGE: &str = "usage: strata serve      speak the Strata protocol on stdin/stdout
-       strata --version";
+const USAGE: &str = "usage: ratatosk serve      speak the Ratatosk protocol on stdin/stdout
+       ratatosk --version";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") if args.len() == 1 => serve(),
         Some("--version" | "-V" | "version") => {
-            println!("strata {VERSION} (protocol {PROTOCOL_VERSION})")
+            println!("ratatosk {VERSION} (protocol {PROTOCOL_VERSION})")
         }
         Some("--help" | "-h" | "help") => println!("{USAGE}"),
         // git runs these as its editors during an interactive rebase
@@ -74,7 +74,7 @@ fn main() {
                 rebase_i::message_editor(dir, file)
             };
             if let Err(e) = r {
-                eprintln!("strata: {e}");
+                eprintln!("ratatosk: {e}");
                 std::process::exit(1);
             }
         }
@@ -85,7 +85,7 @@ fn main() {
                 std::path::Path::new(&args[2]),
             );
             if let Err(e) = r {
-                eprintln!("strata: {e}");
+                eprintln!("ratatosk: {e}");
                 std::process::exit(1);
             }
         }
@@ -129,11 +129,11 @@ fn encode(msg: &ServerMsg) -> Option<Vec<u8>> {
 /// How long the server waits for a client frame before it assumes the
 /// connection is gone. The app pings every 10 s; a dropped network otherwise
 /// leaves the server (and its locks) around until TCP keepalive gives up,
-/// about two hours. `STRATA_IDLE_TIMEOUT` (seconds, `0` = never) overrides.
+/// about two hours. `RATATOSK_IDLE_TIMEOUT` (seconds, `0` = never) overrides.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn idle_timeout() -> Option<Duration> {
-    let t = match std::env::var("STRATA_IDLE_TIMEOUT") {
+    let t = match std::env::var("RATATOSK_IDLE_TIMEOUT") {
         Ok(v) => match v.trim().parse::<f64>() {
             Ok(secs) if secs.is_finite() && secs >= 0.0 => Duration::from_secs_f64(secs),
             _ => IDLE_TIMEOUT,

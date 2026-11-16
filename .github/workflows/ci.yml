@@ -86,8 +86,8 @@ jobs:
         run: |
           mkdir -p app/src-tauri/resources/server/x86_64 app/src-tauri/resources/server/aarch64
           echo 'CI placeholder' > app/src-tauri/resources/server/README.txt
-      - run: cargo clippy -p strata-app --all-targets -- -D warnings
-      - run: cargo test -p strata-app
+      - run: cargo clippy -p ratatosk-app --all-targets -- -D warnings
+      - run: cargo test -p ratatosk-app
 
   server-linux:
     name: Server (Linux musl, x86_64 + aarch64)
@@ -104,15 +104,15 @@ jobs:
           targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user-static
-      - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl
-      - run: cargo build -p strata-server --release --target aarch64-unknown-linux-musl
-      - run: cargo test -p strata-protocol -p strata-server
+      - run: cargo build -p ratatosk-server --release --target x86_64-unknown-linux-musl
+      - run: cargo build -p ratatosk-server --release --target aarch64-unknown-linux-musl
+      - run: cargo test -p ratatosk-protocol -p ratatosk-server
       # The polling-fallback watch test races its own timing under emulation; it runs natively above.
-      - run: cargo test -p strata-protocol -p strata-server --target aarch64-unknown-linux-musl -- --skip falls_back_to_polling_when_out_of_watches
+      - run: cargo test -p ratatosk-protocol -p ratatosk-server --target aarch64-unknown-linux-musl -- --skip falls_back_to_polling_when_out_of_watches
       - name: Check the binaries are static and built for their arch
         run: |
-          x86=target/x86_64-unknown-linux-musl/release/strata
-          arm=target/aarch64-unknown-linux-musl/release/strata
+          x86=target/x86_64-unknown-linux-musl/release/ratatosk
+          arm=target/aarch64-unknown-linux-musl/release/ratatosk
           file "$x86" "$arm"
           file "$x86" | grep -q 'x86-64' && file "$x86" | grep -Eq 'statically linked|static-pie linked'
           file "$arm" | grep -q 'ARM aarch64' && file "$arm" | grep -Eq 'statically linked|static-pie linked'

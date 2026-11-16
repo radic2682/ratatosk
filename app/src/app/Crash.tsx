@@ -23,7 +23,7 @@ export class CrashGuard extends Component<{ children: ReactNode }, { error: Erro
         <div className="titlebar" data-tauri-drag-region="deep">
           <div className="tb-brand">
             <Logo size={18} />
-            <b>Strata</b>
+            <b>Ratatosk</b>
           </div>
           <div className="drag-fill" />
           <WindowButtons />

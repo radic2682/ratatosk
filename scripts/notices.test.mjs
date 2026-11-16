@@ -21,24 +21,24 @@ test('guesses common licenses and parses SPDX expressions', () => {
 
 test('cargo closure follows normal dependencies only and drops workspace members', () => {
   const metadata = {
-    workspace_members: ['ws#strata-server', 'ws#strata-protocol'],
+    workspace_members: ['ws#ratatosk-server', 'ws#ratatosk-protocol'],
     packages: [
-      { id: 'ws#strata-server', name: 'strata-server' }, { id: 'ws#strata-protocol', name: 'strata-protocol' },
+      { id: 'ws#ratatosk-server', name: 'ratatosk-server' }, { id: 'ws#ratatosk-protocol', name: 'ratatosk-protocol' },
       { id: 'r#serde', name: 'serde' }, { id: 'r#tempfile', name: 'tempfile' }, { id: 'r#cc', name: 'cc' }, { id: 'r#itoa', name: 'itoa' },
     ],
     resolve: {
       nodes: [
-        { id: 'ws#strata-server', deps: [
-          { pkg: 'ws#strata-protocol', dep_kinds: [{ kind: null }] },
+        { id: 'ws#ratatosk-server', deps: [
+          { pkg: 'ws#ratatosk-protocol', dep_kinds: [{ kind: null }] },
           { pkg: 'r#tempfile', dep_kinds: [{ kind: 'dev' }] },
           { pkg: 'r#cc', dep_kinds: [{ kind: 'build' }] },
         ] },
-        { id: 'ws#strata-protocol', deps: [{ pkg: 'r#serde', dep_kinds: [{ kind: null }] }] },
+        { id: 'ws#ratatosk-protocol', deps: [{ pkg: 'r#serde', dep_kinds: [{ kind: null }] }] },
         { id: 'r#serde', deps: [{ pkg: 'r#itoa', dep_kinds: [{ kind: null, target: null }] }] },
       ],
     },
   }
-  assert.deepEqual(cargoClosure(metadata, 'strata-server').map((p) => p.name).sort(), ['itoa', 'serde'])
+  assert.deepEqual(cargoClosure(metadata, 'ratatosk-server').map((p) => p.name).sort(), ['itoa', 'serde'])
 })
 
 test('npm production packages skip dev and dev-optional entries', () => {

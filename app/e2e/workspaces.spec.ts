@@ -10,11 +10,11 @@ const expect = baseExpect.configure({ timeout: 12_000 });
 const lp = (page: Page) => page.getByRole("dialog", { name: "Launchpad" });
 const wsRows = (page: Page) => lp(page).locator(".lp-ws");
 const toast = (page: Page) => page.locator(".toast");
-const KEY = "strata.workspaces";
+const KEY = "ratatosk.workspaces";
 
 const ws = (id: string, name: string, repos: { target: string; path: string }[]) => ({ id, name, repos });
 const THREE = ws("ws-a", "결제 서비스", [
-  { target: "dev-server", path: "/home/dev/projects/strata" },
+  { target: "dev-server", path: "/home/dev/projects/ratatosk" },
   { target: "dev-server", path: "/home/dev/projects/ml-pipeline" },
   { target: "dev-server", path: "/home/dev/projects/firmware" },
 ]);
@@ -61,12 +61,12 @@ test.describe("workspace list", () => {
     await expect(wsRows(page)).toHaveCount(1);
     await expect(wsRows(page).first()).toContainText("결제 서비스");
     await expect(wsRows(page).first()).toContainText("저장소 1개");
-    await expect(wsRows(page).first().locator(".lp-ws-main")).toHaveAttribute("data-tip", "dev-server:/home/dev/projects/strata");
+    await expect(wsRows(page).first().locator(".lp-ws-main")).toHaveAttribute("data-tip", "dev-server:/home/dev/projects/ratatosk");
     const saved = await stored(page);
     expect(saved).toHaveLength(1);
     expect(Object.keys(saved[0]).sort()).toEqual(["id", "name", "repos"]);
     expect(saved[0].name).toBe("결제 서비스");
-    expect(saved[0].repos).toEqual([{ target: "dev-server", path: "/home/dev/projects/strata" }]);
+    expect(saved[0].repos).toEqual([{ target: "dev-server", path: "/home/dev/projects/ratatosk" }]);
   });
 
   test("names stay unique and are cut at 80 characters", async ({ page }) => {
@@ -99,7 +99,7 @@ test.describe("workspace list", () => {
           { id: "x3", name: "bad repos", repos: [{ target: "-oProxyCommand=x", path: "/a" }, { target: "dev-server", path: "../etc" }, { target: "dev-server", path: "relative" }, 5, null] },
           "text",
           null,
-          { id: "x4", name: "ok", repos: [{ target: "dev-server", path: "~/projects/strata" }, { target: "dev-server", path: "~/projects/strata" }] },
+          { id: "x4", name: "ok", repos: [{ target: "dev-server", path: "~/projects/ratatosk" }, { target: "dev-server", path: "~/projects/ratatosk" }] },
         ],
       },
     });
@@ -130,7 +130,7 @@ test.describe("workspace list", () => {
     await wsRows(page).first().getByRole("button", { name: "작업 공간 메뉴" }).click();
     await pick(page, "열린 탭으로 바꾸기");
     await expect(wsRows(page).first()).toContainText("저장소 1개");
-    expect((await stored(page))[0].repos).toEqual([{ target: "dev-server", path: "/home/dev/projects/strata" }]);
+    expect((await stored(page))[0].repos).toEqual([{ target: "dev-server", path: "/home/dev/projects/ratatosk" }]);
   });
 
   test("delete asks first (danger, cancel focused) and keeps the repositories untouched", async ({ page }) => {
@@ -157,10 +157,10 @@ test.describe("open all", () => {
     await wsRows(page).first().locator(".lp-ws-main").click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const tabs = view(page).locator(".titlebar [role=tab]");
-    // strata (kept) + ml-pipeline + firmware; the first new one is active and connects.
+    // ratatosk (kept) + ml-pipeline + firmware; the first new one is active and connects.
     await expect(tabs).toHaveCount(3);
     await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-    await expect(view(page).locator(".side-top")).toContainText("Strata");
+    await expect(view(page).locator(".side-top")).toContainText("Ratatosk");
     await expect(page.locator(".tabview:not([hidden]) .graph-pane [role=row]").first()).toBeVisible();
     await expect(tabs.nth(1)).toContainText("ml-pipeline");
     // The third tab waits: selecting it shows where it goes, and a click on the card reconnects.
@@ -187,7 +187,7 @@ test.describe("open all", () => {
   });
 
   test("when every repository is already open nothing new opens and its tab is selected", async ({ page }) => {
-    await openWs(page, { [KEY]: [ws("ws-b", "just one", [{ target: "dev-server", path: "/home/dev/projects/strata" }])] });
+    await openWs(page, { [KEY]: [ws("ws-b", "just one", [{ target: "dev-server", path: "/home/dev/projects/ratatosk" }])] });
     await wsRows(page).first().locator(".lp-ws-main").click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(view(page).locator(".titlebar [role=tab]")).toHaveCount(1);
@@ -212,8 +212,8 @@ test.describe("export", () => {
     const path = await d.path();
     const text = (await import("node:fs")).readFileSync(path, "utf8");
     const json = JSON.parse(text);
-    expect(Object.keys(json).sort()).toEqual(["name", "repos", "strataWorkspace"]);
-    expect(json.strataWorkspace).toBe(1);
+    expect(Object.keys(json).sort()).toEqual(["name", "repos", "ratatoskWorkspace"]);
+    expect(json.ratatoskWorkspace).toBe(1);
     expect(json.name).toBe("결제 서비스");
     expect(json.repos).toEqual(THREE.repos);
     expect(text.endsWith("\n")).toBe(true);
@@ -229,10 +229,10 @@ test.describe("import (untrusted files)", () => {
     await importText(
       page,
       file({
-        strataWorkspace: 1,
+        ratatoskWorkspace: 1,
         name: "팀 공유",
         token: "ghp_should_not_be_kept",
-        repos: [{ target: "dev-server", path: "~/projects/strata", password: "x" }, { target: "ci@build-01:2222", path: "/srv/git/infra" }],
+        repos: [{ target: "dev-server", path: "~/projects/ratatosk", password: "x" }, { target: "ci@build-01:2222", path: "/srv/git/infra" }],
       }),
     );
     await expect(toast(page).filter({ hasText: "팀 공유를 가져왔습니다" })).toBeVisible();
@@ -240,7 +240,7 @@ test.describe("import (untrusted files)", () => {
     await expect(wsRows(page).first()).toContainText("저장소 2개");
     const saved = await stored(page);
     expect(saved[0].repos).toEqual([
-      { target: "dev-server", path: "~/projects/strata" },
+      { target: "dev-server", path: "~/projects/ratatosk" },
       { target: "ci@build-01:2222", path: "/srv/git/infra" },
     ]);
     expect(JSON.stringify(saved)).not.toContain("ghp_should_not_be_kept");
@@ -249,7 +249,7 @@ test.describe("import (untrusted files)", () => {
 
   test("an imported name that exists gets a number", async ({ page }) => {
     await openWs(page, { [KEY]: [THREE] });
-    await importText(page, file({ strataWorkspace: 1, name: "결제 서비스", repos: [{ target: "dev-server", path: "/x" }] }));
+    await importText(page, file({ ratatoskWorkspace: 1, name: "결제 서비스", repos: [{ target: "dev-server", path: "/x" }] }));
     await expect(wsRows(page)).toHaveCount(2);
     await expect(wsRows(page).nth(1)).toContainText("결제 서비스 2");
   });
@@ -259,7 +259,7 @@ test.describe("import (untrusted files)", () => {
     await importText(
       page,
       file({
-        strataWorkspace: 1,
+        ratatoskWorkspace: 1,
         name: "mixed",
         repos: [
           { target: "dev-server", path: "/home/dev/ok" },
@@ -280,19 +280,19 @@ test.describe("import (untrusted files)", () => {
 
   test("a missing or odd name falls back to a default; control characters are refused", async ({ page }) => {
     await openWs(page);
-    await importText(page, file({ strataWorkspace: 1, name: "bad\u0007name", repos: [{ target: "dev-server", path: "/x" }] }));
+    await importText(page, file({ ratatoskWorkspace: 1, name: "bad\u0007name", repos: [{ target: "dev-server", path: "/x" }] }));
     await expect(wsRows(page).first()).toContainText("Workspace");
   });
 
   const refused: [string, string, string][] = [
     ["not JSON", "this is not json", "JSON 파일이 아닙니다."],
-    ["JSON without the marker", JSON.stringify({ name: "x", repos: [] }), "Strata 작업 공간 파일이 아닙니다."],
-    ["a marker that is not a number", JSON.stringify({ strataWorkspace: "1", repos: [] }), "Strata 작업 공간 파일이 아닙니다."],
-    ["a JSON array", "[1,2,3]", "Strata 작업 공간 파일이 아닙니다."],
-    ["JSON null", "null", "Strata 작업 공간 파일이 아닙니다."],
-    ["a newer format", JSON.stringify({ strataWorkspace: 2, name: "x", repos: [{ target: "dev-server", path: "/a" }] }), "더 새 버전의 Strata에서 만든 파일입니다. Strata를 업데이트하세요."],
-    ["no usable repository", JSON.stringify({ strataWorkspace: 1, name: "x", repos: [{ target: "-x", path: "/a" }] }), "열 수 있는 저장소가 없습니다."],
-    ["repos that is not a list", JSON.stringify({ strataWorkspace: 1, name: "x", repos: "dev-server:/a" }), "열 수 있는 저장소가 없습니다."],
+    ["JSON without the marker", JSON.stringify({ name: "x", repos: [] }), "Ratatosk 작업 공간 파일이 아닙니다."],
+    ["a marker that is not a number", JSON.stringify({ ratatoskWorkspace: "1", repos: [] }), "Ratatosk 작업 공간 파일이 아닙니다."],
+    ["a JSON array", "[1,2,3]", "Ratatosk 작업 공간 파일이 아닙니다."],
+    ["JSON null", "null", "Ratatosk 작업 공간 파일이 아닙니다."],
+    ["a newer format", JSON.stringify({ ratatoskWorkspace: 2, name: "x", repos: [{ target: "dev-server", path: "/a" }] }), "더 새 버전의 Ratatosk에서 만든 파일입니다. Ratatosk를 업데이트하세요."],
+    ["no usable repository", JSON.stringify({ ratatoskWorkspace: 1, name: "x", repos: [{ target: "-x", path: "/a" }] }), "열 수 있는 저장소가 없습니다."],
+    ["repos that is not a list", JSON.stringify({ ratatoskWorkspace: 1, name: "x", repos: "dev-server:/a" }), "열 수 있는 저장소가 없습니다."],
     ["an empty file", "", "JSON 파일이 아닙니다."],
   ];
   for (const [what, text, why] of refused) {
@@ -307,7 +307,7 @@ test.describe("import (untrusted files)", () => {
 
   test("a file over 1 MB is not read", async ({ page }) => {
     await openWs(page);
-    const big = JSON.stringify({ strataWorkspace: 1, name: "big", repos: [{ target: "dev-server", path: "/a" }], pad: "x".repeat(1024 * 1024 + 10) });
+    const big = JSON.stringify({ ratatoskWorkspace: 1, name: "big", repos: [{ target: "dev-server", path: "/a" }], pad: "x".repeat(1024 * 1024 + 10) });
     await importText(page, big);
     await expect(toast(page).filter({ hasText: "가져오지 못했습니다." })).toBeVisible();
     await expect(wsRows(page)).toHaveCount(0);
@@ -316,14 +316,14 @@ test.describe("import (untrusted files)", () => {
   test("at most 40 repositories and 30 workspaces are kept", async ({ page }) => {
     await openWs(page);
     const repos = Array.from({ length: 60 }, (_, i) => ({ target: "dev-server", path: `/r/${i}` }));
-    await importText(page, file({ strataWorkspace: 1, name: "many", repos }));
+    await importText(page, file({ ratatoskWorkspace: 1, name: "many", repos }));
     await expect(wsRows(page)).toHaveCount(1);
     expect((await stored(page))[0].repos).toHaveLength(40);
   });
 
   test("names are shown as text, never as HTML", async ({ page }) => {
     await openWs(page);
-    await importText(page, file({ strataWorkspace: 1, name: "<img src=x onerror=alert(1)>", repos: [{ target: "dev-server", path: "/a" }] }));
+    await importText(page, file({ ratatoskWorkspace: 1, name: "<img src=x onerror=alert(1)>", repos: [{ target: "dev-server", path: "/a" }] }));
     await expect(wsRows(page).first()).toContainText("<img src=x onerror=alert(1)>");
     await expect(lp(page).locator("img[src=x]")).toHaveCount(0);
   });

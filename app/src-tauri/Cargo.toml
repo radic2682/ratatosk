@@ -1,13 +1,13 @@
 [package]
-name = "strata-app"
+name = "ratatosk-app"
 version.workspace = true
-description = "Strata: a Git GUI for repositories on SSH servers"
+description = "Ratatosk: a Git GUI for repositories on SSH servers"
 edition.workspace = true
 license.workspace = true
 
 [lib]
 # The `_lib` suffix keeps the lib name distinct from the bin name (cargo#8519 on Windows).
-name = "strata_app_lib"
+name = "ratatosk_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -25,8 +25,8 @@ tauri-plugin-dialog = "2"
 log = "0.4"
 serde.workspace = true
 serde_json.workspace = true
-strata-protocol.workspace = true
-strata-graph-core.workspace = true
+ratatosk-protocol.workspace = true
+ratatosk-graph-core.workspace = true
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["sync", "rt", "time"] }

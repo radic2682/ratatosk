@@ -470,7 +470,7 @@ fn prefetch(repo: &gix::Repository) -> Vec<Parsed> {
         .map(|n| n.get())
         .unwrap_or(1)
         .clamp(1, 8);
-    let threads = std::env::var("STRATA_PREFETCH_THREADS")
+    let threads = std::env::var("RATATOSK_PREFETCH_THREADS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(threads);

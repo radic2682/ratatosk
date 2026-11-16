@@ -31,7 +31,7 @@ pub fn client() -> Result<reqwest::Client, ForgeError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let c = reqwest::Client::builder()
-        .user_agent(concat!("Strata/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Ratatosk/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {

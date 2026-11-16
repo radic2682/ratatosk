@@ -2,7 +2,7 @@
 // scripts/dev/cdp.mjs). Real input events only: Input.dispatchMouseEvent / dispatchKeyEvent /
 // insertText, like a person at the keyboard. Needs Node 22+ (global WebSocket).
 
-export const PORT = process.env.STRATA_CDP_PORT ?? "9223";
+export const PORT = process.env.RATATOSK_CDP_PORT ?? "9223";
 
 export async function pageTarget(port = PORT) {
   const res = await fetch(`http://127.0.0.1:${port}/json`);

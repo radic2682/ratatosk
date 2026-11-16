@@ -1,4 +1,4 @@
-// Optional profile photos (settings menu: 프로필 사진). Off by default: Strata makes no network
+// Optional profile photos (settings menu: 프로필 사진). Off by default: Ratatosk makes no network
 // requests besides update checks unless the user turns this on. When on, photos come from
 // Gravatar (md5 of the address, d=404 so a missing photo is a clean miss). Loaded images are
 // kept in memory for the session; misses are remembered so nothing is fetched twice.
@@ -9,7 +9,7 @@ import { gravatarHash } from "../core/md5";
 import { readJson, writeJson } from "../core/storage";
 
 export type AvatarPref = "off" | "gravatar";
-export const AVATAR_KEY = "strata.avatars";
+export const AVATAR_KEY = "ratatosk.avatars";
 
 export const getAvatarPref = (): AvatarPref => (readJson<AvatarPref>(AVATAR_KEY, "off") === "gravatar" ? "gravatar" : "off");
 
@@ -170,7 +170,7 @@ export function setAvatarPref(p: AvatarPref) {
   writeJson(AVATAR_KEY, p);
   on = p === "gravatar";
   avatars.reset();
-  window.dispatchEvent(new Event("strata-settings"));
+  window.dispatchEvent(new Event("ratatosk-settings"));
 }
 
 /** Call when devicePixelRatio changes; refetches only if the needed size changed. */

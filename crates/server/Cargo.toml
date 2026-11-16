@@ -1,17 +1,17 @@
 [package]
-name = "strata-server"
+name = "ratatosk-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Remote half of Strata: `strata serve` speaks the Strata protocol over stdin/stdout"
+description = "Remote half of Ratatosk: `ratatosk serve` speaks the Ratatosk protocol over stdin/stdout"
 
 [[bin]]
-name = "strata"
+name = "ratatosk"
 path = "src/main.rs"
 
 [dependencies]
-strata-protocol.workspace = true
-strata-graph-core.workspace = true
+ratatosk-protocol.workspace = true
+ratatosk-graph-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Pure-Rust feature set only, so the static musl build needs no C toolchain.

@@ -1,22 +1,22 @@
 //! Agentless mode against the WSL test server (see docs/spec.md, Test
 //! environment): `dev@localhost:2222`, key auth.
 //!
-//!   cargo test -p strata-app --test agentless -- --ignored --nocapture --test-threads=1
+//!   cargo test -p ratatosk-app --test agentless -- --ignored --nocapture --test-threads=1
 //!
 //! `live_agentless_round_trip` builds a scratch repository (with a bare
 //! remote) under /home/dev/qa, then drives open/log/status/stage/hunk/commit/
 //! push/polling through the agentless engine. File names and messages are
 //! hostile on purpose. `live_agentless_vs_agent_timing` prints open + first
 //! page times on /home/dev/repos/git in both modes (the agent run needs
-//! `app/src-tauri/resources/server/x86_64/strata`).
+//! `app/src-tauri/resources/server/x86_64/ratatosk`).
 
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use strata_app_lib::agentless::ConnectMode;
-use strata_app_lib::session::{self, ConnectOptions, ConnectionEvent, Session, SessionSink};
-use strata_protocol::{ChangeKind, DiffTarget, Event, GraphOrder, Request, Response};
+use ratatosk_app_lib::agentless::ConnectMode;
+use ratatosk_app_lib::session::{self, ConnectOptions, ConnectionEvent, Session, SessionSink};
+use ratatosk_protocol::{ChangeKind, DiffTarget, Event, GraphOrder, Request, Response};
 
 const TARGET: &str = "dev@localhost:2222";
 const T: Duration = Duration::from_secs(120);
@@ -55,7 +55,7 @@ impl Sink {
     }
 }
 
-/// Runs a shell command on the test server (outside Strata).
+/// Runs a shell command on the test server (outside Ratatosk).
 fn remote(script: &str) -> String {
     let out = Command::new("ssh")
         .args(["-o", "BatchMode=yes", "-p", "2222", "dev@localhost", script])
@@ -83,7 +83,7 @@ fn rpc(s: &Session, req: Request) -> Response {
     }
 }
 
-fn status(s: &Session) -> strata_protocol::Status {
+fn status(s: &Session) -> ratatosk_protocol::Status {
     match rpc(s, Request::Status) {
         Response::Status { status } => status,
         other => panic!("{other:?}"),
@@ -106,7 +106,7 @@ fn live_agentless_round_trip() {
     let sink = Arc::new(Sink::default());
     let s = connect(ConnectMode::Agentless, sink.clone());
     match s.meta().hello {
-        Some(strata_protocol::ServerMsg::Hello {
+        Some(ratatosk_protocol::ServerMsg::Hello {
             server_version,
             arch,
             ..
@@ -237,7 +237,7 @@ fn live_agentless_round_trip() {
     );
     assert_eq!(
         stale.unwrap_err().code,
-        strata_protocol::ErrorCode::Conflict
+        ratatosk_protocol::ErrorCode::Conflict
     );
 
     // commit with a message the shell would love to eat
@@ -427,7 +427,7 @@ fn live_agentless_round_trip() {
             T,
         )
         .unwrap_err();
-    assert_eq!(e.code, strata_protocol::ErrorCode::BadRequest);
+    assert_eq!(e.code, ratatosk_protocol::ErrorCode::BadRequest);
     assert!(e.message.contains("agentless"));
 
     s.disconnect_blocking(Duration::from_secs(5));
@@ -610,7 +610,7 @@ fn live_agentless_graph_matches_agent() {
 #[ignore]
 fn live_auto_mode_falls_back() {
     let hello_version = |s: &Session| match s.meta().hello {
-        Some(strata_protocol::ServerMsg::Hello { server_version, .. }) => server_version,
+        Some(ratatosk_protocol::ServerMsg::Hello { server_version, .. }) => server_version,
         other => panic!("{other:?}"),
     };
     // the agent (bundled binary available)
@@ -619,7 +619,7 @@ fn live_auto_mode_falls_back() {
     s.disconnect_blocking(Duration::from_secs(5));
 
     let v = format!("0.0.0-agentless-test-{}", std::process::id());
-    let dir = format!("/home/dev/.strata/bin/{v}");
+    let dir = format!("/home/dev/.ratatosk/bin/{v}");
     // noarch: nothing installed and nothing to upload
     let mut opts = ConnectOptions::new(TARGET);
     opts.mode = ConnectMode::Auto;
@@ -634,7 +634,7 @@ fn live_auto_mode_falls_back() {
 
     // noexec: an installed binary that cannot run
     remote(&format!(
-        "mkdir -p {dir} && printf '#!/bin/sh\nexit 126\n' > {dir}/strata && chmod 755 {dir}/strata"
+        "mkdir -p {dir} && printf '#!/bin/sh\nexit 126\n' > {dir}/ratatosk && chmod 755 {dir}/ratatosk"
     ));
     let mut opts = ConnectOptions::new(TARGET);
     opts.mode = ConnectMode::Auto;

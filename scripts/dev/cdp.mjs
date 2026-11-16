@@ -7,7 +7,7 @@
 //   node scripts/dev/cdp.mjs theme light|dark          emulate prefers-color-scheme
 // Needs Node 22+ (global WebSocket).
 
-const PORT = process.env.STRATA_CDP_PORT ?? '9223';
+const PORT = process.env.RATATOSK_CDP_PORT ?? '9223';
 const [cmd, ...args] = process.argv.slice(2);
 
 async function target() {

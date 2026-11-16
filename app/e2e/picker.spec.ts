@@ -13,8 +13,8 @@ test.describe("repo picker: browsing", () => {
     await open(page, "picker");
     await expect(pathInput(page)).toHaveValue("/home/dev/projects");
     const names = await picker(page).locator(".entry-name").allTextContents();
-    expect(names).toEqual(["empty-repo", "firmware", "ml-pipeline", "octopus", "strata", "archive", "playground", "README.md"]);
-    await expect(entry(page, "strata").locator(".chip")).toHaveText("저장소");
+    expect(names).toEqual(["empty-repo", "firmware", "ml-pipeline", "octopus", "ratatosk", "archive", "playground", "README.md"]);
+    await expect(entry(page, "ratatosk").locator(".chip")).toHaveText("저장소");
     await expect(entry(page, "archive").locator(".chip")).toHaveCount(0);
     await expect(entry(page, "README.md")).toHaveClass(/file/);
     const crumbs = picker(page).locator(".crumbs .crumb");
@@ -146,9 +146,9 @@ test.describe("repo picker: opening repos", () => {
 
   test("the row's 열기 button opens the repo", async ({ page }) => {
     await open(page, "picker");
-    await entry(page, "strata").getByRole("button", { name: "열기" }).click();
+    await entry(page, "ratatosk").getByRole("button", { name: "열기" }).click();
     await waitRepo(page);
-    await expect(firstTab(page)).toContainText("strata");
+    await expect(firstTab(page)).toContainText("ratatosk");
   });
 
   test("a repo folder itself shows the 'this folder is a repository' bar", async ({ page }) => {
@@ -164,7 +164,7 @@ test.describe("repo picker: opening repos", () => {
   });
 
   test("a recent repo that is not a repository any more shows the open error", async ({ page }) => {
-    await open(page, "picker", { storage: { "strata.recent": [{ target: "dev-server", path: "/home/dev/projects/gone", name: "gone", branch: "main", at: Date.parse("2026-11-14T10:00:00Z") }] } });
+    await open(page, "picker", { storage: { "ratatosk.recent": [{ target: "dev-server", path: "/home/dev/projects/gone", name: "gone", branch: "main", at: Date.parse("2026-11-14T10:00:00Z") }] } });
     const side = picker(page).locator(".picker-side");
     await side.getByRole("button", { name: /gone/ }).click();
     const alert = picker(page).getByRole("alert");
@@ -172,12 +172,12 @@ test.describe("repo picker: opening repos", () => {
     await alert.getByRole("button", { name: "자세히" }).click();
     await expect(alert).toContainText("not a git repository");
     await expect(picker(page)).toBeVisible();
-    await entry(page, "strata").getByRole("button", { name: "열기" }).click();
+    await entry(page, "ratatosk").getByRole("button", { name: "열기" }).click();
     await waitRepo(page);
   });
 
   test("recent repos list opens a repo", async ({ page }) => {
-    await open(page, "picker", { storage: { "strata.recent": [{ target: "dev-server", path: "/home/dev/projects/ml-pipeline", name: "ml-pipeline", branch: "dev", at: Date.parse("2026-11-14T10:00:00Z") }] } });
+    await open(page, "picker", { storage: { "ratatosk.recent": [{ target: "dev-server", path: "/home/dev/projects/ml-pipeline", name: "ml-pipeline", branch: "dev", at: Date.parse("2026-11-14T10:00:00Z") }] } });
     const rec = picker(page).locator(".side-link.recent");
     await expect(rec).toContainText("ml-pipeline");
     await expect(rec).toContainText("dev");
@@ -194,7 +194,7 @@ test.describe("repo picker: find repos", () => {
     await expect(found).toContainText("저장소 6개를 찾았습니다");
     await expect(found).toContainText("~/projects");
     const items = found.locator(".found-i");
-    await expect(items).toHaveText(["strata", "ml-pipeline", "firmware", "empty-repo", "octopus", "archive/old-site"]);
+    await expect(items).toHaveText(["ratatosk", "ml-pipeline", "firmware", "empty-repo", "octopus", "archive/old-site"]);
     await found.getByRole("button", { name: "닫기" }).click();
     await expect(found).toHaveCount(0);
     await picker(page).getByRole("button", { name: "저장소 찾기" }).click();
@@ -258,7 +258,7 @@ test.describe("repo picker: clone and init", () => {
     await open(page, "picker");
     await picker(page).getByRole("button", { name: "Clone", exact: true }).click();
     const d = dialog(page);
-    await d.getByLabel("저장소 주소").fill("git@git.example.com:team/strata.git");
+    await d.getByLabel("저장소 주소").fill("git@git.example.com:team/ratatosk.git");
     await d.getByLabel("저장소 주소").press("Enter");
     const alert = d.getByRole("alert");
     await expect(alert).toContainText("Clone하지 못했습니다.");
@@ -266,7 +266,7 @@ test.describe("repo picker: clone and init", () => {
     await alert.getByRole("button", { name: "자세히" }).click();
     await expect(alert).toContainText("already exists and is not an empty directory");
     await expect(d.getByLabel("저장소 주소")).toBeEnabled();
-    await d.getByLabel("폴더 이름").fill("strata-2");
+    await d.getByLabel("폴더 이름").fill("ratatosk-2");
     await d.getByRole("button", { name: "Clone", exact: true }).click();
     await waitRepo(page);
   });
@@ -314,7 +314,7 @@ test.describe("repo picker: clone and init", () => {
   test("new repository over an existing repo name shows the error", async ({ page }) => {
     await open(page, "picker");
     await picker(page).getByRole("button", { name: "새 저장소" }).click();
-    await dialog(page).getByLabel("폴더 이름").fill("strata");
+    await dialog(page).getByLabel("폴더 이름").fill("ratatosk");
     await dialog(page).getByRole("button", { name: "만들기" }).click();
     await expect(picker(page).getByRole("alert")).toContainText("저장소를 열지 못했습니다.");
   });
@@ -336,14 +336,14 @@ test.describe("repo picker: server", () => {
     await expect(banner).toContainText("다시 연결하면 그대로 이어집니다.");
     for (const n of ["저장소 찾기", "새 저장소"]) await expect(picker(page).getByRole("button", { name: n })).toBeDisabled();
     await expect(picker(page).getByRole("button", { name: "Clone", exact: true })).toBeDisabled();
-    await expect(entry(page, "strata").getByRole("button", { name: "열기" })).toBeDisabled();
+    await expect(entry(page, "ratatosk").getByRole("button", { name: "열기" })).toBeDisabled();
     await banner.getByRole("button", { name: "자세히" }).click();
     await expect(dialog(page)).toContainText("다시 연결하세요.");
     await page.keyboard.press("Escape");
     await banner.getByRole("button", { name: "다시 연결" }).click();
     await expect(picker(page).locator(".offline")).toHaveCount(0, { timeout: 10_000 });
     await expect(picker(page).getByRole("button", { name: "저장소 찾기" })).toBeEnabled();
-    await entry(page, "strata").getByRole("button", { name: "열기" }).click();
+    await entry(page, "ratatosk").getByRole("button", { name: "열기" }).click();
     await waitRepo(page);
   });
 });

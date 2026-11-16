@@ -1,9 +1,9 @@
 [package]
-name = "strata-graph-core"
+name = "ratatosk-graph-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Commit ordering and graph lane layout for Strata (no I/O)"
+description = "Commit ordering and graph lane layout for Ratatosk (no I/O)"
 
 [dependencies]
-strata-protocol.workspace = true
+ratatosk-protocol.workspace = true

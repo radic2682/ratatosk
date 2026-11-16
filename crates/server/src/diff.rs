@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use strata_protocol::{DiffLine, DiffTarget, ErrorCode, FileDiff, Hunk, LineKind, RpcError};
+use ratatosk_protocol::{DiffLine, DiffTarget, ErrorCode, FileDiff, Hunk, LineKind, RpcError};
 
 use crate::git;
 use crate::graph::stable_hash;

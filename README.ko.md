@@ -1,13 +1,15 @@
 <p align="center">
-  <img src="design/logo/strata-icon-a-layers.png" width="96" alt="Strata 로고">
+  <img src="design/logo/ratatosk-icon-a-layers.png" width="96" alt="Ratatosk 로고">
 </p>
 
-<h1 align="center">Strata</h1>
+<h1 align="center">Ratatosk</h1>
 
 <p align="center">
   SSH 서버에 있는 저장소를 다루는 데스크톱 Git 클라이언트입니다.<br>
   서버에는 작은 실행 파일 하나만 둡니다. 포트도, 포워딩도, Node도, 바깥으로 나가는 통신도 없습니다.
 </p>
+
+<p align="center"><sub>이전 이름 Strata</sub></p>
 
 <p align="center">
   <img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2563eb">
@@ -19,7 +21,7 @@
 <p align="center"><a href="README.md">English</a></p>
 
 <p align="center">
-  <img src="design/screens/main-light.png" width="900" alt="원격 서버의 저장소를 연 Strata 화면. 왼쪽에 브랜치, 가운데에 커밋 그래프, 오른쪽에 작업 중인 변경과 커밋 칸이 있습니다">
+  <img src="design/screens/main-light.png" width="900" alt="원격 서버의 저장소를 연 Ratatosk 화면. 왼쪽에 브랜치, 가운데에 커밋 그래프, 오른쪽에 작업 중인 변경과 커밋 칸이 있습니다">
 </p>
 <p align="center">
   <img src="design/screens/main-photos-dark.png" width="900" alt="어두운 테마에서 프로필 사진을 켠 같은 창">
@@ -27,49 +29,49 @@
 
 > **상태:** 알파입니다. 둘러보기, 스테이징, 커밋, 동기화는 동작하지만 화면과 동작은 버전마다 바뀔 수 있습니다.
 
-## 왜 Strata인가
+## 왜 Ratatosk인가
 
 코드는 빌드 서버나 실험실 장비, 클라우드 VM에 있습니다. 그곳에서 터미널 git은 잘 돌지만, 이력을 읽고 부분 단위로 스테이징하는 일은 번거롭습니다. 데스크톱 Git 클라이언트는 저장소가 내 PC에 있어야 하고, 원격 편집기는 큰 서버 프로그램을 설치하고 포트를 포워딩합니다.
 
 - **큰 저장소에서도 빠릅니다.** 이력과 그래프는 데이터가 있는 서버에서 읽고, 화면에 보이는 줄만 SSH로 보냅니다. 그래프의 선 배치도 서버에서 계산합니다.
 - **바로 반영됩니다.** 서버가 작업 폴더를 지켜봅니다. 터미널이나 빌드 스크립트에서 파일을 바꾸면 변경 목록과 그래프가 알아서 바뀝니다.
 - **제대로 된 그래프.** 브랜치, Merge, 태그를 선과 이름표로 그립니다. 커밋을 줄지어 놓은 목록이 아닙니다.
-- **닫힌 망에 맞습니다.** Strata는 정적 실행 파일 하나를 서버의 내 홈 폴더에 올립니다. 이미 쓰고 있는 SSH 연결로 앱과 이야기합니다. 포트를 열지 않고, 포트 포워딩이 필요 없고, 서버에 Node나 Python이 없어도 되고, 스스로는 어떤 네트워크 연결도 만들지 않습니다.
+- **닫힌 망에 맞습니다.** Ratatosk는 정적 실행 파일 하나를 서버의 내 홈 폴더에 올립니다. 이미 쓰고 있는 SSH 연결로 앱과 이야기합니다. 포트를 열지 않고, 포트 포워딩이 필요 없고, 서버에 Node나 Python이 없어도 되고, 스스로는 어떤 네트워크 연결도 만들지 않습니다.
 
 ## 동작 방식
 
 ```
  내 PC (Windows)                                     SSH 서버 (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
-| Strata 앱         | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
-| (Tauri + React)   | <--- | (OpenSSH) |           |   -> strata serve              |
+| Ratatosk 앱         | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
+| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve              |
 +-------------------+      +-----------+           |        저장소 읽기 (gix)       |
     ssh의 표준 입출력으로 길이가 붙은                |        쓰기는 git 실행         |
     JSON 프레임을 주고받습니다                       |        파일 감시 (inotify)     |
                                                     +--------------------------------+
 ```
 
-1. Strata는 Windows OpenSSH 클라이언트(`ssh.exe`)를 평소 설정 그대로 실행합니다. 그래서 `~/.ssh/config`, `ProxyJump`, 키, 에이전트가 터미널과 똑같이 동작합니다. 비밀번호, OTP, 암호 문구, 호스트 키 확인은 앱의 창으로 묻습니다.
-2. 그 연결 하나로 짧은 셸 스크립트를 실행합니다. `~/.strata/bin/<버전>/strata`가 이미 있으면 그것을 실행합니다. 없으면 앱이 이 버전에 들어 있는 실행 파일을 같은 연결로 보내고, 스크립트가 SHA-256을 확인한 뒤 실행 권한을 주고 제자리로 옮깁니다.
-3. 그다음 `strata serve`가 연결의 표준 입출력으로 Strata 프로토콜을 주고받습니다. 연결이 끊기면 함께 끝납니다.
+1. Ratatosk는 Windows OpenSSH 클라이언트(`ssh.exe`)를 평소 설정 그대로 실행합니다. 그래서 `~/.ssh/config`, `ProxyJump`, 키, 에이전트가 터미널과 똑같이 동작합니다. 비밀번호, OTP, 암호 문구, 호스트 키 확인은 앱의 창으로 묻습니다.
+2. 그 연결 하나로 짧은 셸 스크립트를 실행합니다. `~/.ratatosk/bin/<버전>/ratatosk`가 이미 있으면 그것을 실행합니다. 없으면 앱이 이 버전에 들어 있는 실행 파일을 같은 연결로 보내고, 스크립트가 SHA-256을 확인한 뒤 실행 권한을 주고 제자리로 옮깁니다.
+3. 그다음 `ratatosk serve`가 연결의 표준 입출력으로 Ratatosk 프로토콜을 주고받습니다. 연결이 끊기면 함께 끝납니다.
 
-**서버에 남는 것:** 내 홈 폴더의 파일 하나, `~/.strata/bin/<버전>/strata`입니다. root로 실행되는 것도, 시스템 전체에 설치되는 것도, 연결을 끊은 뒤 계속 도는 것도 없습니다. Strata 버전이 바뀌면 버전 폴더가 하나 더 생깁니다.
+**서버에 남는 것:** 내 홈 폴더의 파일 하나, `~/.ratatosk/bin/<버전>/ratatosk`입니다. root로 실행되는 것도, 시스템 전체에 설치되는 것도, 연결을 끊은 뒤 계속 도는 것도 없습니다. Ratatosk 버전이 바뀌면 버전 폴더가 하나 더 생깁니다.
 
 **지우는 방법:** 폴더를 지우면 됩니다.
 
 ```sh
-rm -rf ~/.strata
+rm -rf ~/.ratatosk
 ```
 
-**미리 설치하기 (관리자용):** 사용자가 프로그램을 올릴 수 없는 곳이라면 관리자가 미리 넣어 둘 수 있습니다. 릴리스마다 설치 파일 옆에 `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256` 파일을 올립니다. `uname -m`에 맞는 것을 고릅니다. 해시를 확인한 뒤 각 사용자의 홈 폴더에 넣습니다.
+**미리 설치하기 (관리자용):** 사용자가 프로그램을 올릴 수 없는 곳이라면 관리자가 미리 넣어 둘 수 있습니다. 릴리스마다 설치 파일 옆에 `ratatosk-<버전>-x86_64-unknown-linux-musl`, `ratatosk-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256` 파일을 올립니다. `uname -m`에 맞는 것을 고릅니다. 해시를 확인한 뒤 각 사용자의 홈 폴더에 넣습니다.
 
 ```sh
 # x86_64 서버 기준입니다. ARM64 서버(uname -m이 aarch64)는 aarch64-unknown-linux-musl 파일을 씁니다.
-sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
-install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
+sha256sum -c ratatosk-0.1.0-x86_64-unknown-linux-musl.sha256
+install -D -m 755 ratatosk-0.1.0-x86_64-unknown-linux-musl ~/.ratatosk/bin/0.1.0/ratatosk
 ```
 
-파일이 이미 있으면 Strata는 그것을 쓰고 아무것도 올리지 않습니다. 자세한 내용은 [FAQ](docs/FAQ.ko.md)에 있습니다.
+파일이 이미 있으면 Ratatosk는 그것을 쓰고 아무것도 올리지 않습니다. 자세한 내용은 [FAQ](docs/FAQ.ko.md)에 있습니다.
 
 ## 기능
 
@@ -108,7 +110,7 @@ install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/str
 <p align="center">
   <img src="design/screens/ai-message-light.png" width="720" alt="메시지 만들기 버튼 옆에 스테이징한 변경으로 쓴 커밋 메시지 초안">
 </p>
-- **바로 반영:** Strata 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
+- **바로 반영:** Ratatosk 밖에서 서버의 파일이 바뀌면 화면에 저절로 반영되고, 무엇이 바뀌었는지 짧게 알려 줍니다.
 - **한국어와 영어, 밝은 테마와 어두운 테마:** 시스템 언어와 테마를 따르고, 직접 고를 수도 있습니다.
 
 ## 단축키
@@ -142,22 +144,22 @@ macOS와 Linux 데스크톱, 32비트 ARM 서버, Linux가 아닌 서버는 아�
 
 ## 설치
 
-설치 파일은 [Releases](https://github.com/radic2682/strata/releases) 페이지에 있습니다.
+설치 파일은 [Releases](https://github.com/radic2682/ratatosk/releases) 페이지에 있습니다.
 
-- `Strata_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 관리자 권한 없이 현재 사용자에게만 설치하고, 기본 위치는 `%LOCALAPPDATA%\Strata`입니다. 설치 창에는 **설치** 단추, **설치 위치 바꾸기** 링크, 언어 메뉴(한국어 또는 English, 처음에는 Windows 언어)가 있습니다. Strata는 설정에서 언어를 따로 고르기 전까지 여기서 고른 언어로 켜집니다. 시작 메뉴에 등록하고, 바탕화면 바로가기는 만들지 않습니다.
+- `Ratatosk_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 관리자 권한 없이 현재 사용자에게만 설치하고, 기본 위치는 `%LOCALAPPDATA%\Ratatosk`입니다. 설치 창에는 **설치** 단추, **설치 위치 바꾸기** 링크, 언어 메뉴(한국어 또는 English, 처음에는 Windows 언어)가 있습니다. Ratatosk는 설정에서 언어를 따로 고르기 전까지 여기서 고른 언어로 켜집니다. 시작 메뉴에 등록하고, 바탕화면 바로가기는 만들지 않습니다.
   - 앱 안에서 업데이트하면 같은 설치 창이 뜨고, 설정은 그대로 남습니다.
-  - 지울 때는 Windows 설정 > 앱 > 설치된 앱에서 지웁니다. 설정과 기록(`%APPDATA%\dev.strata.app`, `%LOCALAPPDATA%\dev.strata.app`)은 남깁니다. 이것까지 지우려면 두 폴더를 직접 지우세요.
-  - 스크립트로 설치할 때는 `Strata_<버전>_x64-setup.exe /S`로 창 없이 설치합니다. 위치를 정하려면 `/D=<폴더>`를 맨 끝에 붙입니다. 창 없이 지우려면 `"%LOCALAPPDATA%\Strata\uninstall.exe" /S`를 실행합니다.
-- `strata-<버전>-x86_64-unknown-linux-musl`, `strata-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 둘 다 들어 있습니다.
-- 설치 파일에 아직 코드 서명이 없어서, 처음 실행할 때 Windows SmartScreen이 "Windows의 PC 보호"를 띄울 수 있습니다. **추가 정보**를 누르고 **실행**을 누르세요. 업데이트는 설치 전에 Strata 자체 서명으로 확인합니다. [FAQ](docs/FAQ.ko.md)와 [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)를 참고하세요.
+  - 지울 때는 Windows 설정 > 앱 > 설치된 앱에서 지웁니다. 설정과 기록(`%APPDATA%\dev.ratatosk.app`, `%LOCALAPPDATA%\dev.ratatosk.app`)은 남깁니다. 이것까지 지우려면 두 폴더를 직접 지우세요.
+  - 스크립트로 설치할 때는 `Ratatosk_<버전>_x64-setup.exe /S`로 창 없이 설치합니다. 위치를 정하려면 `/D=<폴더>`를 맨 끝에 붙입니다. 창 없이 지우려면 `"%LOCALAPPDATA%\Ratatosk\uninstall.exe" /S`를 실행합니다.
+- `ratatosk-<버전>-x86_64-unknown-linux-musl`, `ratatosk-<버전>-aarch64-unknown-linux-musl`과 각각의 `.sha256`: 관리자가 미리 설치할 때 쓰는 서버 실행 파일입니다. 앱에는 둘 다 들어 있습니다.
+- 설치 파일에 아직 코드 서명이 없어서, 처음 실행할 때 Windows SmartScreen이 "Windows의 PC 보호"를 띄울 수 있습니다. **추가 정보**를 누르고 **실행**을 누르세요. 업데이트는 설치 전에 Ratatosk 자체 서명으로 확인합니다. [FAQ](docs/FAQ.ko.md)와 [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)를 참고하세요.
 
 ## 소스에서 빌드하기
 
 Node.js 22 이상, Rust stable 툴체인, [Tauri 2 준비물](https://v2.tauri.app/start/prerequisites/)(Windows에서는 Microsoft C++ Build Tools와 WebView2)이 필요합니다. Linux 서버 실행 파일을 빌드하려면 WSL이나 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` 대상이 있는 Linux 장비가 필요합니다. 자세한 준비와 로컬 SSH 시험 서버 만드는 법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
 
 ```bash
-git clone https://github.com/radic2682/strata.git
-cd strata/app
+git clone https://github.com/radic2682/ratatosk.git
+cd ratatosk/app
 npm ci
 npm run tauri dev
 ```
@@ -170,7 +172,7 @@ npm run tauri dev
 | `cd app && npm run build` | 타입 검사와 프런트엔드 빌드 |
 | `cargo test --workspace` | Rust 시험 (프로토콜, 서버, 앱 백엔드) |
 | `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` | 서식과 린트 |
-| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | 정적 Linux 서버 실행 파일(musl, WSL)을 `app/src-tauri/resources/server/<arch>/strata`에 빌드 (기본: 둘 다) |
+| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | 정적 Linux 서버 실행 파일(musl, WSL)을 `app/src-tauri/resources/server/<arch>/ratatosk`에 빌드 (기본: 둘 다) |
 | `node --test scripts/` | 릴리스 스크립트 시험 |
 | `node scripts/release-scan.mjs` | 추적 파일에 개인 경로, 이메일, 금지어가 없는지 검사 |
 | `node scripts/bump-version.mjs --check` | 버전이 적힌 곳을 모두 보여 주고, 서로 다르면 실패 |
@@ -182,14 +184,14 @@ npm run tauri dev
 릴리스는 Windows PC에서 빌드하고 GitHub CLI로 올립니다. GitHub Actions의 릴리스 워크플로는 손으로 시작할 때만 돕니다.
 
 1. `node scripts/bump-version.mjs <버전>`을 실행하면 패키지 파일, `Cargo.lock`, README 배지의 버전이 모두 바뀌고 `docs/releases/v<버전>.md`가 생깁니다. 릴리스 노트를 영어로 채우고 커밋한 뒤, 태그는 직접 만들어 올립니다: `git tag v<버전>`, `git push origin v<버전>`. 릴리스 스크립트는 태그를 만들거나 올리지 않습니다.
-2. 서명용 비밀 값은 환경 변수나 저장소 밖의 env 파일(기본 `C:\Workspace\.strata-release\release.env`, 다른 곳이면 `STRATA_RELEASE_ENV`)에 한 줄에 하나씩 `KEY=VALUE`로 둡니다: `TAURI_SIGNING_PRIVATE_KEY`(또는 `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비어 있어도 됩니다), `STRATA_UPDATER_PUBLIC_KEY`. 환경 변수에 이미 있는 값이 먼저입니다. 비밀 값은 출력하지 않습니다.
+2. 서명용 비밀 값은 환경 변수나 저장소 밖의 env 파일(기본 `C:\Workspace\.ratatosk-release\release.env`, 다른 곳이면 `RATATOSK_RELEASE_ENV`)에 한 줄에 하나씩 `KEY=VALUE`로 둡니다: `TAURI_SIGNING_PRIVATE_KEY`(또는 `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비어 있어도 됩니다), `RATATOSK_UPDATER_PUBLIC_KEY`. 환경 변수에 이미 있는 값이 먼저입니다. 비밀 값은 출력하지 않습니다. 이름을 바꾸기 전의 설정도 그대로 씁니다. 새 이름이 없으면 `C:\Workspace\.strata-release\release.env`, `STRATA_RELEASE_ENV`, `STRATA_UPDATER_PUBLIC_KEY`를 읽습니다. GitHub Actions 워크플로는 공개 키를 지금도 저장소 시크릿 `STRATA_UPDATER_PUBLIC_KEY`에서 가져옵니다.
 3. `node scripts/release-local.mjs`는 실제로 빌드하지 않고 계획과 빠진 것만 보여 줍니다.
 4. `node scripts/release-local.mjs --build`는 시험, 린트, 배포 검사를 돌리고, 서버 실행 파일 두 개를 빌드하고(`scripts/build-server.sh` 또는 `--server-bin <arch>=<파일>`), 릴리스 설정을 확인하고, 업데이트 설정으로 설치 파일을 빌드해 `dist-release/v<버전>/`에 `latest.json`과 함께 모읍니다.
 5. `node scripts/release-local.mjs --build --publish`는 여기에 더해 `gh release create --verify-tag`로 GitHub 릴리스를 만들고, `docs/releases/v<버전>.md`를 노트로 씁니다. 먼저 살펴보려면 `--draft`를, 이미 있는 릴리스의 파일을 바꾸려면 `--clobber`를 붙입니다.
 
 ## 보안과 개인 정보
 
-Strata에는 계정도, 사용 통계 수집도, 자체 서버도 없습니다. 내 SSH 클라이언트와 SSH 설정을 그대로 쓰고, 비밀번호나 OTP를 저장하지 않으며, 올린 서버 실행 파일은 해시를 확인한 뒤에 설치합니다. 서버 쪽 프로그램은 포트를 열지 않고 스스로 네트워크에 연결하지 않습니다. 업데이트에는 서명이 붙습니다. Gravatar 프로필 사진은 기본으로 꺼져 있습니다. Pull Request 기능은 계정을 연결해야 켜지고, 토큰은 운영체제의 자격 증명 저장소에만 둡니다. 지키는 약속 전체와 취약점 알리는 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
+Ratatosk에는 계정도, 사용 통계 수집도, 자체 서버도 없습니다. 내 SSH 클라이언트와 SSH 설정을 그대로 쓰고, 비밀번호나 OTP를 저장하지 않으며, 올린 서버 실행 파일은 해시를 확인한 뒤에 설치합니다. 서버 쪽 프로그램은 포트를 열지 않고 스스로 네트워크에 연결하지 않습니다. 업데이트에는 서명이 붙습니다. Gravatar 프로필 사진은 기본으로 꺼져 있습니다. Pull Request 기능은 계정을 연결해야 켜지고, 토큰은 운영체제의 자격 증명 저장소에만 둡니다. 지키는 약속 전체와 취약점 알리는 방법은 [SECURITY.md](SECURITY.md)에 있습니다.
 
 ## 기여하기
 

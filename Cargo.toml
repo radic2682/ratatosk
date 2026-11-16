@@ -12,8 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"
-strata-protocol = { path = "crates/protocol" }
-strata-graph-core = { path = "crates/graph-core" }
+ratatosk-protocol = { path = "crates/protocol" }
+ratatosk-graph-core = { path = "crates/graph-core" }
 
 [profile.release]
 opt-level = 3

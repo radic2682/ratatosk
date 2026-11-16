@@ -76,15 +76,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "strata-fake-server"
+name = "ratatosk-fake-server"
 version = "0.0.0"
 dependencies = [
  "serde_json",
- "strata-protocol",
+ "ratatosk-protocol",
 ]
 
 [[package]]
-name = "strata-protocol"
+name = "ratatosk-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",

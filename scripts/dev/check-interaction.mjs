@@ -8,7 +8,7 @@
 //   - a one-line control's text box is off its vertical center by more than 0.5px.
 // Usage: node scripts/dev/check-interaction.mjs   (exit code 1 on problems)
 
-const PORT = process.env.STRATA_CDP_PORT ?? '9223';
+const PORT = process.env.RATATOSK_CDP_PORT ?? '9223';
 
 const probe = () => {
   const vis = (e) => {

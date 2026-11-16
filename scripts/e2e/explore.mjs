@@ -2,17 +2,17 @@
 // Dev aid for writing browser e2e tests: prints the DOM outline (classes, roles, labels,
 // data-tip) of the mock UI at a #demo preset, and optionally a screenshot.
 //   node scripts/e2e/explore.mjs "#demo=main" ".tabview:not([hidden]) .right"   [SHOT=out.png]
-// Needs a Vite server on STRATA_E2E_PORT (default 1430): cd app && npx vite --port 1430
+// Needs a Vite server on RATATOSK_E2E_PORT (default 1430): cd app && npx vite --port 1430
 import { createRequire } from "node:module";
 const require = createRequire(new URL("../../app/package.json", import.meta.url));
 const { chromium } = require("@playwright/test");
 const [hash = "", sel = "body", depth = "10"] = process.argv.slice(2);
-const port = process.env.STRATA_E2E_PORT ?? "1430";
-const b = await chromium.launch({ channel: process.env.STRATA_E2E_CHANNEL || undefined });
+const port = process.env.RATATOSK_E2E_PORT ?? "1430";
+const b = await chromium.launch({ channel: process.env.RATATOSK_E2E_CHANNEL || undefined });
 const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
 await p.addInitScript(() => {
-  window.__STRATA_E2E__ = true;
-  localStorage.setItem("strata.tour", '{"seen":[],"dismissed":true}');
+  window.__RATATOSK_E2E__ = true;
+  localStorage.setItem("ratatosk.tour", '{"seen":[],"dismissed":true}');
 });
 await p.goto(`http://localhost:${port}/${hash}`);
 await p.waitForTimeout(Number(process.env.WAIT ?? 2500));

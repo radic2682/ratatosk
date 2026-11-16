@@ -1,7 +1,7 @@
 //! Korean/English choice for messages the backend produces itself.
 //!
 //! Follows the OS display language unless the UI sets one (`set_language`)
-//! or `STRATA_LANG=ko|en` is set. Use `tr!("한국어", "English")`; both arms
+//! or `RATATOSK_LANG=ko|en` is set. Use `tr!("한국어", "English")`; both arms
 //! may be any expression of the same type (e.g. two `format!` calls).
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -55,7 +55,7 @@ pub fn is_korean() -> bool {
 static DETECTED: OnceLock<Lang> = OnceLock::new();
 
 fn detect() -> Lang {
-    if let Some(l) = std::env::var("STRATA_LANG")
+    if let Some(l) = std::env::var("RATATOSK_LANG")
         .ok()
         .as_deref()
         .and_then(parse_lang)

@@ -69,7 +69,7 @@ test.describe("settings", () => {
     await choose(page, "테마", "밝게");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await choose(page, "테마", "어둡게");
-    expect(await stored(page, "strata.theme")).toBe("dark");
+    expect(await stored(page, "ratatosk.theme")).toBe("dark");
     await reload(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await openSettings(page);
@@ -85,12 +85,12 @@ test.describe("settings", () => {
     await openSettings(page);
     await expect(selectValue(page, "화면 크기")).toContainText("100%");
     await choose(page, "화면 크기", "125%");
-    expect(await stored(page, "strata.zoom")).toBe(1.25);
+    expect(await stored(page, "ratatosk.zoom")).toBe(1.25);
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "설정과 정보" }).first().click();
     await expect(page.getByRole("menuitemradio", { name: "125%" })).toHaveAttribute("aria-checked", "true");
     await page.getByRole("menuitemradio", { name: "90%" }).click();
-    expect(await stored(page, "strata.zoom")).toBe(0.9);
+    expect(await stored(page, "ratatosk.zoom")).toBe(0.9);
     await reload(page);
     await openSettings(page);
     await expect(selectValue(page, "화면 크기")).toContainText("90%");
@@ -102,7 +102,7 @@ test.describe("settings", () => {
     await expect(selectValue(page, "기본 연결 방식")).toContainText("자동");
     await selectValue(page, "기본 연결 방식").click();
     await menu(page).getByRole("menuitemcheckbox").nth(2).click();
-    expect((await stored(page, "strata.prefs")).connectMode).toBe("agentless");
+    expect((await stored(page, "ratatosk.prefs")).connectMode).toBe("agentless");
     await reload(page, "connect");
     await page.keyboard.press("Control+,");
     await expect(selectValue(page, "기본 연결 방식")).not.toContainText("자동");
@@ -118,7 +118,7 @@ test.describe("settings", () => {
     await openSettings(page);
     await expect(selectValue(page, "자동 Fetch")).toContainText("끄기");
     await choose(page, "자동 Fetch", "15분마다");
-    expect(await stored(page, "strata.autoFetchMin")).toBe(15);
+    expect(await stored(page, "ratatosk.autoFetchMin")).toBe(15);
     await reload(page);
     await openSettings(page);
     await expect(selectValue(page, "자동 Fetch")).toContainText("15분마다");
@@ -131,7 +131,7 @@ test.describe("settings", () => {
     const options = await menu(page).getByRole("menuitemcheckbox").allInnerTexts();
     expect(options).toHaveLength(4);
     await menu(page).getByRole("menuitemcheckbox").nth(3).click();
-    expect((await stored(page, "strata.prefs")).defaultPull).toBe("rebase");
+    expect((await stored(page, "ratatosk.prefs")).defaultPull).toBe("rebase");
     await page.keyboard.press("Escape");
     await view(page).getByRole("button", { name: "Pull 방식" }).click();
     await expect(menu(page).locator("[aria-checked=true]")).toHaveCount(1);
@@ -145,7 +145,7 @@ test.describe("settings", () => {
     await expect(sw).toBeChecked();
     await sw.click();
     await expect(sw).not.toBeChecked();
-    expect((await stored(page, "strata.prefs")).restoreSession).toBe(false);
+    expect((await stored(page, "ratatosk.prefs")).restoreSession).toBe(false);
     await reload(page);
     await openSettings(page);
     await expect(dialog(page).getByRole("switch", { name: "지난 탭 다시 열기" })).not.toBeChecked();
@@ -161,11 +161,11 @@ test.describe("settings", () => {
     await choose(page, "날짜 표시", /날짜와 시각/);
     await expect(dates().nth(1)).toHaveText(ABS_TIME);
     await dialog(page).getByRole("switch", { name: "SHA 칸 보이기" }).click();
-    expect((await stored(page, "strata.prefs")).showSha).toBe(false);
+    expect((await stored(page, "ratatosk.prefs")).showSha).toBe(false);
     await expect(view(page).locator(".grow .c-sha")).toHaveCount(0);
     await selectValue(page, "그래프 순서").click();
     await menu(page).getByRole("menuitemcheckbox").nth(1).click();
-    expect((await stored(page, "strata.prefs")).graphOrder).toBe("commitDate");
+    expect((await stored(page, "ratatosk.prefs")).graphOrder).toBe("commitDate");
     await page.keyboard.press("Escape");
     await expect(view(page).locator(".ghead-btn")).not.toHaveAttribute("data-tip", "그래프 순서: 브랜치별");
     await reload(page);
@@ -184,7 +184,7 @@ test.describe("settings", () => {
     await openSettings(page, "그래프");
     await expect(selectValue(page, "프로필 사진")).toContainText("끄기");
     await choose(page, "프로필 사진", "Gravatar");
-    expect(await stored(page, "strata.avatars")).toBe("gravatar");
+    expect(await stored(page, "ratatosk.avatars")).toBe("gravatar");
     await page.keyboard.press("Escape");
     await reload(page);
     await openSettings(page, "그래프");
@@ -197,7 +197,7 @@ test.describe("settings", () => {
     const sw = dialog(page).getByRole("switch", { name: "Signed-off-by 붙이기" });
     await expect(sw).not.toBeChecked();
     await sw.click();
-    expect((await stored(page, "strata.prefs")).signOff).toBe(true);
+    expect((await stored(page, "ratatosk.prefs")).signOff).toBe(true);
     await page.keyboard.press("Escape");
     await reload(page);
     await view(page).getByRole("button", { name: "커밋 옵션" }).click();
@@ -235,7 +235,7 @@ test.describe("settings", () => {
 
 test.describe("tour", () => {
   const card = (page: Page) => page.locator(".tour-card");
-  const tourState = (page: Page) => stored(page, "strata.tour");
+  const tourState = (page: Page) => stored(page, "ratatosk.tour");
 
   test("starts by itself on the first run (connect screen), next/back, finishes without being dismissed", async ({ page }) => {
     await open(page, "tour-connect", { noTour: false, waitFor: "connect" });
@@ -287,7 +287,7 @@ test.describe("tour", () => {
   });
 
   test("manual from the gear menu works even after it was dismissed, and walks the repo steps", async ({ page }) => {
-    await open(page, "tour", { waitFor: "repo", storage: { "strata.tour": { seen: ["hosts"], dismissed: true } }, noTour: false });
+    await open(page, "tour", { waitFor: "repo", storage: { "ratatosk.tour": { seen: ["hosts"], dismissed: true } }, noTour: false });
     await expect(card(page)).toHaveCount(0);
     await page.getByRole("button", { name: "설정과 정보" }).first().click();
     await page.getByRole("menuitem", { name: "화면 안내 다시 보기" }).click();
@@ -319,7 +319,7 @@ test.describe("session restore", () => {
     await open(page, "restore", { waitFor: "connect" });
     const offer = page.getByRole("region", { name: "지난 탭" });
     await expect(offer).toContainText("지난번에 열어 둔 탭 3개");
-    await expect(offer).toContainText("strata");
+    await expect(offer).toContainText("ratatosk");
     await offer.getByRole("button", { name: "다시 열기" }).click();
     await expect(tabs(page)).toHaveCount(3);
     await waitRepo(page);
@@ -360,7 +360,7 @@ test.describe("session restore", () => {
   });
 
   test("with the preference off nothing is remembered", async ({ page }) => {
-    await open(page, null, { storage: { "strata.prefs": { restoreSession: false } } });
+    await open(page, null, { storage: { "ratatosk.prefs": { restoreSession: false } } });
     await page.locator(".host-row", { hasText: "dev-server" }).click();
     await expect(page.locator(".picker")).toBeVisible();
     await reload(page, "connect");
@@ -376,14 +376,14 @@ test.describe("example repo", () => {
     await waitRepo(page);
     await expect(page.locator(".side-host")).toHaveAttribute("data-tip", /예제 저장소, 서버 없음/);
     await expect(tabs(page)).toHaveCount(1);
-    expect(await stored(page, "strata.session")).toBeNull();
+    expect(await stored(page, "ratatosk.session")).toBeNull();
   });
 });
 
 test.describe("zoom", () => {
   test("Ctrl+= / Ctrl+- / Ctrl+0 step through the levels and clamp at the ends", async ({ page }) => {
     await open(page, "main");
-    const z = () => stored(page, "strata.zoom");
+    const z = () => stored(page, "ratatosk.zoom");
     await page.keyboard.press("Control+=");
     expect(await z()).toBe(1.1);
     await page.keyboard.press("Control+=");
@@ -447,7 +447,7 @@ test.describe("language", () => {
   test("English: connect screen and repo screen show English controls, nothing stays Korean", async ({ page }) => {
     await open(page, null);
     await setLanguage(page, "시스템 설정", "English");
-    expect(await page.evaluate(() => localStorage.getItem("strata.lang"))).toContain("en");
+    expect(await page.evaluate(() => localStorage.getItem("ratatosk.lang"))).toContain("en");
     await expect(page.getByRole("heading", { name: "Connect to a server" })).toBeVisible();
     await expect(page.locator("html, .app").first()).toBeVisible();
     await expect(page.locator(".app")).toHaveAttribute("lang", "en");
@@ -463,7 +463,7 @@ test.describe("language", () => {
   });
 
   test("English repo view: toolbar, panels, menus, palette and dialogs have no Korean controls", async ({ page }) => {
-    await open(page, "main", { storage: { "strata.lang": "en" } });
+    await open(page, "main", { storage: { "ratatosk.lang": "en" } });
     await expect(view(page).getByRole("tab", { name: "Working changes" })).toBeVisible();
     expect(await koreanControls(page)).toEqual([]);
     await page.keyboard.press("Control+/");
@@ -552,7 +552,7 @@ test.describe("shortcuts list and command palette", () => {
       await expect(page.getByRole("dialog", { name: "명령" })).toHaveCount(0);
     };
     await run("화면 크기 125");
-    expect(await stored(page, "strata.zoom")).toBe(1.25);
+    expect(await stored(page, "ratatosk.zoom")).toBe(1.25);
     await run("화면 크기 100");
     await run("설정…");
     await expect(dialog(page)).toContainText("언어");

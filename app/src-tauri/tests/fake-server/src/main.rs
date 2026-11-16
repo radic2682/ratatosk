@@ -1,4 +1,4 @@
-//! Minimal fake `strata serve`: enough of the protocol to test the app's
+//! Minimal fake `ratatosk serve`: enough of the protocol to test the app's
 //! session handling (Hello, Ping, Home, ListDir, OpenRepo, Log, progress,
 //! events, cancel, a slow request).
 
@@ -6,11 +6,11 @@ use std::io::{stdin, stdout, BufReader, BufWriter};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use strata_protocol::*;
+use ratatosk_protocol::*;
 
 fn main() {
     if std::env::args().nth(1).as_deref() != Some("serve") {
-        eprintln!("usage: strata serve");
+        eprintln!("usage: ratatosk serve");
         std::process::exit(2);
     }
     let out = Arc::new(Mutex::new(BufWriter::new(stdout())));

@@ -191,7 +191,7 @@ export default [
     run: async (c) => {
       const repo = `${c.E}/sign`;
       c.remote.sandbox("play", "sign");
-      const fpr = c.sh(`gpg --list-secret-keys --with-colons 'strata test key' | awk -F: '/^fpr/ {print $10; exit}'`);
+      const fpr = c.sh(`gpg --list-secret-keys --with-colons 'ratatosk test key' | awk -F: '/^fpr/ {print $10; exit}'`);
       c.check(/^[0-9A-F]{40}$/.test(fpr), "the fixture GPG key exists (make-fixtures.sh)", fpr);
       c.git(repo, `config user.signingkey ${fpr}`);
       const { openRepo } = await import("../lib/app.mjs");

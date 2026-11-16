@@ -2,7 +2,7 @@
 //
 // - Extra denylist words live outside git, because the list itself is the information to erase:
 //   <repo>/.release-denylist.txt (gitignored, one word per line, # starts a comment)
-//   or the file named by STRATA_RELEASE_DENYLIST.
+//   or the file named by RATATOSK_RELEASE_DENYLIST.
 // - Always checked, denylist or not: personal folder paths (C:\Users\<name>, /home/<name>,
 //   /Users/<name>; placeholders such as <name>, %USERNAME%, dev or a single letter are fine) and email
 //   addresses (except noreply, example, test and git@ addresses).
@@ -112,9 +112,10 @@ async function main() {
   const history = process.argv.includes('--history')
   const argument = process.argv.slice(2).find((value) => !value.startsWith('--'))
   const target = argument === undefined ? root : resolve(argument)
-  const denylistPath = process.env.STRATA_RELEASE_DENYLIST?.trim() || join(root, '.release-denylist.txt')
+  // STRATA_RELEASE_DENYLIST: the name before the app was renamed.
+  const denylistPath = process.env.RATATOSK_RELEASE_DENYLIST?.trim() || process.env.STRATA_RELEASE_DENYLIST?.trim() || join(root, '.release-denylist.txt')
   const words = existsSync(denylistPath) ? parseDenylist(await readFile(denylistPath, 'utf8')) : []
-  if (words.length === 0) console.warn('No denylist words found (.release-denylist.txt or STRATA_RELEASE_DENYLIST). Checking paths and emails only.')
+  if (words.length === 0) console.warn('No denylist words found (.release-denylist.txt or RATATOSK_RELEASE_DENYLIST). Checking paths and emails only.')
   const matcher = denylistMatcher(words)
   if (history) {
     const result = scanHistory(target, matcher)

@@ -75,7 +75,7 @@ export interface PlatformInfo {
   trafficLightInset: number;
 }
 
-/** `strata://terminal`: output (base64 bytes) or the final exit. */
+/** `ratatosk://terminal`: output (base64 bytes) or the final exit. */
 export interface TerminalPayload {
   terminalId: string;
   data?: string;

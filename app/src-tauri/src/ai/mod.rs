@@ -8,8 +8,8 @@
 //!
 //! The UI builds the prompt (staged diff, file list, recent commit summaries; see
 //! `app/src/ai/prompt.ts`); this module only checks its size, sends it to the configured
-//! endpoint and streams the answer back as `strata://ai` events. The API key lives only in the
-//! OS credential store (service `strata-ai`), bound to the provider and the endpoint's origin, so
+//! endpoint and streams the answer back as `ratatosk://ai` events. The API key lives only in the
+//! OS credential store (service `ratatosk-ai`), bound to the provider and the endpoint's origin, so
 //! changing the endpoint asks for the key again and a key never goes to a host it wasn't entered
 //! for. Keys are never logged, never sent to the webview and scrubbed from error text.
 //!
@@ -18,7 +18,7 @@
 
 pub mod sse;
 
-use crate::forge::store::{SecretStore, ServiceKeyring};
+use crate::forge::store::{LegacyFallback, SecretStore, ServiceKeyring};
 use crate::forge::{lock, plain_http_allowed};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 use reqwest::Url;
@@ -30,7 +30,9 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 /// Credential store service for provider keys.
-pub const KEYRING_SERVICE: &str = "strata-ai";
+pub const KEYRING_SERVICE: &str = "ratatosk-ai";
+/// The service name before the app was renamed from Strata; keys there move on first use.
+pub const LEGACY_KEYRING_SERVICE: &str = "strata-ai";
 /// Settings file in the app config folder (no key inside).
 pub const CONFIG_FILE: &str = "ai.json";
 /// The Anthropic API version this client speaks.
@@ -352,7 +354,7 @@ fn client() -> Result<reqwest::Client, AiError> {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let c = reqwest::Client::builder()
-        .user_agent(concat!("Strata/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Ratatosk/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -892,14 +894,20 @@ impl AiState {
                     .app_config_dir()
                     .ok()
                     .map(|d| d.join(CONFIG_FILE));
-                Arc::new(AiCore::new(path, Arc::new(ServiceKeyring(KEYRING_SERVICE))))
+                Arc::new(AiCore::new(
+                    path,
+                    Arc::new(LegacyFallback {
+                        current: ServiceKeyring(KEYRING_SERVICE),
+                        legacy: ServiceKeyring(LEGACY_KEYRING_SERVICE),
+                    }),
+                ))
             })
             .clone()
     }
 }
 
-/// `strata://ai`: a piece of the answer for a running request.
-pub const EV_AI: &str = "strata://ai";
+/// `ratatosk://ai`: a piece of the answer for a running request.
+pub const EV_AI: &str = "ratatosk://ai";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -982,7 +990,7 @@ pub async fn ai_test<R: Runtime>(app: AppHandle<R>, state: State<'_, AiState>) -
     Ok(text.trim().chars().take(60).collect())
 }
 
-/// Sends the prompt; pieces arrive as `strata://ai` events, the whole text is the result.
+/// Sends the prompt; pieces arrive as `ratatosk://ai` events, the whole text is the result.
 #[tauri::command]
 pub async fn ai_generate<R: Runtime>(
     app: AppHandle<R>,

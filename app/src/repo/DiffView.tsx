@@ -22,8 +22,8 @@ const DiffOverlay = lazy(() => import("./DiffOverlay").then((m) => ({ default: m
 /** The graph pane's element; "크게 보기" and the compare/history views render over it. */
 export const DiffHost = createContext<HTMLElement | null>(null);
 
-export const WRAP_KEY = "strata.diffWrap";
-export const MODE_KEY = "strata.diffMode";
+export const WRAP_KEY = "ratatosk.diffWrap";
+export const MODE_KEY = "ratatosk.diffMode";
 
 export type HunkAction = "stage" | "unstage" | "discard";
 

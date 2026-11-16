@@ -1,8 +1,8 @@
 //! Drives the session code without the GUI.
 //!
-//! cargo run -p strata-app --example smoke -- [options]
+//! cargo run -p ratatosk-app --example smoke -- [options]
 //!   --target T        ssh target (default dev@localhost:2222)
-//!   --server-dir D    dir holding <arch>/strata (default: app resources)
+//!   --server-dir D    dir holding <arch>/ratatosk (default: app resources)
 //!   --version V       version dir on the server (default: app version)
 //!   --repo PATH       repo to open (default: skip OpenRepo/Log)
 //!   --ssh-opt X       extra ssh argument, repeatable (e.g. -oUserKnownHostsFile=...)
@@ -18,32 +18,32 @@
 //!   --print-bootstrap V  print the remote bootstrap command for version V and exit
 //!   --askpass-exe P   askpass program override (e.g. the release app exe)
 
+use ratatosk_app_lib::askpass::{self, Askpass};
+use ratatosk_app_lib::session::{self, ConnectOptions, ConnectionEvent, SessionSink};
+use ratatosk_app_lib::terminal::{self, Terminal, TerminalSink};
+use ratatosk_protocol::{Event, Request};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use strata_app_lib::askpass::{self, Askpass};
-use strata_app_lib::session::{self, ConnectOptions, ConnectionEvent, SessionSink};
-use strata_app_lib::terminal::{self, Terminal, TerminalSink};
-use strata_protocol::{Event, Request};
 
 struct PrintSink;
 
 impl SessionSink for PrintSink {
     fn connection(&self, ev: ConnectionEvent) {
         println!(
-            "[event] strata://connection {}",
+            "[event] ratatosk://connection {}",
             serde_json::to_string(&ev).unwrap()
         );
     }
     fn repo_event(&self, session_id: &str, event: Event) {
         println!(
-            "[event] strata://repo-event {session_id} {}",
+            "[event] ratatosk://repo-event {session_id} {}",
             serde_json::to_string(&event).unwrap()
         );
     }
     fn progress(&self, _session_id: &str, request_id: u64, client_id: Option<&str>, line: String) {
-        println!("[event] strata://progress #{request_id} client={client_id:?} {line}");
+        println!("[event] ratatosk://progress #{request_id} client={client_id:?} {line}");
     }
     fn closed(&self, session_id: &str) {
         println!("[sink] closed {session_id}");
@@ -64,7 +64,7 @@ fn main() {
     let mut ssh: Option<PathBuf> = None;
     let mut askpass_exe: Option<PathBuf> = None;
     let mut cancel_after: Option<f64> = None;
-    let mut mode = strata_app_lib::agentless::ConnectMode::default();
+    let mut mode = ratatosk_app_lib::agentless::ConnectMode::default();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().expect("missing value");
@@ -76,7 +76,9 @@ fn main() {
             "--ssh-opt" => ssh_opts.push(val()),
             "--answer" => answer = Some(val()),
             "--scenario" => scenario = val(),
-            "--mode" => mode = strata_app_lib::agentless::ConnectMode::parse(&val()).expect("mode"),
+            "--mode" => {
+                mode = ratatosk_app_lib::agentless::ConnectMode::parse(&val()).expect("mode")
+            }
             "--cancel-connect-after" => cancel_after = Some(val().parse().expect("seconds")),
             "--print-bootstrap" => {
                 let sums = server_dir
@@ -99,14 +101,14 @@ fn main() {
             askpass::AskpassEvent::Prompt(p) => p,
             askpass::AskpassEvent::Closed(c) => {
                 println!(
-                    "[event] strata://prompt-closed {}",
+                    "[event] ratatosk://prompt-closed {}",
                     serde_json::to_string(&c).unwrap()
                 );
                 return;
             }
         };
         println!(
-            "[event] strata://prompt {}",
+            "[event] ratatosk://prompt {}",
             serde_json::to_string(&ev).unwrap()
         );
         let reply = match answer.as_deref() {
@@ -207,18 +209,19 @@ fn main() {
         connected.latency_ms
     );
 
-    let show = |label: &str, r: Result<strata_protocol::Response, strata_protocol::RpcError>| {
-        let s = match r {
-            Ok(v) => format!("OK {}", serde_json::to_string(&v).unwrap()),
-            Err(e) => format!("ERR {}", serde_json::to_string(&e).unwrap()),
+    let show =
+        |label: &str, r: Result<ratatosk_protocol::Response, ratatosk_protocol::RpcError>| {
+            let s = match r {
+                Ok(v) => format!("OK {}", serde_json::to_string(&v).unwrap()),
+                Err(e) => format!("ERR {}", serde_json::to_string(&e).unwrap()),
+            };
+            let s = if s.chars().count() > 600 {
+                format!("{}…", s.chars().take(600).collect::<String>())
+            } else {
+                s
+            };
+            println!("{label}: {s}");
         };
-        let s = if s.chars().count() > 600 {
-            format!("{}…", s.chars().take(600).collect::<String>())
-        } else {
-            s
-        };
-        println!("{label}: {s}");
-    };
 
     rt.block_on(async {
         match scenario.as_str() {
@@ -292,7 +295,7 @@ fn main() {
                 show("Fetch (cancelled)", h.await.unwrap());
             }
             "killmid" => {
-                println!("sending Pull; kill the server now (pkill -u dev strata)…");
+                println!("sending Pull; kill the server now (pkill -u dev ratatosk)…");
                 let t = Instant::now();
                 show(
                     "Pull",
@@ -331,7 +334,12 @@ fn main() {
             }
             "perf" => {
                 let repo = repo.clone().expect("--repo needed");
-                let time = |label: &str, t: Instant, r: &Result<strata_protocol::Response, strata_protocol::RpcError>| {
+                let time = |label: &str,
+                            t: Instant,
+                            r: &Result<
+                    ratatosk_protocol::Response,
+                    ratatosk_protocol::RpcError,
+                >| {
                     let bytes = match r {
                         Ok(v) => serde_json::to_vec(v).map(|b| b.len()).unwrap_or(0),
                         Err(e) => {
@@ -371,7 +379,10 @@ fn main() {
                             compact,
                         })
                         .await;
-                    let label = format!("Log {offset} ({})", if compact { "compact" } else { "full" });
+                    let label = format!(
+                        "Log {offset} ({})",
+                        if compact { "compact" } else { "full" }
+                    );
                     time(&label, t, &r);
                 }
                 let t = Instant::now();
@@ -460,7 +471,7 @@ impl TerminalSink for TermSink {
     }
     fn exit(&self, id: &str, code: Option<i32>) {
         println!(
-            "[event] strata://terminal {}",
+            "[event] ratatosk://terminal {}",
             serde_json::to_string(&terminal::TerminalEvent::exit(id, code)).unwrap()
         );
         *self.exit.lock().unwrap() = Some(code);
@@ -508,9 +519,9 @@ fn run_terminal(opts: terminal::OpenOptions) -> i32 {
         println!("{} {label}", if good { "PASS" } else { "FAIL" });
         ok &= good;
     };
-    t.write(b"echo strata-$((40+2)) in $(pwd)\r".to_vec())
+    t.write(b"echo ratatosk-$((40+2)) in $(pwd)\r".to_vec())
         .unwrap();
-    check("echo", sink.wait("strata-42 in", 20));
+    check("echo", sink.wait("ratatosk-42 in", 20));
     println!("  first output after {:?}", t0.elapsed());
     t.resize(132, 43).unwrap();
     t.write(b"stty size\r".to_vec()).unwrap();

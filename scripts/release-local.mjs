@@ -1,4 +1,4 @@
-// Build a Windows release of Strata on this PC and, if asked, publish it with the GitHub CLI.
+// Build a Windows release of Ratatosk on this PC and, if asked, publish it with the GitHub CLI.
 // Linux and macOS bundles built elsewhere can be attached (--linux-dir, --mac-dir).
 //
 //   node scripts/release-local.mjs                    dry run: print the plan and what is missing (default)
@@ -7,20 +7,22 @@
 //   node scripts/release-local.mjs --build --publish  the same, then `gh release create --verify-tag`
 //   --server-bin <arch>=<file>  use this Linux musl server binary for <arch> (x86_64 or aarch64) instead of
 //                         running scripts/build-server.sh; repeatable. An arch not given must already be in
-//                         app/src-tauri/resources/server/<arch>/strata (the preflight checks both).
+//                         app/src-tauri/resources/server/<arch>/ratatosk (the preflight checks both).
 //   --linux-dir <dir>     also attach a Linux build made elsewhere (CI or a Linux box): the folder holds
-//                         Strata_<version>_amd64.deb, Strata_<version>_amd64.AppImage and its updater .sig
+//                         Ratatosk_<version>_amd64.deb, Ratatosk_<version>_amd64.AppImage and its updater .sig
 //                         (a tauri bundle folder with deb/ and appimage/ inside works too)
-//   --mac-dir <dir>       also attach a macOS build made on a Mac: Strata_<version>_universal.dmg and the
-//                         updater Strata.app.tar.gz with its .sig (or a bundle folder with dmg/ and macos/);
-//                         the updater archive is renamed Strata_<version>_universal.app.tar.gz.
+//   --mac-dir <dir>       also attach a macOS build made on a Mac: Ratatosk_<version>_universal.dmg and the
+//                         updater Ratatosk.app.tar.gz with its .sig (or a bundle folder with dmg/ and macos/);
+//                         the updater archive is renamed Ratatosk_<version>_universal.app.tar.gz.
 //                         latest.json then gets linux-x86_64 / darwin-x86_64 + darwin-aarch64 entries.
 //   --skip-checks         skip tests, lint and the release scan (only for re-running a build you just checked)
 //   --draft               create the GitHub release as a draft
 //   --clobber             with --publish: upload over an existing release's files
 //
-// Secrets come from the environment or from an env file outside the repo, given by STRATA_RELEASE_ENV
-// (default C:\Workspace\.strata-release\release.env). Values already set in the environment win.
+// Secrets come from the environment or from an env file outside the repo, given by RATATOSK_RELEASE_ENV
+// (default C:\Workspace\.ratatosk-release\release.env). Values already set in the environment win.
+// Setups from before the rename keep working: STRATA_RELEASE_ENV, C:\Workspace\.strata-release\release.env
+// and STRATA_UPDATER_PUBLIC_KEY are used when the new names are not there.
 // Secret values are never printed. This script never creates, moves or pushes tags.
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -28,8 +30,23 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { dirname, join, resolve } from 'node:path'
 import { REPOSITORY, SERVER_ARCHES, UPDATER_CONFIG, isMain, repoPath, repoRoot, runMain, serverBinPath } from './release-common.mjs'
 
-export const DEFAULT_ENV_FILE = 'C:\\Workspace\\.strata-release\\release.env'
-export const SECRET_KEYS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'STRATA_UPDATER_PUBLIC_KEY']
+export const DEFAULT_ENV_FILE = 'C:\\Workspace\\.ratatosk-release\\release.env'
+/** Where the env file lived before the app was renamed from Strata. */
+export const LEGACY_ENV_FILE = 'C:\\Workspace\\.strata-release\\release.env'
+/** Secret names before the rename, read when the new name is not set. */
+export const LEGACY_KEY_NAMES = { RATATOSK_UPDATER_PUBLIC_KEY: 'STRATA_UPDATER_PUBLIC_KEY' }
+
+/**
+ * The env file to read: RATATOSK_RELEASE_ENV (or the old STRATA_RELEASE_ENV) when set, else the
+ * default, else the old default when only that one exists.
+ */
+export function chooseEnvFile(env, exists = existsSync) {
+  const given = env.RATATOSK_RELEASE_ENV?.trim() || env.STRATA_RELEASE_ENV?.trim()
+  if (given) return given
+  if (!exists(DEFAULT_ENV_FILE) && exists(LEGACY_ENV_FILE)) return LEGACY_ENV_FILE
+  return DEFAULT_ENV_FILE
+}
+export const SECRET_KEYS = ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'RATATOSK_UPDATER_PUBLIC_KEY']
 
 /** KEY=VALUE lines, # comments, blank lines, optional `export`. Matching outer quotes are removed. */
 export function parseEnvFile(text) {
@@ -52,9 +69,15 @@ export function parseEnvFile(text) {
  */
 export function resolveSecrets(fileEnv, processEnv, readKeyFile = (path) => readFileSync(path, 'utf8')) {
   const pick = (key) => {
-    const fromProcess = processEnv[key]
-    if (fromProcess !== undefined && fromProcess !== '') return fromProcess
-    return fileEnv[key] ?? ''
+    const names = [key, LEGACY_KEY_NAMES[key]].filter(Boolean)
+    for (const name of names) {
+      const fromProcess = processEnv[name]
+      if (fromProcess !== undefined && fromProcess !== '') return fromProcess
+    }
+    for (const name of names) {
+      if (fileEnv[name] !== undefined && fileEnv[name] !== '') return fileEnv[name]
+    }
+    return ''
   }
   const values = {}
   const missing = []
@@ -73,9 +96,9 @@ export function resolveSecrets(fileEnv, processEnv, readKeyFile = (path) => read
   else if (missing.length === 0) missing.push('TAURI_SIGNING_PRIVATE_KEY (or TAURI_SIGNING_PRIVATE_KEY_PATH)')
   // The key password may be empty.
   values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = pick('TAURI_SIGNING_PRIVATE_KEY_PASSWORD')
-  const publicKey = pick('STRATA_UPDATER_PUBLIC_KEY').trim()
-  if (publicKey !== '') values.STRATA_UPDATER_PUBLIC_KEY = publicKey
-  else missing.push('STRATA_UPDATER_PUBLIC_KEY')
+  const publicKey = pick('RATATOSK_UPDATER_PUBLIC_KEY').trim()
+  if (publicKey !== '') values.RATATOSK_UPDATER_PUBLIC_KEY = publicKey
+  else missing.push('RATATOSK_UPDATER_PUBLIC_KEY')
   return { values, missing }
 }
 
@@ -118,7 +141,7 @@ export function parseArgs(argv) {
 
 /** Environment the release build always runs with (same as .github/workflows/release.yml). */
 export function fixedEnv() {
-  return { STRATA_REQUIRE_UPDATER: '1' }
+  return { RATATOSK_REQUIRE_UPDATER: '1' }
 }
 
 export const tagFor = (version) => `v${version}`
@@ -127,7 +150,7 @@ export const distDir = (root, version) => join(root, 'dist-release', tagFor(vers
 export function serverAssetName(version, arch) {
   const spec = SERVER_ARCHES.find((a) => a.arch === arch)
   if (spec === undefined) throw new Error(`unknown server arch: ${arch}`)
-  return `strata-${version}-${spec.target}`
+  return `ratatosk-${version}-${spec.target}`
 }
 export const sha256Line = (bytes, name) => `${createHash('sha256').update(bytes).digest('hex')}  ${name}\n`
 
@@ -164,8 +187,8 @@ export function selectLinuxArtifacts(names, version) {
   return { deb, appimage, appimageSig: `${appimage}.sig` }
 }
 
-/** Release asset name of the macOS updater archive (Tauri names it just Strata.app.tar.gz). */
-export const macUpdaterAssetName = (version) => `Strata_${version}_universal.app.tar.gz`
+/** Release asset name of the macOS updater archive (Tauri names it just Ratatosk.app.tar.gz). */
+export const macUpdaterAssetName = (version) => `Ratatosk_${version}_universal.app.tar.gz`
 
 /** Picks the .dmg for `version` and the updater .app.tar.gz with its .sig. */
 export function selectMacArtifacts(names, version) {
@@ -194,19 +217,19 @@ export function uploadList({ windows, version, linux = null, mac = null }) {
 
 export function manifestEnv({ dir, windows, tag, pubDate, linux = null, mac = null }) {
   return {
-    STRATA_UPDATER_BUNDLE: join(dir, windows.nsis),
-    STRATA_UPDATER_LINUX_BUNDLE: linux ? join(dir, linux.appimage) : '',
-    STRATA_UPDATER_MAC_BUNDLE: mac ? join(dir, mac.updaterAsset) : '',
-    STRATA_RELEASE_TAG: tag,
+    RATATOSK_UPDATER_BUNDLE: join(dir, windows.nsis),
+    RATATOSK_UPDATER_LINUX_BUNDLE: linux ? join(dir, linux.appimage) : '',
+    RATATOSK_UPDATER_MAC_BUNDLE: mac ? join(dir, mac.updaterAsset) : '',
+    RATATOSK_RELEASE_TAG: tag,
     GITHUB_REPOSITORY: REPOSITORY,
-    STRATA_UPDATE_PUB_DATE: pubDate,
-    STRATA_UPDATE_MANIFEST: join(dir, 'latest.json'),
+    RATATOSK_UPDATE_PUB_DATE: pubDate,
+    RATATOSK_UPDATE_MANIFEST: join(dir, 'latest.json'),
   }
 }
 
 export function ghCreateArgs({ tag, dir, files, notesFile = null, draft = false }) {
   return [
-    'release', 'create', tag, '--repo', REPOSITORY, '--verify-tag', '--title', `Strata ${tag}`,
+    'release', 'create', tag, '--repo', REPOSITORY, '--verify-tag', '--title', `Ratatosk ${tag}`,
     ...(notesFile === null ? ['--generate-notes'] : ['--notes-file', notesFile]),
     ...(draft ? ['--draft'] : ['--latest']),
     ...files.map((name) => join(dir, name)),
@@ -239,10 +262,10 @@ export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildS
     steps.push(`use the server binaries already at ${SERVER_ARCHES.map((a) => serverBinPath(a.arch)).join(' and ')} (no scripts/build-server.sh, no --server-bin)`)
   }
   steps.push(
-    'node scripts/release-preflight.mjs (STRATA_REQUIRE_UPDATER=1)',
+    'node scripts/release-preflight.mjs (RATATOSK_REQUIRE_UPDATER=1)',
     `node scripts/write-updater-config.mjs -> ${UPDATER_CONFIG}`,
     'app: npm run tauri -- build --config src-tauri/tauri.updater.conf.json (the inner NSIS setup)',
-    'node scripts/build-setup.mjs --sign: setup window + inner NSIS -> bundle/setup/Strata_<version>_x64-setup.exe, signed with the updater key',
+    'node scripts/build-setup.mjs --sign: setup window + inner NSIS -> bundle/setup/Ratatosk_<version>_x64-setup.exe, signed with the updater key',
     'check the setup -setup.exe and its .sig',
     'collect installers, server binaries (x86_64, aarch64) + .sha256 into dist-release/v<version>/',
   )
@@ -257,10 +280,10 @@ export function buildSteps({ publish, clobber, skipChecks, serverBins, hasBuildS
 
 /**
  * The bash that runs scripts/build-server.sh. On Windows this must be Git Bash (the script then
- * builds inside WSL), not WSL's own bash.exe, which PATH may find first. STRATA_BASH overrides.
+ * builds inside WSL), not WSL's own bash.exe, which PATH may find first. RATATOSK_BASH overrides.
  */
 export function bashCommand(env, exists, platform = process.platform) {
-  if (env.STRATA_BASH?.trim()) return env.STRATA_BASH.trim()
+  if (env.RATATOSK_BASH?.trim()) return env.RATATOSK_BASH.trim()
   if (platform !== 'win32') return 'bash'
   const candidates = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && `${env.LOCALAPPDATA}\\Programs`]
     .filter(Boolean).map((base) => `${base}\\Git\\bin\\bash.exe`)
@@ -315,7 +338,7 @@ function extraArtifacts(folderOption, select, version, label, problems) {
 }
 
 function loadSecrets() {
-  const envFile = process.env.STRATA_RELEASE_ENV?.trim() || DEFAULT_ENV_FILE
+  const envFile = chooseEnvFile(process.env)
   const fileFound = existsSync(envFile)
   const fileEnv = fileFound ? parseEnvFile(readFileSync(envFile, 'utf8')) : {}
   return { envFile, fileFound, ...resolveSecrets(fileEnv, process.env) }
@@ -380,9 +403,9 @@ async function main() {
 
   if (!options.build) {
     const has = (key) => !secrets.missing.some((m) => m.startsWith(key))
-    console.log(`Strata local release plan for ${tag} (dry run; add --build to run it)`)
+    console.log(`Ratatosk local release plan for ${tag} (dry run; add --build to run it)`)
     console.log(`  env file: ${secrets.envFile} (${secrets.fileFound ? 'found' : 'not found'})`)
-    for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'STRATA_UPDATER_PUBLIC_KEY']) console.log(`  ${key}: ${has(key) ? 'set' : 'MISSING'}`)
+    for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RATATOSK_UPDATER_PUBLIC_KEY']) console.log(`  ${key}: ${has(key) ? 'set' : 'MISSING'}`)
     console.log(`  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${secrets.values.TAURI_SIGNING_PRIVATE_KEY_PASSWORD === '' ? 'empty' : 'set'}`)
     for (const { arch } of SERVER_ARCHES) {
       const source = serverBins[arch]

@@ -2,7 +2,7 @@ fn main() {
     let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     // Our own manifest: Common Controls v6, per-monitor DPI and, above all, `asInvoker`. Without
     // requestedExecutionLevel Windows' installer detection would ask for admin rights for any exe
-    // whose name contains "setup" or "uninstall", and Strata installs per user.
+    // whose name contains "setup" or "uninstall", and Ratatosk installs per user.
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let mut attrs = tauri_build::Attributes::new();

@@ -2,9 +2,9 @@
 //
 // - app/src-tauri/tauri.conf.json has a CSP (not null) and bundles resources/server/
 // - every version location agrees (scripts/bump-version.mjs)
-// - both Linux server binaries are in place: app/src-tauri/resources/server/x86_64/strata (an x86_64
-//   ELF) and app/src-tauri/resources/server/aarch64/strata (an aarch64 ELF)
-// - with STRATA_REQUIRE_UPDATER set: STRATA_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY are real
+// - both Linux server binaries are in place: app/src-tauri/resources/server/x86_64/ratatosk (an x86_64
+//   ELF) and app/src-tauri/resources/server/aarch64/ratatosk (an aarch64 ELF)
+// - with RATATOSK_REQUIRE_UPDATER set: RATATOSK_UPDATER_PUBLIC_KEY and TAURI_SIGNING_PRIVATE_KEY are real
 //   values, and a generated tauri.updater.conf.json (if present) points at HTTPS with a public key
 //
 //   node scripts/release-preflight.mjs [--skip-server]
@@ -28,7 +28,7 @@ export function checkServerBinary(bytes, arch = 'x86_64') {
   return errors
 }
 
-export function validateReleaseConfiguration({ env, config, updaterConfig = null, requireUpdater = enabled(env.STRATA_REQUIRE_UPDATER) }) {
+export function validateReleaseConfiguration({ env, config, updaterConfig = null, requireUpdater = enabled(env.RATATOSK_REQUIRE_UPDATER) }) {
   const errors = []
   if (config?.app?.security?.csp == null) errors.push('app.security.csp in tauri.conf.json must not be null')
   const resources = config?.bundle?.resources
@@ -37,7 +37,7 @@ export function validateReleaseConfiguration({ env, config, updaterConfig = null
     : resources != null && Object.keys(resources).some((k) => k.includes('resources/server'))
   if (!bundlesServer) errors.push('bundle.resources in tauri.conf.json must include resources/server/')
   if (requireUpdater) {
-    if (!realValue(env.STRATA_UPDATER_PUBLIC_KEY)) errors.push('STRATA_UPDATER_PUBLIC_KEY')
+    if (!realValue(env.RATATOSK_UPDATER_PUBLIC_KEY)) errors.push('RATATOSK_UPDATER_PUBLIC_KEY')
     if (!realValue(env.TAURI_SIGNING_PRIVATE_KEY)) errors.push('TAURI_SIGNING_PRIVATE_KEY')
     if (updaterConfig !== null) {
       const updater = updaterConfig?.plugins?.updater
@@ -57,19 +57,19 @@ export function validateReleaseConfiguration({ env, config, updaterConfig = null
 export function validateSetupConfiguration({ config, setupConfig, hooks }) {
   const errors = []
   const nsis = config?.bundle?.windows?.nsis ?? {}
-  if (config?.bundle?.publisher !== 'Strata') errors.push('bundle.publisher in tauri.conf.json must be "Strata"')
+  if (config?.bundle?.publisher !== 'Ratatosk') errors.push('bundle.publisher in tauri.conf.json must be "Ratatosk"')
   if (nsis.installMode !== 'currentUser') errors.push('bundle.windows.nsis.installMode must be currentUser')
   if (nsis.installerHooks !== 'installer/installer-hooks.nsh') errors.push('bundle.windows.nsis.installerHooks must be installer/installer-hooks.nsh')
   if (hooks === null) errors.push('app/src-tauri/installer/installer-hooks.nsh is missing')
   else {
     if (!hooks.includes('installer-language')) errors.push('installer-hooks.nsh must write installer-language')
-    if (!hooks.includes('DeleteRegKey HKCU "${MANUPRODUCTKEY}"')) errors.push('installer-hooks.nsh must remove HKCU\\Software\\Strata on uninstall')
+    if (!hooks.includes('DeleteRegKey HKCU "${MANUPRODUCTKEY}"')) errors.push('installer-hooks.nsh must remove HKCU\\Software\\Ratatosk on uninstall')
     if (!hooks.includes('$UpdateMode')) errors.push('installer-hooks.nsh must skip the uninstall cleanup during updates ($UpdateMode)')
   }
   if (setupConfig === null) errors.push('installer/tauri.conf.json is missing')
   else {
-    if (setupConfig.identifier !== 'dev.strata.setup' || setupConfig.identifier === config?.identifier) {
-      errors.push('installer/tauri.conf.json identifier must be dev.strata.setup (not the app identifier)')
+    if (setupConfig.identifier !== 'dev.ratatosk.setup' || setupConfig.identifier === config?.identifier) {
+      errors.push('installer/tauri.conf.json identifier must be dev.ratatosk.setup (not the app identifier)')
     }
     const csp = setupConfig?.app?.security?.csp
     if (csp == null || typeof csp !== 'object') errors.push('installer/tauri.conf.json needs a CSP')

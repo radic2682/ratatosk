@@ -51,11 +51,11 @@ mod tests {
     fn files() -> Vec<FileSpec> {
         vec![
             FileSpec {
-                path: "strata-app.exe".into(),
+                path: "ratatosk-app.exe".into(),
                 size: 800,
             },
             FileSpec {
-                path: "server\\x86_64\\strata".into(),
+                path: "server\\x86_64\\ratatosk".into(),
                 size: 200,
             },
         ]
@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn counts_only_files_changed_since_start() {
         let f = written_fraction(&files(), 100, |p| match p {
-            "strata-app.exe" => Some(Probe {
+            "ratatosk-app.exe" => Some(Probe {
                 size: 400,
                 changed: 150,
             }),
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn missing_files_count_zero_and_sizes_are_capped() {
         let f = written_fraction(&files(), 0, |p| match p {
-            "strata-app.exe" => Some(Probe {
+            "ratatosk-app.exe" => Some(Probe {
                 size: 5000,
                 changed: 1,
             }),

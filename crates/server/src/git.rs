@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use strata_protocol::{ErrorCode, RpcError};
+use ratatosk_protocol::{ErrorCode, RpcError};
 
 use crate::log;
 

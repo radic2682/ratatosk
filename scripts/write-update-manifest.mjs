@@ -1,12 +1,12 @@
 // Writes latest.json, the Tauri updater manifest, for a Windows NSIS release, plus Linux and macOS
 // entries when those bundles are part of the release.
 //
-//   STRATA_UPDATER_BUNDLE=<path to Strata_X.Y.Z_x64-setup.exe>   (its .sig must sit next to it)
-//   STRATA_UPDATER_LINUX_BUNDLE=<path to Strata_X.Y.Z_amd64.AppImage>   optional, .sig next to it
-//   STRATA_UPDATER_MAC_BUNDLE=<path to Strata_X.Y.Z_universal.app.tar.gz>   optional, .sig next to it
-//   STRATA_RELEASE_TAG=vX.Y.Z
-//   STRATA_UPDATE_MANIFEST=<output path>   default: latest.json in the repo root
-//   STRATA_UPDATE_NOTES, STRATA_UPDATE_PUB_DATE   optional
+//   RATATOSK_UPDATER_BUNDLE=<path to Ratatosk_X.Y.Z_x64-setup.exe>   (its .sig must sit next to it)
+//   RATATOSK_UPDATER_LINUX_BUNDLE=<path to Ratatosk_X.Y.Z_amd64.AppImage>   optional, .sig next to it
+//   RATATOSK_UPDATER_MAC_BUNDLE=<path to Ratatosk_X.Y.Z_universal.app.tar.gz>   optional, .sig next to it
+//   RATATOSK_RELEASE_TAG=vX.Y.Z
+//   RATATOSK_UPDATE_MANIFEST=<output path>   default: latest.json in the repo root
+//   RATATOSK_UPDATE_NOTES, RATATOSK_UPDATE_PUB_DATE   optional
 //   node scripts/write-update-manifest.mjs
 import { basename, resolve } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -73,20 +73,20 @@ async function extraBundle(envValue) {
 async function main() {
   const root = repoRoot()
   const pkg = JSON.parse(await readFile(resolve(root, 'app', 'package.json'), 'utf8'))
-  const bundlePath = required(process.env.STRATA_UPDATER_BUNDLE, 'STRATA_UPDATER_BUNDLE')
-  const outputPath = resolve(process.env.STRATA_UPDATE_MANIFEST?.trim() || resolve(root, 'latest.json'))
+  const bundlePath = required(process.env.RATATOSK_UPDATER_BUNDLE, 'RATATOSK_UPDATER_BUNDLE')
+  const outputPath = resolve(process.env.RATATOSK_UPDATE_MANIFEST?.trim() || resolve(root, 'latest.json'))
   const manifest = createUpdateManifest({
     version: pkg.version,
     packageVersion: pkg.version,
-    tag: required(process.env.STRATA_RELEASE_TAG, 'STRATA_RELEASE_TAG'),
+    tag: required(process.env.RATATOSK_RELEASE_TAG, 'RATATOSK_RELEASE_TAG'),
     repository: process.env.GITHUB_REPOSITORY?.trim() || REPOSITORY,
     bundleName: basename(bundlePath),
     signature: await readFile(`${bundlePath}.sig`, 'utf8'),
-    notes: process.env.STRATA_UPDATE_NOTES ?? `Strata ${pkg.version}`,
-    pubDate: process.env.STRATA_UPDATE_PUB_DATE ?? new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'),
+    notes: process.env.RATATOSK_UPDATE_NOTES ?? `Ratatosk ${pkg.version}`,
+    pubDate: process.env.RATATOSK_UPDATE_PUB_DATE ?? new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'),
     extra: {
-      linux: await extraBundle(process.env.STRATA_UPDATER_LINUX_BUNDLE),
-      mac: await extraBundle(process.env.STRATA_UPDATER_MAC_BUNDLE),
+      linux: await extraBundle(process.env.RATATOSK_UPDATER_LINUX_BUNDLE),
+      mac: await extraBundle(process.env.RATATOSK_UPDATER_MAC_BUNDLE),
     },
   })
   await writeFile(outputPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')

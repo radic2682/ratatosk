@@ -129,7 +129,7 @@ test.describe("connect screen", () => {
 
   test("upload state, then cancel during connect", async ({ page }) => {
     await open(page, "upload");
-    await expect(page.getByRole("status")).toContainText("서버에 strata를 올리는 중");
+    await expect(page.getByRole("status")).toContainText("서버에 ratatosk를 올리는 중");
     await expect(page.getByRole("status")).toContainText("Linux x86_64");
     await page.getByRole("status").getByRole("button", { name: "취소" }).click();
     await expect(page.getByRole("status")).toHaveCount(0);
@@ -151,10 +151,10 @@ test.describe("connect screen", () => {
     await expect(page.locator(".picker")).toBeVisible();
     // Open a repo so it becomes recent, then go back to a new tab.
     await page.locator(".picker").getByText("projects", { exact: true }).click();
-    await page.locator(".picker").getByText("strata", { exact: true }).dblclick();
+    await page.locator(".picker").getByText("ratatosk", { exact: true }).dblclick();
     await waitRepo(page);
     await page.getByRole("button", { name: "새 탭" }).click();
-    const recent = view(page).locator(".recent-row", { hasText: "strata" });
+    const recent = view(page).locator(".recent-row", { hasText: "ratatosk" });
     await expect(recent).toBeVisible();
     await expect(recent).toContainText("/home/dev/p");
     await recent.locator("button.host").click();
@@ -163,7 +163,7 @@ test.describe("connect screen", () => {
   });
 
   test("recent repo can be removed from the list", async ({ page }) => {
-    await open(page, null, { storage: { "strata.recent": [{ target: "dev-server", path: "~/projects/strata", name: "strata", branch: "main", at: Date.parse("2026-11-14T10:00:00Z") }] } });
+    await open(page, null, { storage: { "ratatosk.recent": [{ target: "dev-server", path: "~/projects/ratatosk", name: "ratatosk", branch: "main", at: Date.parse("2026-11-14T10:00:00Z") }] } });
     const recent = page.locator(".recent-row");
     await expect(recent).toHaveCount(1);
     await recent.getByRole("button", { name: "목록에서 빼기" }).click();
@@ -174,6 +174,6 @@ test.describe("connect screen", () => {
     await open(page, null);
     await page.getByRole("button", { name: /예제 저장소로 둘러보기/ }).click();
     await waitRepo(page);
-    await expect(page.getByRole("tab").first()).toContainText("strata");
+    await expect(page.getByRole("tab").first()).toContainText("ratatosk");
   });
 });

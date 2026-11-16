@@ -323,9 +323,9 @@ function previewBackend() {
   return {
     invoke: async (cmd) => {
       if (cmd === "init") {
-        return { mode, lang, version: "0.2.1", dir: "C:\\Users\\dev\\AppData\\Local\\Strata", dirChanged: preview.has("dir") };
+        return { mode, lang, version: "0.2.1", dir: "C:\\Users\\dev\\AppData\\Local\\Ratatosk", dirChanged: preview.has("dir") };
       }
-      if (cmd === "choose_dir") return "D:\\Tools\\Programs\\Developer\\Strata";
+      if (cmd === "choose_dir") return "D:\\Tools\\Programs\\Developer\\Ratatosk";
       // The update mode starts by itself: keep the requested screen.
       if (cmd === "start" && preview.has("p")) {
         ui.target = ui.shown = Number(preview.get("p"));

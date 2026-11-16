@@ -5,7 +5,7 @@
 //
 // Locations: app/package.json, app/package-lock.json (top level and packages[""]),
 // app/src-tauri/tauri.conf.json, root Cargo.toml [workspace.package].version, every member
-// Cargo.toml whose [package].version is not inherited, the strata-* entries in Cargo.lock,
+// Cargo.toml whose [package].version is not inherited, the ratatosk-* entries in Cargo.lock,
 // and the version badge in README.md and README.ko.md.
 // This script never commits or tags.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -52,7 +52,7 @@ export function setTomlVersion(text, header, version) {
   return text.slice(0, section.start) + body.replace(VERSION_LINE, `$1${version}$3`) + text.slice(section.end)
 }
 
-const LOCK_ENTRY = /(\[\[package\]\]\r?\nname = "(strata-[^"]+)"\r?\nversion = ")([^"]+)(")/gu
+const LOCK_ENTRY = /(\[\[package\]\]\r?\nname = "(ratatosk-[^"]+)"\r?\nversion = ")([^"]+)(")/gu
 
 export function cargoLockVersions(text) {
   return [...text.matchAll(LOCK_ENTRY)].map((m) => ({ name: m[2], version: m[3] }))
@@ -154,7 +154,7 @@ export function agreedVersion(locations) {
 }
 
 export function releaseNotesStub(version) {
-  return `# Strata v${version}\n\nOne-sentence summary of this release.\n\n## New\n\n- **Lead phrase.** What it does.\n\n## Changed\n\n- \n\n## Fixed\n\n- \n`
+  return `# Ratatosk v${version}\n\nOne-sentence summary of this release.\n\n## New\n\n- **Lead phrase.** What it does.\n\n## Changed\n\n- \n\n## Fixed\n\n- \n`
 }
 
 /** Write `version` into every location. Returns the list of files touched. */

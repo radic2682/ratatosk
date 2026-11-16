@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use strata_protocol::{ErrorCode, RpcError};
+use ratatosk_protocol::{ErrorCode, RpcError};
 
 use crate::diff::check_rel_path;
 use crate::{fsops, git};
@@ -113,7 +113,7 @@ pub fn write_file(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(io(path, e)),
     };
-    let tmp = real_dir.join(format!(".{name}.strata-{}.tmp", std::process::id()));
+    let tmp = real_dir.join(format!(".{name}.ratatosk-{}.tmp", std::process::id()));
     let written = (|| {
         std::fs::write(&tmp, &data)?;
         if let Some(p) = perms {

@@ -86,8 +86,8 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
     termRef.current = term;
     fitRef.current = fit;
     // Browser tests (app/e2e) read the screen from the buffer: the WebGL renderer has no DOM rows.
-    const e2eTerms = (window as unknown as { __STRATA_E2E__?: boolean; __strataTerms?: Terminal[] });
-    if (e2eTerms.__STRATA_E2E__) (e2eTerms.__strataTerms ??= []).push(term);
+    const e2eTerms = (window as unknown as { __RATATOSK_E2E__?: boolean; __ratatoskTerms?: Terminal[] });
+    if (e2eTerms.__RATATOSK_E2E__) (e2eTerms.__ratatoskTerms ??= []).push(term);
     try {
       fit.fit();
     } catch {
@@ -163,7 +163,7 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
       bin.dispose();
       resize.dispose();
       if (idRef.current) void bridge.terminalClose(idRef.current).catch(() => {});
-      if (e2eTerms.__strataTerms) e2eTerms.__strataTerms = e2eTerms.__strataTerms.filter((x) => x !== term);
+      if (e2eTerms.__ratatoskTerms) e2eTerms.__ratatoskTerms = e2eTerms.__ratatoskTerms.filter((x) => x !== term);
       term.dispose();
     };
   }, [target, cwd]);

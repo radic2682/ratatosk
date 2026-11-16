@@ -31,7 +31,7 @@ const RETRY_WINDOW_MS = 90_000;
 
 /** Dev preset (#demo=restore): a saved session to offer. */
 const SAMPLE_SESSION: SavedSession = {
-  tabs: [{ target: "dev-server", path: "~/projects/strata" }, { target: "build-01", path: "~/projects/ml-pipeline" }, { target: "gpu-box" }],
+  tabs: [{ target: "dev-server", path: "~/projects/ratatosk" }, { target: "build-01", path: "~/projects/ml-pipeline" }, { target: "gpu-box" }],
   active: 0,
 };
 
@@ -365,7 +365,7 @@ export default function App() {
       void connect(first, "dev-server");
     } else if (repoDemos[name]) void connect(first, "dev-server", repoDemos[name]);
     else if (!["nohosts", "connect", "restore", "about", "settings", "tour-connect"].includes(name)) {
-      void connect(first, "dev-server", "~/projects/strata");
+      void connect(first, "dev-server", "~/projects/ratatosk");
       if (name === "main") {
         const t2 = newTab();
         const t3 = newTab();

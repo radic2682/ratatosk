@@ -314,7 +314,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   }, [sessionId]);
 
   // Round-trip time for the status bar. A ping that stays unanswered past stallMs() marks the
-  // server as not responding (a stopped `strata serve`, a frozen network); the next reply clears
+  // server as not responding (a stopped `ratatosk serve`, a frozen network); the next reply clears
   // it, and ssh's own keepalive turns a dead link into the disconnected state.
   const [stalled, setStalled] = useState(false);
   useEffect(() => {

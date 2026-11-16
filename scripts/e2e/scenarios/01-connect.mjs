@@ -37,7 +37,7 @@ export default [
       });
       c.check(asked >= 1, "an OTP question was asked");
       const listed = await c.ui.text({ sel: `${A} .crumbs` });
-      c.check(/otp/.test(listed), "the picker opened in /home/otp", listed);
+      c.check(/otp/.test(listed), "the picker opened in /home/otp", listed); // release-scan-allow
     },
   },
   {
@@ -79,7 +79,7 @@ export default [
       await openSandbox(c, "play", "reconnect");
       const now = c.sh(`pgrep -u dev -f '[s]trata serve' || true`).split("\n").filter(Boolean);
       const mine = now.filter((p) => !before.has(p));
-      c.check(mine.length === 1, "exactly one new strata serve for this tab", now.join(","));
+      c.check(mine.length === 1, "exactly one new ratatosk serve for this tab", now.join(","));
       c.sh(`kill ${mine[0]}`);
       await c.ui.waitFor({ role: "button", name: "다시 연결", within: A }, { timeout: 20_000 });
       await c.time("reconnect", async () => {

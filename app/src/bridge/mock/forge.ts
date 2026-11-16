@@ -13,7 +13,7 @@ const ago = (min: number) => new Date(now - min * 60_000).toISOString();
 
 const BODY = `## What changed
 
-The lane layout now reuses free columns, so wide histories stay **narrow**. See \`lanes.ts\` and the [design note](https://git.example.com/team/strata/wiki/lanes).
+The lane layout now reuses free columns, so wide histories stay **narrow**. See \`lanes.ts\` and the [design note](https://git.example.com/team/ratatosk/wiki/lanes).
 
 - Reuse the leftmost free lane
 - Keep merge edges straight when possible
@@ -40,7 +40,7 @@ function makePrs(): PrDetail[] {
     base: "main",
     headSha: null,
     updatedAt: ago(n * 37),
-    webUrl: `https://git.example.com/team/strata/pulls/${n}`,
+    webUrl: `https://git.example.com/team/ratatosk/pulls/${n}`,
     checks: "none",
     comments: 0,
     body: BODY,
@@ -64,7 +64,7 @@ function makePrs(): PrDetail[] {
       comments: 5,
       commentCount: 5,
       checkList: [
-        { name: "build (linux)", state: "success", url: "https://git.example.com/team/strata/actions/runs/7" },
+        { name: "build (linux)", state: "success", url: "https://git.example.com/team/ratatosk/actions/runs/7" },
         { name: "build (windows)", state: "success", url: null },
       ],
     }),
@@ -77,19 +77,19 @@ function makePrs(): PrDetail[] {
       comments: 3,
       commentCount: 3,
       checkList: [
-        { name: "build (linux)", state: "failure", url: "https://git.example.com/team/strata/actions/runs/6" },
+        { name: "build (linux)", state: "failure", url: "https://git.example.com/team/ratatosk/actions/runs/6" },
         { name: "lint", state: "success", url: null },
       ],
     }),
     base(39, { title: "WIP: Blame view with syntax colors", draft: true, author: "sora", head: "blame-colors", checks: "pending", checkList: [{ name: "build (linux)", state: "pending", url: null }] }),
-    base(37, { title: "Fix stash list order after pop", author: "dev-contrib", head: "fix/stash-order", headRepo: "dev-contrib/strata", body: "Small fix.\n\nCloses #12." }),
+    base(37, { title: "Fix stash list order after pop", author: "dev-contrib", head: "fix/stash-order", headRepo: "dev-contrib/ratatosk", body: "Small fix.\n\nCloses #12." }),
   ];
 }
 
 const ISSUES: Issue[] = [
-  { number: 44, title: "Graph jumps when a fetch adds commits above the selection", author: "jun", state: "open", labels: ["bug"], comments: 2, updatedAt: ago(90), webUrl: "https://git.example.com/team/strata/issues/44" },
-  { number: 40, title: "Remember the sidebar width per window", author: "mina", state: "open", labels: ["ui", "good first issue"], comments: 0, updatedAt: ago(600), webUrl: "https://git.example.com/team/strata/issues/40" },
-  { number: 12, title: "Stash list shows the wrong order after pop", author: "sora", state: "open", labels: [], comments: 6, updatedAt: ago(3000), webUrl: "https://git.example.com/team/strata/issues/12" },
+  { number: 44, title: "Graph jumps when a fetch adds commits above the selection", author: "jun", state: "open", labels: ["bug"], comments: 2, updatedAt: ago(90), webUrl: "https://git.example.com/team/ratatosk/issues/44" },
+  { number: 40, title: "Remember the sidebar width per window", author: "mina", state: "open", labels: ["ui", "good first issue"], comments: 0, updatedAt: ago(600), webUrl: "https://git.example.com/team/ratatosk/issues/40" },
+  { number: 12, title: "Stash list shows the wrong order after pop", author: "sora", state: "open", labels: [], comments: 6, updatedAt: ago(3000), webUrl: "https://git.example.com/team/ratatosk/issues/12" },
 ];
 
 const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad)/.test(location.hash);
@@ -153,7 +153,7 @@ export function createMockForge(): ForgeApi {
       await wait(400);
       if (prs.some((p) => p.head === pr.head && p.state === "open")) fail({ code: "conflict", message: "이미 있거나 지금 상태와 맞지 않습니다. 자세히를 확인하세요.", detail: `HTTP 409: pull request already exists for ${pr.head}` });
       const n = Math.max(...prs.map((p) => p.number)) + 1;
-      const p: PrDetail = { ...prs[0], number: n, title: pr.title, head: pr.head, base: pr.base, body: pr.body, draft: pr.draft, author: "dev", checks: "pending", review: "none", comments: 0, commentCount: 0, checkList: [], updatedAt: new Date().toISOString(), webUrl: `https://git.example.com/team/strata/pulls/${n}` };
+      const p: PrDetail = { ...prs[0], number: n, title: pr.title, head: pr.head, base: pr.base, body: pr.body, draft: pr.draft, author: "dev", checks: "pending", review: "none", comments: 0, commentCount: 0, checkList: [], updatedAt: new Date().toISOString(), webUrl: `https://git.example.com/team/ratatosk/pulls/${n}` };
       prs.unshift(p);
       return summary(p);
     },
@@ -181,7 +181,7 @@ export function createMockForge(): ForgeApi {
           });
           const fromPr = (n: number, extra: Partial<LpItem> = {}) => {
             const p = prs.find((x) => x.number === n)!;
-            return item("team/strata", { number: n, title: p.title, author: p.author, draft: p.draft, updatedAt: p.updatedAt, ...extra });
+            return item("team/ratatosk", { number: n, title: p.title, author: p.author, draft: p.draft, updatedAt: p.updatedAt, ...extra });
           };
           return {
             accountId: a.id,
@@ -189,8 +189,8 @@ export function createMockForge(): ForgeApi {
             baseUrl: a.baseUrl,
             login: a.login,
             reviewRequested: [fromPr(42), fromPr(41), item("team/firmware", { number: 18, title: "Raise the watchdog timeout on slow boards", author: "jun" })],
-            mine: [fromPr(39, { author: "dev", checks: "pending", review: "none" }), item("team/strata", { number: 36, title: "Keep the selected row in view after a fetch", author: "dev", checks: "success", review: "approved" }), item("team/ml-pipeline", { number: 7, title: "Cache tokenizer downloads", author: "dev", checks: "failure", review: "changesRequested" })],
-            issues: ISSUES.slice(0, 2).map((i) => item("team/strata", { number: i.number, title: i.title, author: i.author, labels: i.labels, isPr: false, updatedAt: i.updatedAt, webUrl: i.webUrl })),
+            mine: [fromPr(39, { author: "dev", checks: "pending", review: "none" }), item("team/ratatosk", { number: 36, title: "Keep the selected row in view after a fetch", author: "dev", checks: "success", review: "approved" }), item("team/ml-pipeline", { number: 7, title: "Cache tokenizer downloads", author: "dev", checks: "failure", review: "changesRequested" })],
+            issues: ISSUES.slice(0, 2).map((i) => item("team/ratatosk", { number: i.number, title: i.title, author: i.author, labels: i.labels, isPr: false, updatedAt: i.updatedAt, webUrl: i.webUrl })),
             truncated: false,
             error: null,
           };

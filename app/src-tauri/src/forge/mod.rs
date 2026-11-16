@@ -496,7 +496,7 @@ fn plan_checkout(
     let base_ok = !base_remote.name.is_empty()
         && valid_branch(&base_remote.name)
         && !base_remote.name.contains('/')
-        && strata_protocol::check_fetch_refspec(&spec).is_ok();
+        && ratatosk_protocol::check_fetch_refspec(&spec).is_ok();
     if base_ok {
         return Ok(CheckoutPlan {
             number: src.number,

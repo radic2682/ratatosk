@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Strata",
+  "productName": "Ratatosk",
   "version": "0.2.0",
-  "identifier": "dev.strata.app",
+  "identifier": "dev.ratatosk.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -14,7 +14,7 @@
       {
         "label": "main",
         "create": false,
-        "title": "Strata",
+        "title": "Ratatosk",
         "width": 1440,
         "height": 900,
         "minWidth": 960,
@@ -56,8 +56,8 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "Strata",
-    "copyright": "Copyright (c) 2026 Strata contributors",
+    "publisher": "Ratatosk",
+    "copyright": "Copyright (c) 2026 Ratatosk contributors",
     "shortDescription": "Git GUI for repositories on SSH servers",
     "resources": {
       "resources/server/": "server/"

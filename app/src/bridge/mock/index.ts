@@ -28,7 +28,7 @@ const HOSTS: HostEntry[] = [
 ];
 
 const REPO_KINDS: Record<string, RepoKind> = {
-  "projects/strata": "big",
+  "projects/ratatosk": "big",
   "projects/ml-pipeline": "medium",
   "projects/firmware": "merge",
   "projects/empty-repo": "empty",
@@ -49,7 +49,7 @@ const TREE: Record<string, DirEntry[]> = {
     f("todo.txt"),
   ],
   projects: [
-    r("strata"),
+    r("ratatosk"),
     r("ml-pipeline"),
     r("firmware"),
     r("empty-repo"),
@@ -96,16 +96,16 @@ interface Session {
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 /**
- * End-to-end tests (app/e2e) set `window.__STRATA_E2E__` before the page loads: no fake
+ * End-to-end tests (app/e2e) set `window.__RATATOSK_E2E__` before the page loads: no fake
  * server-side changes on a timer and fixed short delays, so every run sees the same states.
  */
-export const e2e = typeof window !== "undefined" && !!(window as unknown as { __STRATA_E2E__?: boolean }).__STRATA_E2E__;
+export const e2e = typeof window !== "undefined" && !!(window as unknown as { __RATATOSK_E2E__?: boolean }).__RATATOSK_E2E__;
 /** A delay with jitter outside tests; tests get the fixed base. */
 const jitter = (base: number, spread: number) => (e2e ? base : base + Math.random() * spread);
 const err = (code: RpcError["code"], message: string): RpcError => ({ code, message });
 
 export interface MockControls {
-  /** Every request the app sent, oldest first (browser tests only: `__STRATA_E2E__`). */
+  /** Every request the app sent, oldest first (browser tests only: `__RATATOSK_E2E__`). */
   requests: Request[];
   /** Fire a fake server-side file change now. */
   fireChange(sessionId?: string): void;
@@ -599,7 +599,7 @@ hint: its remote counterpart. Pull first, then push again.`);
         }
       }
       if (host?.alias === "build-01" && !uploaded.has(target)) {
-        emitConn({ sessionId: id, state: "uploading", detail: "Linux x86_64 · strata 0.1.0 (4.1MB)" });
+        emitConn({ sessionId: id, state: "uploading", detail: "Linux x86_64 · ratatosk 0.1.0 (4.1MB)" });
         await sleep(location.hash.includes("demo=upload") ? 600000 : 1600);
         uploaded.add(target);
       }
@@ -676,7 +676,7 @@ hint: its remote counterpart. Pull first, then push again.`);
     },
 
     async diagnostics() {
-      return `strata app (mock bridge)
+      return `ratatosk app (mock bridge)
 user agent: ${navigator.userAgent}
 sessions: ${sessions.size}`;
     },
@@ -689,6 +689,6 @@ sessions: ${sessions.size}`;
     ...terminals,
     onTerminal: (cb) => (termL.add(cb), () => termL.delete(cb)),
   };
-  if (!demoMode) (window as unknown as { __strataMock?: MockControls }).__strataMock = bridge.controls;
+  if (!demoMode) (window as unknown as { __ratatoskMock?: MockControls }).__ratatoskMock = bridge.controls;
   return bridge;
 }

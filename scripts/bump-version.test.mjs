@@ -16,7 +16,7 @@ test('every version location in this repo agrees right now', () => {
     'Cargo.toml [workspace.package]', 'README.md badge', 'README.ko.md badge']) {
     assert.ok(where.some((w) => w.startsWith(expected)), `missing location ${expected}`)
   }
-  assert.ok(where.some((w) => w.startsWith('Cargo.lock strata-')), 'Cargo.lock strata-* entries')
+  assert.ok(where.some((w) => w.startsWith('Cargo.lock ratatosk-')), 'Cargo.lock ratatosk-* entries')
   assert.doesNotThrow(() => agreedVersion(locations))
 })
 
@@ -31,9 +31,9 @@ test('reads TOML section versions and inheritance', () => {
   )
 })
 
-test('reads strata entries in Cargo.lock only', () => {
-  const lock = '[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "strata-server"\nversion = "0.1.0"\n'
-  assert.deepEqual(cargoLockVersions(lock), [{ name: 'strata-server', version: '0.1.0' }])
+test('reads ratatosk entries in Cargo.lock only', () => {
+  const lock = '[[package]]\nname = "serde"\nversion = "1.0.0"\n\n[[package]]\nname = "ratatosk-server"\nversion = "0.1.0"\n'
+  assert.deepEqual(cargoLockVersions(lock), [{ name: 'ratatosk-server', version: '0.1.0' }])
 })
 
 test('README badge and alt text round-trip, including prerelease escaping', () => {
@@ -45,19 +45,19 @@ test('README badge and alt text round-trip, including prerelease escaping', () =
 })
 
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'strata-bump-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ratatosk-bump-'))
   const put = (rel, text) => {
     mkdirSync(join(dir, ...rel.split('/').slice(0, -1)), { recursive: true })
     writeFileSync(join(dir, ...rel.split('/')), text)
   }
   put('Cargo.toml', '[workspace]\nmembers = ["crates/protocol", "crates/server", "app/src-tauri"]\n\n[workspace.package]\nversion = "0.1.0"\n')
-  put('crates/protocol/Cargo.toml', '[package]\nname = "strata-protocol"\nversion.workspace = true\n')
-  put('crates/server/Cargo.toml', '[package]\nname = "strata-server"\nversion = "0.1.0"\n\n[dependencies]\nx = { version = "0.1.0" }\n')
-  put('app/src-tauri/Cargo.toml', '[package]\nname = "strata-app"\nversion.workspace = true\n')
-  put('Cargo.lock', '[[package]]\nname = "strata-app"\nversion = "0.1.0"\n\n[[package]]\nname = "strata-server"\nversion = "0.1.0"\n\n[[package]]\nname = "x"\nversion = "0.1.0"\n')
+  put('crates/protocol/Cargo.toml', '[package]\nname = "ratatosk-protocol"\nversion.workspace = true\n')
+  put('crates/server/Cargo.toml', '[package]\nname = "ratatosk-server"\nversion = "0.1.0"\n\n[dependencies]\nx = { version = "0.1.0" }\n')
+  put('app/src-tauri/Cargo.toml', '[package]\nname = "ratatosk-app"\nversion.workspace = true\n')
+  put('Cargo.lock', '[[package]]\nname = "ratatosk-app"\nversion = "0.1.0"\n\n[[package]]\nname = "ratatosk-server"\nversion = "0.1.0"\n\n[[package]]\nname = "x"\nversion = "0.1.0"\n')
   put('app/package.json', '{\n  "name": "app",\n  "version": "0.1.0"\n}\n')
   put('app/package-lock.json', '{\n  "name": "app",\n  "version": "0.1.0",\n  "packages": {\n    "": {\n      "version": "0.1.0"\n    }\n  }\n}\n')
-  put('app/src-tauri/tauri.conf.json', '{\n  "productName": "Strata",\n  "version": "0.1.0"\n}\n')
+  put('app/src-tauri/tauri.conf.json', '{\n  "productName": "Ratatosk",\n  "version": "0.1.0"\n}\n')
   put('README.md', 'alt="Version 0.1.0" https://img.shields.io/badge/version-0.1.0-2563eb\n')
   put('README.ko.md', 'alt="Version 0.1.0" https://img.shields.io/badge/version-0.1.0-2563eb\n')
   return dir

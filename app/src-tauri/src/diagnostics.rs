@@ -13,9 +13,9 @@ const LOG_TAIL_BYTES: u64 = 64 * 1024;
 pub fn report(log_path: Option<&Path>, sessions: &[String]) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "Strata {} (protocol {})\n",
+        "Ratatosk {} (protocol {})\n",
         env!("CARGO_PKG_VERSION"),
-        strata_protocol::PROTOCOL_VERSION
+        ratatosk_protocol::PROTOCOL_VERSION
     ));
     out.push_str(&format!(
         "OS: {} ({})\n",
@@ -226,13 +226,13 @@ mod tests {
 
     #[test]
     fn report_has_versions_and_log_tail() {
-        let dir = std::env::temp_dir().join(format!("strata-diag-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ratatosk-diag-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("strata.log");
+        let log = dir.join("ratatosk.log");
         let body: String = (0..500).map(|i| format!("line {i}\n")).collect();
         std::fs::write(&log, body).unwrap();
         let r = report(Some(&log), &["dev@h: server 0.1.0".into()]);
-        assert!(r.starts_with(&format!("Strata {}", env!("CARGO_PKG_VERSION"))));
+        assert!(r.starts_with(&format!("Ratatosk {}", env!("CARGO_PKG_VERSION"))));
         assert!(r.contains("OS: "));
         assert!(r.contains("ssh: "));
         assert!(r.contains("line 499\n"));

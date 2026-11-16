@@ -1,11 +1,11 @@
-//! Commit ordering and lane layout shared by `strata serve` and the app's
+//! Commit ordering and lane layout shared by `ratatosk serve` and the app's
 //! agentless mode. Pure functions over row/commit indices so they can be
 //! tested without a repository.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use strata_protocol::{GraphOrder, Segment};
+use ratatosk_protocol::{GraphOrder, Segment};
 
 /// Number of palette entries the app knows about (`color` is always `< PALETTE`).
 pub const PALETTE: u16 = 8;
@@ -753,7 +753,7 @@ mod tests {
         starts: impl IntoIterator<Item = usize>,
         len: usize,
     ) -> (usize, usize) {
-        use strata_protocol::{arriving_colors, compact_downs, expand_compact_downs};
+        use ratatosk_protocol::{arriving_colors, compact_downs, expand_compact_downs};
         let (mut full_n, mut compact_n) = (0, 0);
         for start in starts {
             let end = (start + len).min(l.len());

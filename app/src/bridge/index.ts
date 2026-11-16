@@ -17,9 +17,9 @@ const live = new Set<string>();
 // is routed to it; nothing it does touches ssh or the network.
 
 /** The connect target of the example repo. Never a valid ssh target (see isSshTarget). */
-export const DEMO_TARGET = "strata:example";
+export const DEMO_TARGET = "ratatosk:example";
 /** Repo the example session opens. */
-export const DEMO_REPO = "~/projects/strata";
+export const DEMO_REPO = "~/projects/ratatosk";
 const DEMO_PREFIX = "example:";
 export const isDemoSession = (sessionId: string | undefined | null) => !!sessionId && sessionId.startsWith(DEMO_PREFIX);
 export const isDemoTarget = (target: string | undefined | null) => target === DEMO_TARGET;

@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem in Strata. / 재현되는 문제를 알려 주세요.
+description: Report a reproducible problem in Ratatosk. / 재현되는 문제를 알려 주세요.
 title: "[Bug]: "
 labels:
   - bug
@@ -7,15 +7,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for helping improve Strata. Korean or English is fine. 한국어도 괜찮습니다.
+        Thank you for helping improve Ratatosk. Korean or English is fine. 한국어도 괜찮습니다.
 
-        **Do not include passwords, private keys, OTP codes, real host names or repository contents you may not share.** Replace them with placeholders such as `build-host` or `user@server`. A security problem is not a bug report: follow [SECURITY.md](https://github.com/radic2682/strata/blob/main/SECURITY.md) instead.
+        **Do not include passwords, private keys, OTP codes, real host names or repository contents you may not share.** Replace them with placeholders such as `build-host` or `user@server`. A security problem is not a bug report: follow [SECURITY.md](https://github.com/radic2682/ratatosk/blob/main/SECURITY.md) instead.
   - type: textarea
     id: diagnostics
     attributes:
       label: Diagnostics
       description: |
-        In Strata, use **Copy diagnostics**, review the text, remove anything private, and paste it here. It holds the app and server versions, the server OS and architecture, the git version and recent connection log lines. If your version does not have it, fill in the fields below by hand.
+        In Ratatosk, use **Copy diagnostics**, review the text, remove anything private, and paste it here. It holds the app and server versions, the server OS and architecture, the git version and recent connection log lines. If your version does not have it, fill in the fields below by hand.
       render: text
   - type: textarea
     id: summary
@@ -57,7 +57,7 @@ body:
   - type: input
     id: app_version
     attributes:
-      label: Strata version
+      label: Ratatosk version
       description: Shown in the app. Add the commit if you built from source.
       placeholder: 0.1.0
     validations:

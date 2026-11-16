@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
-use strata_protocol::{
+use ratatosk_protocol::{
     check_fetch_refspec, ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo, Request,
     Response, RpcError, RpcResult, ServerMsg,
 };
@@ -44,7 +44,7 @@ pub struct OpenRepo {
     /// Held for every mutating request, so two writes never race for
     /// `index.lock` (or interleave a diff with the apply that uses it).
     writing: Mutex<()>,
-    /// Undo/redo history of operations made through Strata.
+    /// Undo/redo history of operations made through Ratatosk.
     undo: Mutex<undo::Journal>,
     watch: Mutex<Option<Watch>>,
     closed: AtomicBool,
@@ -224,7 +224,7 @@ fn works_bare(req: &Request) -> bool {
             | R::DeleteBranch { .. }
             | R::RenameBranch { .. }
             | R::Reset {
-                mode: strata_protocol::ResetMode::Soft,
+                mode: ratatosk_protocol::ResetMode::Soft,
                 ..
             }
     ) || matches!(
@@ -363,8 +363,10 @@ impl Server {
             } => {
                 let r = self.repo()?;
                 let root = match &target {
-                    strata_protocol::DiffTarget::Commit { .. } => r.loc.root.as_path(),
-                    strata_protocol::DiffTarget::Range { to: Some(_), .. } => r.loc.root.as_path(),
+                    ratatosk_protocol::DiffTarget::Commit { .. } => r.loc.root.as_path(),
+                    ratatosk_protocol::DiffTarget::Range { to: Some(_), .. } => {
+                        r.loc.root.as_path()
+                    }
                     _ => r.need_worktree()?,
                 };
                 Response::Diff {
@@ -499,7 +501,7 @@ impl Server {
             git_dir: loc.git_dir.clone(),
             common_dir: loc.common_dir.clone(),
             bare: loc.bare,
-            max_watches: std::env::var("STRATA_MAX_WATCHES")
+            max_watches: std::env::var("RATATOSK_MAX_WATCHES")
                 .ok()
                 .and_then(|v| v.parse().ok()),
         };

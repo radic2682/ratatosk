@@ -5,7 +5,7 @@ import { chip, confirmBtn, ctx, errorDialog, openPlain, remoteRow, rowWithChip, 
 
 /** Requests the mock bridge has seen, oldest first (browser tests only). */
 const requests = (page: Page, type: string) =>
-  page.evaluate((t) => (window as unknown as { __strataMock: { requests: { type: string }[] } }).__strataMock.requests.filter((r) => r.type === t), type);
+  page.evaluate((t) => (window as unknown as { __ratatoskMock: { requests: { type: string }[] } }).__ratatoskMock.requests.filter((r) => r.type === t), type);
 const wip = (page: Page) => view(page).locator(".grow.wip");
 const stash = (page: Page, text: string | RegExp) => stashRows(page).filter({ hasText: text });
 const stashAll = async (page: Page, message?: string) => {
@@ -166,7 +166,7 @@ test.describe("stash: apply, pop, drop, clear", () => {
     await expect(wip(page)).toHaveCount(0);
     await expect(page.locator(".toast.progress")).toHaveCount(0);
     await page.waitForTimeout(500); // the save's own watcher events have all been handled
-    await page.evaluate(() => (window as unknown as { __strataMock: { pushStashQuietly: () => void } }).__strataMock.pushStashQuietly());
+    await page.evaluate(() => (window as unknown as { __ratatoskMock: { pushStashQuietly: () => void } }).__ratatoskMock.pushStashQuietly());
     const row = stash(page, "mine");
     await row.hover();
     await row.getByRole("button", { name: "Pop: 적용하고 지우기" }).click();
@@ -318,11 +318,11 @@ test.describe("remotes", () => {
     await d.getByLabel("이름").fill("up stream");
     await expect(d).toContainText("쓸 수 없는 이름입니다");
     await d.getByLabel("이름").fill("upstream");
-    await d.getByLabel("주소").fill("git@git.example.com:other/strata.git");
+    await d.getByLabel("주소").fill("git@git.example.com:other/ratatosk.git");
     await add.click();
     await expect(remote(page, "upstream")).toBeVisible();
     await expect(remote(page, "upstream")).toContainText("0");
-    await expect(remote(page, "upstream")).toHaveAttribute("data-tip", "git@git.example.com:other/strata.git");
+    await expect(remote(page, "upstream")).toHaveAttribute("data-tip", "git@git.example.com:other/ratatosk.git");
     // Fetch menu now offers it.
     await tb(page, "Fetch 옵션").click();
     await expect(menu(page).getByRole("menuitem", { name: "upstream만 Fetch" })).toBeVisible();
@@ -365,16 +365,16 @@ test.describe("remotes", () => {
     await remote(page, "origin").click({ button: "right" });
     await pick(page, "주소 바꾸기…");
     await expect(dialog(page)).toContainText("원격 주소 바꾸기");
-    await expect(dialog(page).getByLabel("주소")).toHaveValue("git@git.example.com:team/strata.git");
-    await dialog(page).getByLabel("주소").fill("https://bot:s3cr3t@git.example.com/team/strata.git");
+    await expect(dialog(page).getByLabel("주소")).toHaveValue("git@git.example.com:team/ratatosk.git");
+    await dialog(page).getByLabel("주소").fill("https://bot:s3cr3t@git.example.com/team/ratatosk.git");
     await dialog(page).getByRole("button", { name: "바꾸기" }).click();
-    await expect(remote(page, "origin")).toHaveAttribute("data-tip", "https://bot:•••@git.example.com/team/strata.git");
+    await expect(remote(page, "origin")).toHaveAttribute("data-tip", "https://bot:•••@git.example.com/team/ratatosk.git");
     expect(await remote(page, "origin").getAttribute("data-tip")).not.toContain("s3cr3t");
     // Editing it again starts empty (the saved address has a secret) and shows the masked one as a hint.
     await remote(page, "origin").click({ button: "right" });
     await pick(page, "주소 바꾸기…");
     await expect(dialog(page).getByLabel("주소")).toHaveValue("");
-    await expect(dialog(page).getByLabel("주소")).toHaveAttribute("placeholder", "https://bot:•••@git.example.com/team/strata.git");
+    await expect(dialog(page).getByLabel("주소")).toHaveAttribute("placeholder", "https://bot:•••@git.example.com/team/ratatosk.git");
   });
 
   test("fetch one remote from its menu", async ({ page }) => {

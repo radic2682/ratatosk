@@ -12,7 +12,7 @@ const stagedHead = (page: Page) => view(page).locator(".blk .bh").nth(1);
 const opts = (page: Page) => view(page).locator(".commit-opts");
 
 async function sent(page: Page, type: string): Promise<Record<string, unknown>[]> {
-  return page.evaluate((t) => (window as unknown as { __strataMock: { requests: Record<string, unknown>[] } }).__strataMock.requests.filter((r) => r.type === t), type);
+  return page.evaluate((t) => (window as unknown as { __ratatoskMock: { requests: Record<string, unknown>[] } }).__ratatoskMock.requests.filter((r) => r.type === t), type);
 }
 
 /** Stage everything, so a commit leaves a clean work tree. */
@@ -214,7 +214,7 @@ test.describe("trailers and options", () => {
   });
 
   test("the sign-off default follows the setting", async ({ page }) => {
-    await open(page, "lines", { storage: { "strata.prefs": { signOff: true } } });
+    await open(page, "lines", { storage: { "ratatosk.prefs": { signOff: true } } });
     await openOpts(page);
     await expect(opts(page).getByLabel("Signed-off-by 붙이기")).toBeChecked();
   });
@@ -343,9 +343,9 @@ test.describe("template and draft", () => {
   test("clearing the box drops the draft", async ({ page }) => {
     await open(page, "lines");
     await summaryBox(page).fill("temp");
-    await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("strata.draft:")).length)).toBe(1);
+    await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("ratatosk.draft:")).length)).toBe(1);
     await summaryBox(page).fill("");
-    await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("strata.draft:")).length)).toBe(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("ratatosk.draft:")).length)).toBe(0);
   });
 });
 

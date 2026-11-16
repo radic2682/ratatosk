@@ -1,4 +1,4 @@
-// Strata-specific steps shared by the real-app scenarios: tabs, connecting, opening a repo,
+// Ratatosk-specific steps shared by the real-app scenarios: tabs, connecting, opening a repo,
 // panels. Selectors match the browser suite (app/e2e), so a markup change breaks both alike.
 import { ACTIVE, sleep } from "./ui.mjs";
 import { TARGET } from "./remote.mjs";
@@ -104,13 +104,13 @@ export async function settle(ui, timeout = 60_000) {
 
 /** Sets per-host connect mode (localStorage prefs) and reloads the page. */
 export async function setHostMode(ui, target, mode) {
-  await ui.eval(`(() => { const k = "strata.prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.hostModes = { ...(p.hostModes || {}) }; if (${JSON.stringify(mode)} === null) delete p.hostModes[${JSON.stringify(target)}]; else p.hostModes[${JSON.stringify(target)}] = ${JSON.stringify(mode)}; localStorage.setItem(k, JSON.stringify(p)); return true; })()`);
+  await ui.eval(`(() => { const k = "ratatosk.prefs"; const p = JSON.parse(localStorage.getItem(k) || "{}"); p.hostModes = { ...(p.hostModes || {}) }; if (${JSON.stringify(mode)} === null) delete p.hostModes[${JSON.stringify(target)}]; else p.hostModes[${JSON.stringify(target)}] = ${JSON.stringify(mode)}; localStorage.setItem(k, JSON.stringify(p)); return true; })()`);
   await ui.reload();
 }
 
 /** Turns the profiling hooks on for this page (core/perf.ts), effective after a reload. */
 export async function enablePerf(ui) {
-  await ui.eval(`localStorage.setItem("strata.perf", "1")`);
+  await ui.eval(`localStorage.setItem("ratatosk.perf", "1")`);
 }
 
 /** Clicks `button` in a dialog if one shows up within `ms` (optional confirms). */

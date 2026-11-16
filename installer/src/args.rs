@@ -10,7 +10,7 @@ pub struct Args {
     pub silent: bool,
     /// `/UPDATE`: update an existing install.
     pub update: bool,
-    /// `/R`: start Strata when done.
+    /// `/R`: start Ratatosk when done.
     pub restart: bool,
     /// `/NS`: no shortcuts (passed through to NSIS).
     pub no_shortcuts: bool,
@@ -30,7 +30,7 @@ pub struct Args {
 pub enum Mode {
     /// Window from the first screen.
     Install,
-    /// Window starts at "installing", restarts Strata when done.
+    /// Window starts at "installing", restarts Ratatosk when done.
     Update,
     /// No window: run NSIS, exit with its code.
     Silent,
@@ -92,8 +92,13 @@ impl Args {
     }
 }
 
+/// Our own flag for the inner NSIS setup (installer-hooks.nsh). It must not start with a flag
+/// Tauri's script reads (/P, /S, /R, /NS, /UPDATE, /ARGS): NSIS matches options by prefix.
+pub const OUTER_SETUP: &str = "/OUTERSETUP";
+
 /// Arguments for the inner NSIS setup. `/R` is never passed (we start the app ourselves).
 /// `/D=<dir>` is always there, last and unquoted (see flow::resolve_target).
+/// [`OUTER_SETUP`] tells the NSIS hooks that this window removes an old Strata install itself.
 pub fn nsis_args(passive_window: bool, update: bool, no_shortcuts: bool, dir: &str) -> Vec<String> {
     let mut out = vec![if passive_window { "/P" } else { "/S" }.to_string()];
     if update {
@@ -102,6 +107,7 @@ pub fn nsis_args(passive_window: bool, update: bool, no_shortcuts: bool, dir: &s
     if no_shortcuts {
         out.push("/NS".into());
     }
+    out.push(OUTER_SETUP.into());
     out.push(format!("/D={dir}"));
     out
 }
@@ -139,11 +145,11 @@ mod tests {
 
     #[test]
     fn silent_with_a_split_install_dir() {
-        let a = p(&["/S", "/D=C:\\Program", "Files\\My", "Apps\\Strata"]);
+        let a = p(&["/S", "/D=C:\\Program", "Files\\My", "Apps\\Ratatosk"]);
         assert_eq!(a.mode(), Mode::Silent);
         assert_eq!(
             a.install_dir.as_deref(),
-            Some("C:\\Program Files\\My Apps\\Strata")
+            Some("C:\\Program Files\\My Apps\\Ratatosk")
         );
         let b = p(&["/s", "/d=C:\\x"]);
         assert!(b.silent);
@@ -156,25 +162,28 @@ mod tests {
             "--uninstall",
             "--temp-copy",
             "--instdir",
-            "C:\\Users\\u\\Strata",
+            "C:\\Users\\u\\Ratatosk",
         ]);
         assert_eq!(a.mode(), Mode::Uninstall);
         assert!(a.temp_copy);
-        assert_eq!(a.instdir.as_deref(), Some("C:\\Users\\u\\Strata"));
+        assert_eq!(a.instdir.as_deref(), Some("C:\\Users\\u\\Ratatosk"));
     }
 
     #[test]
     fn nsis_arguments_put_dir_last_and_never_r() {
         assert_eq!(
             nsis_args(false, false, false, r"C:\x"),
-            vec!["/S", r"/D=C:\x"]
+            vec!["/S", OUTER_SETUP, r"/D=C:\x"]
         );
         assert_eq!(
             nsis_args(false, true, true, r"C:\a b"),
-            vec!["/S", "/UPDATE", "/NS", r"/D=C:\a b"]
+            vec!["/S", "/UPDATE", "/NS", OUTER_SETUP, r"/D=C:\a b"]
         );
         let passive = nsis_args(true, true, false, r"D:\S");
-        assert_eq!(passive, vec!["/P", "/UPDATE", r"/D=D:\S"]);
+        assert_eq!(passive, vec!["/P", "/UPDATE", OUTER_SETUP, r"/D=D:\S"]);
+        for flag in ["/P", "/S", "/R", "/NS", "/UPDATE", "/ARGS", "/D"] {
+            assert!(!OUTER_SETUP.starts_with(flag), "{flag}");
+        }
         assert!(passive.last().is_some_and(|a| a.starts_with("/D=")));
     }
 }

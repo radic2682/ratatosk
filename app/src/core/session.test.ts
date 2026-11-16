@@ -11,7 +11,7 @@ describe("session restore", () => {
       [
         { id: "t1" },
         { id: "t2", target: "dev-server", path: "/home/dev/app" },
-        { id: "t3", target: "strata:example", path: "~/projects/strata", demo: true },
+        { id: "t3", target: "ratatosk:example", path: "~/projects/ratatosk", demo: true },
         { id: "t4", target: "dev@10.0.0.5:2222" },
       ],
       "t4",
@@ -43,7 +43,7 @@ describe("session restore", () => {
 
   it("names a repo by its last path segment", () => {
     expect(repoName("/home/dev/repos/app/")).toBe("app");
-    expect(repoName("~/projects/strata")).toBe("strata");
+    expect(repoName("~/projects/ratatosk")).toBe("ratatosk");
   });
 });
 

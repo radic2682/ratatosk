@@ -1,3 +1,5 @@
+// First: renames settings keys from before the rename (Strata), before anything reads them.
+import "./core/legacy";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";

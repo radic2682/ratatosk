@@ -105,7 +105,7 @@ describe("expandCompactPage: property against the mock layout", () => {
 
   it("rebuilds the 5,000-commit and 18-lane mock repos page by page, and shrinks them", () => {
     for (const [root, kind] of [
-      ["/home/dev/projects/strata", "big"],
+      ["/home/dev/projects/ratatosk", "big"],
       ["/home/dev/projects/octopus", "wide"],
     ] as const) {
       const repo = new MockRepo(root, kind);

@@ -1,6 +1,6 @@
 //! The agentless "server": reads `ClientMsg` frames from the session, answers
 //! them by running ops through the loop, and writes `ServerMsg` frames back,
-//! exactly as `strata serve` would. Requests run one at a time (the loop is
+//! exactly as `ratatosk serve` would. Requests run one at a time (the loop is
 //! single-threaded); a Ping while something runs is answered right away.
 //! While a repository is open and nothing else runs, it is polled (status,
 //! refs, index checksum) every few seconds and changes become events.
@@ -10,7 +10,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use strata_protocol::{
+use ratatosk_protocol::{
     read_frame, write_frame, ClientMsg, CommitDetail, ConflictSide, DiffTarget, DirEntry,
     ErrorCode, Event, FileDiff, GraphOrder, OperationAction, PullMode, RepoInfo, Request,
     ResetMode, Response, RpcError, RpcResult, ServerMsg, Status, PROTOCOL_VERSION,
@@ -271,7 +271,7 @@ pub fn spawn(
                     let msg: ClientMsg = match read_frame(&mut engine_r) {
                         Ok(Some(m)) => m,
                         Ok(None) => break,
-                        Err(strata_protocol::FrameError::Json(e)) => {
+                        Err(ratatosk_protocol::FrameError::Json(e)) => {
                             log::warn!("agentless: unreadable request frame: {e}");
                             continue;
                         }
@@ -880,7 +880,7 @@ impl Engine {
                 refspecs,
             } => {
                 for s in &refspecs {
-                    strata_protocol::check_fetch_refspec(s)
+                    ratatosk_protocol::check_fetch_refspec(s)
                         .map_err(|m| err(ErrorCode::BadRequest, m))?;
                 }
                 let root = self.root()?;
@@ -1404,7 +1404,7 @@ impl Engine {
             }
         }
         for f in &mut p.unstaged {
-            if f.kind != strata_protocol::ChangeKind::Untracked {
+            if f.kind != ratatosk_protocol::ChangeKind::Untracked {
                 if let Some(&(a, r)) = unstaged.get(&f.path) {
                     (f.added, f.removed) = (a, r);
                 }

@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use strata_protocol::{ErrorCode, RpcError, SignatureInfo, SignatureStatus};
+use ratatosk_protocol::{ErrorCode, RpcError, SignatureInfo, SignatureStatus};
 
 use crate::git;
 

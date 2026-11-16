@@ -36,27 +36,27 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
       - run: sudo apt-get update && sudo apt-get install -y musl-tools qemu-user-static
-      - run: cargo build -p strata-server --release --target x86_64-unknown-linux-musl --locked
-      - run: cargo build -p strata-server --release --target aarch64-unknown-linux-musl --locked
-      - run: cargo test -p strata-protocol -p strata-server --locked
-      - run: cargo test -p strata-protocol -p strata-server --target aarch64-unknown-linux-musl --locked -- --skip falls_back_to_polling_when_out_of_watches
+      - run: cargo build -p ratatosk-server --release --target x86_64-unknown-linux-musl --locked
+      - run: cargo build -p ratatosk-server --release --target aarch64-unknown-linux-musl --locked
+      - run: cargo test -p ratatosk-protocol -p ratatosk-server --locked
+      - run: cargo test -p ratatosk-protocol -p ratatosk-server --target aarch64-unknown-linux-musl --locked -- --skip falls_back_to_polling_when_out_of_watches
       - name: Check the binaries are static and built for their arch
         run: |
-          x86=target/x86_64-unknown-linux-musl/release/strata
-          arm=target/aarch64-unknown-linux-musl/release/strata
+          x86=target/x86_64-unknown-linux-musl/release/ratatosk
+          arm=target/aarch64-unknown-linux-musl/release/ratatosk
           file "$x86" | grep -q 'x86-64' && file "$x86" | grep -Eq 'statically linked|static-pie linked'
           file "$arm" | grep -q 'ARM aarch64' && file "$arm" | grep -Eq 'statically linked|static-pie linked'
           qemu-aarch64-static "$arm" --version
       - uses: actions/upload-artifact@v4
         with:
-          name: strata-server-x86_64
-          path: target/x86_64-unknown-linux-musl/release/strata
+          name: ratatosk-server-x86_64
+          path: target/x86_64-unknown-linux-musl/release/ratatosk
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: strata-server-aarch64
-          path: target/aarch64-unknown-linux-musl/release/strata
+          name: ratatosk-server-aarch64
+          path: target/aarch64-unknown-linux-musl/release/ratatosk
           if-no-files-found: error
           retention-days: 7
 
@@ -67,7 +67,7 @@ jobs:
     if: ${{ inputs.desktop_unix }}
     runs-on: ubuntu-22.04
     env:
-      STRATA_REQUIRE_UPDATER: '1'
+      RATATOSK_REQUIRE_UPDATER: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,18 +81,18 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf file
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-x86_64
+          name: ratatosk-server-x86_64
           path: app/src-tauri/resources/server/x86_64
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-aarch64
+          name: ratatosk-server-aarch64
           path: app/src-tauri/resources/server/aarch64
-      - run: chmod 755 app/src-tauri/resources/server/*/strata
+      - run: chmod 755 app/src-tauri/resources/server/*/ratatosk
       - working-directory: app
         run: npm ci
       - name: Updater config
         env:
-          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          RATATOSK_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node scripts/write-updater-config.mjs
@@ -105,7 +105,7 @@ jobs:
         run: npx tauri build --bundles deb,appimage --config src-tauri/tauri.updater.conf.json
       - uses: actions/upload-artifact@v4
         with:
-          name: strata-linux
+          name: ratatosk-linux
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
@@ -121,7 +121,7 @@ jobs:
     if: ${{ inputs.desktop_unix }}
     runs-on: macos-latest
     env:
-      STRATA_REQUIRE_UPDATER: '1'
+      RATATOSK_REQUIRE_UPDATER: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -134,18 +134,18 @@ jobs:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-x86_64
+          name: ratatosk-server-x86_64
           path: app/src-tauri/resources/server/x86_64
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-aarch64
+          name: ratatosk-server-aarch64
           path: app/src-tauri/resources/server/aarch64
-      - run: chmod 755 app/src-tauri/resources/server/*/strata
+      - run: chmod 755 app/src-tauri/resources/server/*/ratatosk
       - working-directory: app
         run: npm ci
       - name: Updater config
         env:
-          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          RATATOSK_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node scripts/write-updater-config.mjs
@@ -158,7 +158,7 @@ jobs:
         run: npx tauri build --target universal-apple-darwin --bundles app,dmg --config src-tauri/tauri.updater.conf.json
       - uses: actions/upload-artifact@v4
         with:
-          name: strata-macos
+          name: ratatosk-macos
           path: |
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
             target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
@@ -175,7 +175,7 @@ jobs:
     permissions:
       contents: write
     env:
-      STRATA_REQUIRE_UPDATER: '1'
+      RATATOSK_REQUIRE_UPDATER: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -186,21 +186,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-x86_64
+          name: ratatosk-server-x86_64
           path: app/src-tauri/resources/server/x86_64
       - uses: actions/download-artifact@v4
         with:
-          name: strata-server-aarch64
+          name: ratatosk-server-aarch64
           path: app/src-tauri/resources/server/aarch64
       - uses: actions/download-artifact@v4
         if: ${{ needs.linux.result == 'success' }}
         with:
-          name: strata-linux
+          name: ratatosk-linux
           path: dl/linux
       - uses: actions/download-artifact@v4
         if: ${{ needs.macos.result == 'success' }}
         with:
-          name: strata-macos
+          name: ratatosk-macos
           path: dl/macos
       - run: node --test "scripts/*.test.mjs"
       - run: node scripts/release-scan.mjs
@@ -211,7 +211,7 @@ jobs:
           npm test
       - name: Release preflight and updater config
         env:
-          STRATA_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
+          RATATOSK_UPDATER_PUBLIC_KEY: ${{ secrets.STRATA_UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           node scripts/write-updater-config.mjs
@@ -244,8 +244,8 @@ jobs:
           Copy-Item $setup.FullName, "$($setup.FullName).sig" $out
           Get-ChildItem "$bundle/msi/*_${version}_*.msi*" -ErrorAction SilentlyContinue | Copy-Item -Destination $out
           foreach ($arch in 'x86_64', 'aarch64') {
-            $server = "strata-$version-$arch-unknown-linux-musl"
-            Copy-Item "app/src-tauri/resources/server/$arch/strata" "$out/$server"
+            $server = "ratatosk-$version-$arch-unknown-linux-musl"
+            Copy-Item "app/src-tauri/resources/server/$arch/ratatosk" "$out/$server"
             $hash = (Get-FileHash "$out/$server" -Algorithm SHA256).Hash.ToLower()
             [IO.File]::WriteAllText("$out/$server.sha256", "$hash  $server`n")
           }
@@ -260,29 +260,29 @@ jobs:
             $appimage = & $one dl/linux "*_${version}_*.AppImage" 'Linux'
             if (-not (Test-Path "$($appimage.FullName).sig")) { throw 'Linux AppImage updater signature missing.' }
             Copy-Item $deb.FullName, $appimage.FullName, "$($appimage.FullName).sig" $out
-            $env:STRATA_UPDATER_LINUX_BUNDLE = Join-Path $out $appimage.Name
+            $env:RATATOSK_UPDATER_LINUX_BUNDLE = Join-Path $out $appimage.Name
           }
           if (Test-Path dl/macos) {
             $dmg = & $one dl/macos "*_${version}_*.dmg" 'macOS'
             $archive = & $one dl/macos '*.app.tar.gz' 'macOS'
             if (-not (Test-Path "$($archive.FullName).sig")) { throw 'macOS updater signature missing.' }
-            # Tauri names the updater archive Strata.app.tar.gz; give the release asset a versioned name.
-            $macAsset = "Strata_${version}_universal.app.tar.gz"
+            # Tauri names the updater archive Ratatosk.app.tar.gz; give the release asset a versioned name.
+            $macAsset = "Ratatosk_${version}_universal.app.tar.gz"
             Copy-Item $dmg.FullName $out
             Copy-Item $archive.FullName "$out/$macAsset"
             Copy-Item "$($archive.FullName).sig" "$out/$macAsset.sig"
-            $env:STRATA_UPDATER_MAC_BUNDLE = Join-Path $out $macAsset
+            $env:RATATOSK_UPDATER_MAC_BUNDLE = Join-Path $out $macAsset
           }
-          $env:STRATA_UPDATER_BUNDLE = Join-Path $out $setup.Name
-          $env:STRATA_RELEASE_TAG = $tag
-          $env:STRATA_UPDATE_MANIFEST = "$out/latest.json"
+          $env:RATATOSK_UPDATER_BUNDLE = Join-Path $out $setup.Name
+          $env:RATATOSK_RELEASE_TAG = $tag
+          $env:RATATOSK_UPDATE_MANIFEST = "$out/latest.json"
           node scripts/write-update-manifest.mjs
           Get-ChildItem $out
           "TAG=$tag" >> $env:GITHUB_ENV
           "OUT=$out" >> $env:GITHUB_ENV
       - uses: actions/upload-artifact@v4
         with:
-          name: strata-release-${{ env.TAG }}
+          name: ratatosk-release-${{ env.TAG }}
           path: ${{ env.OUT }}/*
           if-no-files-found: error
       - name: Create draft release
@@ -295,4 +295,4 @@ jobs:
           $files += (Resolve-Path "$env:OUT/latest.json").Path
           $notes = "docs/releases/$env:TAG.md"
           $notesArgs = if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--generate-notes') }
-          gh release create $env:TAG --draft --target $env:GITHUB_SHA --title "Strata $env:TAG" @notesArgs @files
+          gh release create $env:TAG --draft --target $env:GITHUB_SHA --title "Ratatosk $env:TAG" @notesArgs @files

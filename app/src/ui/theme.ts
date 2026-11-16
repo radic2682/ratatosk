@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { readJson, writeJson } from "../core/storage";
 
 export type ThemePref = "system" | "light" | "dark";
-const KEY = "strata.theme";
+const KEY = "ratatosk.theme";
 
 function systemDark() {
   return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;

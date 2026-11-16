@@ -8,12 +8,12 @@ import { en } from "./en";
 
 export type Lang = "ko" | "en";
 export type LangPref = Lang | "system";
-const KEY = "strata.lang";
+const KEY = "ratatosk.lang";
 
 /** No saved choice: the language picked in the setup window (set before the page runs by
  * app/src-tauri/src/locale.rs), then the OS language. */
 function systemLang(): Lang {
-  const installed = (globalThis as { __STRATA_INSTALLER_LANG__?: unknown }).__STRATA_INSTALLER_LANG__;
+  const installed = (globalThis as { __RATATOSK_INSTALLER_LANG__?: unknown }).__RATATOSK_INSTALLER_LANG__;
   if (installed === "ko" || installed === "en") return installed;
   const nav = typeof navigator !== "undefined" ? navigator.language : "ko";
   return nav.toLowerCase().startsWith("ko") ? "ko" : "en";

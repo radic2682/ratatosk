@@ -2,7 +2,7 @@
 // Baselines differ per OS (font rendering), so they live under __screenshots__/<platform>/ and the
 // suite skips a screen when its platform has no baseline yet. Create or refresh them with
 //   npm run e2e:update-shots
-// using Playwright's bundled chromium (not msedge/chrome: STRATA_E2E_CHANNEL unset).
+// using Playwright's bundled chromium (not msedge/chrome: RATATOSK_E2E_CHANNEL unset).
 import { existsSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import { dialog, expect, menu, open, test, view } from "./fixtures";

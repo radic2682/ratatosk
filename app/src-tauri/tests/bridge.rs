@@ -2,13 +2,13 @@
 //! names (camelCase) and the JSON shapes the UI receives.
 //!
 //! The `live_*` test needs the WSL test server and a server binary:
-//!   STRATA_TEST_SERVER_DIR=<dir with x86_64/strata> STRATA_TEST_SERVER_VERSION=<v> \
-//!   cargo test -p strata-app --test bridge -- --ignored
+//!   RATATOSK_TEST_SERVER_DIR=<dir with x86_64/ratatosk> RATATOSK_TEST_SERVER_VERSION=<v> \
+//!   cargo test -p ratatosk-app --test bridge -- --ignored
 
+use ratatosk_app_lib::{configure, BackendOptions};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use strata_app_lib::{configure, BackendOptions};
 use tauri::test::{
     get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
 };
@@ -136,7 +136,7 @@ fn commands_and_shapes_offline() {
 
     // diagnostics
     let diag = invoke(&w, "diagnostics", json!({})).unwrap();
-    assert!(diag.as_str().unwrap().starts_with("Strata "));
+    assert!(diag.as_str().unwrap().starts_with("Ratatosk "));
     assert_eq!(
         invoke(&w, "check_update", json!({})).unwrap(),
         json!({"available": false})
@@ -153,24 +153,24 @@ fn commands_and_shapes_offline() {
 }
 
 #[test]
-#[ignore = "needs the WSL ssh test server and STRATA_TEST_SERVER_DIR"]
+#[ignore = "needs the WSL ssh test server and RATATOSK_TEST_SERVER_DIR"]
 fn live_connect_rpc_events_disconnect() {
-    let Some(dir) = std::env::var_os("STRATA_TEST_SERVER_DIR") else {
-        panic!("set STRATA_TEST_SERVER_DIR");
+    let Some(dir) = std::env::var_os("RATATOSK_TEST_SERVER_DIR") else {
+        panic!("set RATATOSK_TEST_SERVER_DIR");
     };
     let target =
-        std::env::var("STRATA_TEST_TARGET").unwrap_or_else(|_| "dev@localhost:2222".into());
+        std::env::var("RATATOSK_TEST_TARGET").unwrap_or_else(|_| "dev@localhost:2222".into());
     let (app, w) = app(BackendOptions {
         extra_server_dirs: vec![dir.into()],
-        server_version: std::env::var("STRATA_TEST_SERVER_VERSION").ok(),
+        server_version: std::env::var("RATATOSK_TEST_SERVER_VERSION").ok(),
         ..Default::default()
     });
     let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     for name in [
-        "strata://connection",
-        "strata://repo-event",
-        "strata://progress",
-        "strata://prompt",
+        "ratatosk://connection",
+        "ratatosk://repo-event",
+        "ratatosk://progress",
+        "ratatosk://prompt",
     ] {
         let ev = events.clone();
         app.listen_any(name, move |e| {
@@ -240,7 +240,7 @@ fn live_connect_rpc_events_disconnect() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(n, _)| n == "strata://progress")
+        .filter(|(n, _)| n == "ratatosk://progress")
     {
         assert_eq!(v["clientId"], "f1");
         assert_eq!(v["sessionId"], sid.as_str());
@@ -260,7 +260,7 @@ fn live_connect_rpc_events_disconnect() {
     let evs = events.lock().unwrap();
     let states: Vec<&str> = evs
         .iter()
-        .filter(|(n, _)| n == "strata://connection")
+        .filter(|(n, _)| n == "ratatosk://connection")
         .map(|(_, v)| v["state"].as_str().unwrap())
         .collect();
     assert_eq!(states.first(), Some(&"connecting"));
@@ -268,7 +268,7 @@ fn live_connect_rpc_events_disconnect() {
     assert_eq!(states.last(), Some(&"closed"));
     let ready = evs
         .iter()
-        .find(|(n, v)| n == "strata://connection" && v["state"] == "ready")
+        .find(|(n, v)| n == "ratatosk://connection" && v["state"] == "ready")
         .unwrap();
     assert_eq!(ready.1["sessionId"], sid.as_str());
     assert!(ready.1["latencyMs"].is_u64());

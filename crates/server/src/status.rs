@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use strata_protocol::{ChangeKind, FileChange, RpcError, Status};
+use ratatosk_protocol::{ChangeKind, FileChange, RpcError, Status};
 
 use crate::{git, submodule};
 
@@ -314,7 +314,7 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use strata_protocol::SubmoduleStatus;
+    use ratatosk_protocol::SubmoduleStatus;
 
     #[test]
     fn porcelain_v2_all_record_kinds() {

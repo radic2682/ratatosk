@@ -1,5 +1,5 @@
 // The built-in terminal against the mock's pretend shell. xterm draws with WebGL, so the screen
-// is read from the terminal buffer that the app exposes to tests (window.__strataTerms).
+// is read from the terminal buffer that the app exposes to tests (window.__ratatoskTerms).
 import type { Page } from "@playwright/test";
 import { expect as baseExpect, open, test, view } from "./fixtures";
 
@@ -12,7 +12,7 @@ const termBtn = (page: Page) => view(page).getByRole("button", { name: /^터미�
 /** All text on the first (or n-th) terminal's screen and scrollback, trailing blanks trimmed. */
 async function screen(page: Page, n = 0): Promise<string> {
   return page.evaluate((i) => {
-    const t = (window as unknown as { __strataTerms?: { buffer: { active: { length: number; getLine(y: number): { translateToString(trim: boolean): string } | undefined } } }[] }).__strataTerms?.[i];
+    const t = (window as unknown as { __ratatoskTerms?: { buffer: { active: { length: number; getLine(y: number): { translateToString(trim: boolean): string } | undefined } } }[] }).__ratatoskTerms?.[i];
     if (!t) return "";
     const b = t.buffer.active;
     const out: string[] = [];
@@ -31,7 +31,7 @@ test.describe("terminal", () => {
     await expect(panel(page)).toBeVisible();
     await expect(panel(page).getByRole("tab")).toHaveText("dev-server");
     await shows(page, "Welcome to Ubuntu 24.04 LTS");
-    await shows(page, /dev@dev-server:~\/projects\/strata\$/);
+    await shows(page, /dev@dev-server:~\/projects\/ratatosk\$/);
     await expect(termBtn(page)).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -65,7 +65,7 @@ test.describe("terminal", () => {
     await focusTerm(page);
     await page.keyboard.type("pwd");
     await page.keyboard.press("Enter");
-    await shows(page, /\n\/home\/dev\/projects\/strata\n/);
+    await shows(page, /\n\/home\/dev\/projects\/ratatosk\n/);
     await page.keyboard.type("ls");
     await page.keyboard.press("Enter");
     await shows(page, /docs\s+src\s+tests\s+Cargo\.toml/);
@@ -85,7 +85,7 @@ test.describe("terminal", () => {
     await page.keyboard.type("pwdx");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Enter");
-    await shows(page, /\n\/home\/dev\/projects\/strata\n/);
+    await shows(page, /\n\/home\/dev\/projects\/ratatosk\n/);
     await page.keyboard.type("uname -a");
     await page.keyboard.press("Control+c");
     await shows(page, /uname -a\^C/);
@@ -106,7 +106,7 @@ test.describe("terminal", () => {
     await expect
       .poll(() =>
         page.evaluate(() => {
-          const t = (window as unknown as { __strataTerms: { rows: number; buffer: { active: { baseY: number; getLine(y: number): { translateToString(b: boolean): string } } } }[] }).__strataTerms[0];
+          const t = (window as unknown as { __ratatoskTerms: { rows: number; buffer: { active: { baseY: number; getLine(y: number): { translateToString(b: boolean): string } } } }[] }).__ratatoskTerms[0];
           const b = t.buffer.active;
           const rows: string[] = [];
           for (let y = 0; y < t.rows; y++) rows.push(b.getLine(b.baseY + y).translateToString(true));
@@ -183,9 +183,9 @@ test.describe("terminal", () => {
     await page.mouse.up();
     await expect.poll(async () => Math.round((await panel(page).boundingBox())!.height)).toBe(340);
     // The shell is refitted to the new size.
-    const rows = await page.evaluate(() => (window as unknown as { __strataTerms: { rows: number }[] }).__strataTerms[0].rows);
+    const rows = await page.evaluate(() => (window as unknown as { __ratatoskTerms: { rows: number }[] }).__ratatoskTerms[0].rows);
     expect(rows).toBeGreaterThan(12);
-    expect(await page.evaluate(() => localStorage.getItem("strata.termH"))).toBe("340");
+    expect(await page.evaluate(() => localStorage.getItem("ratatosk.termH"))).toBe("340");
     // Too small clamps to 120.
     const hb2 = (await handle.boundingBox())!;
     await page.mouse.move(hb2.x + 50, hb2.y + 2);
@@ -196,7 +196,7 @@ test.describe("terminal", () => {
   });
 
   test("a saved height is used on open", async ({ page }) => {
-    await open(page, "terminal", { storage: { "strata.termH": 180 } });
+    await open(page, "terminal", { storage: { "ratatosk.termH": 180 } });
     await expect.poll(async () => Math.round((await panel(page).boundingBox())!.height)).toBe(180);
   });
 
@@ -218,7 +218,7 @@ test.describe("terminal", () => {
     await shows(page, "터미널이 끝났습니다.");
     await page.keyboard.type("pwd");
     await page.keyboard.press("Enter");
-    expect(await screen(page)).not.toMatch(/\n\/home\/dev\/projects\/strata\n/);
+    expect(await screen(page)).not.toMatch(/\n\/home\/dev\/projects\/ratatosk\n/);
     await panel(page).getByRole("button", { name: "새 터미널" }).click();
     await shows(page, /\$$/, 1);
   });

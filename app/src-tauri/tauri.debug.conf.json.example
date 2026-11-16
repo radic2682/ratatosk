@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "identifier": "dev.strata.app.debug",
+  "identifier": "dev.ratatosk.app.debug",
   "app": {
     "windows": [
       {
         "label": "main",
         "create": false,
-        "title": "Strata (debug)",
+        "title": "Ratatosk (debug)",
         "width": 1440,
         "height": 900,
         "minWidth": 960,

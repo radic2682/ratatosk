@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use gix::bstr::ByteSlice;
 use gix::ObjectId;
-use strata_protocol::{
+use ratatosk_protocol::{
     Branch, ChangeKind, CommitDetail, CompactDown, ErrorCode, FileChange, GraphOrder, GraphRow,
     RefKind, RefLabel, Refs, Remote, RpcError, Stash, Tag,
 };
@@ -270,9 +270,9 @@ impl Graph {
         } else {
             Vec::new()
         };
-        let colors = strata_protocol::arriving_colors(&above);
+        let colors = ratatosk_protocol::arriving_colors(&above);
         let compacted = if compact {
-            strata_protocol::compact_downs(&colors, &self.layout.lane[start..end], &downs)
+            ratatosk_protocol::compact_downs(&colors, &self.layout.lane[start..end], &downs)
         } else {
             None
         };

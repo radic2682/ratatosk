@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { join, resolve } from 'node:path'
 
-export const REPOSITORY = 'radic2682/strata'
+export const REPOSITORY = 'radic2682/ratatosk'
 export const UPDATER_ENDPOINT = `https://github.com/${REPOSITORY}/releases/latest/download/latest.json`
 
 /**
@@ -15,7 +15,7 @@ export const SERVER_ARCHES = [
 ]
 
 /** Where a bundled Linux server binary must sit before `tauri build` (repo-relative, forward slashes). */
-export const serverBinPath = (arch) => `app/src-tauri/resources/server/${arch}/strata`
+export const serverBinPath = (arch) => `app/src-tauri/resources/server/${arch}/ratatosk`
 
 /** Generated, gitignored Tauri config override that carries the updater endpoint and public key. */
 export const UPDATER_CONFIG = 'app/src-tauri/tauri.updater.conf.json'

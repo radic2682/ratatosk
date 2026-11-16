@@ -13,7 +13,7 @@ import { cx } from "../ui/util";
 import { openDemo, openSettings, startTour } from "./appEvents";
 
 export const APP_VERSION: string = pkg.version;
-export const REPO_URL = "https://github.com/radic2682/strata";
+export const REPO_URL = "https://github.com/radic2682/ratatosk";
 
 export async function openExternal(url: string) {
   if (bridge.kind === "tauri") {

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Service name of the credential store entries; the account id is the user name.
-pub const KEYRING_SERVICE: &str = "strata-forge";
+pub const KEYRING_SERVICE: &str = "ratatosk-forge";
+/// The service name before the app was renamed from Strata; tokens there move on first use.
+pub const LEGACY_KEYRING_SERVICE: &str = "strata-forge";
 
 /// Token storage. The real app uses the OS credential store; tests use memory.
 pub trait SecretStore: Send + Sync {
@@ -25,19 +27,67 @@ fn storage_error(e: impl std::fmt::Display) -> ForgeError {
 #[derive(Default)]
 pub struct KeyringStore;
 
-impl SecretStore for KeyringStore {
-    fn get(&self, id: &str) -> Result<Option<String>, ForgeError> {
-        ServiceKeyring(KEYRING_SERVICE).get(id)
-    }
-    fn set(&self, id: &str, secret: &str) -> Result<(), ForgeError> {
-        ServiceKeyring(KEYRING_SERVICE).set(id, secret)
-    }
-    fn delete(&self, id: &str) -> Result<(), ForgeError> {
-        ServiceKeyring(KEYRING_SERVICE).delete(id)
+impl KeyringStore {
+    fn store() -> LegacyFallback<ServiceKeyring, ServiceKeyring> {
+        LegacyFallback {
+            current: ServiceKeyring(KEYRING_SERVICE),
+            legacy: ServiceKeyring(LEGACY_KEYRING_SERVICE),
+        }
     }
 }
 
-/// The OS credential store under another service name (AI provider keys use `strata-ai`).
+impl SecretStore for KeyringStore {
+    fn get(&self, id: &str) -> Result<Option<String>, ForgeError> {
+        Self::store().get(id)
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), ForgeError> {
+        Self::store().set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), ForgeError> {
+        Self::store().delete(id)
+    }
+}
+
+/// Secrets saved under the app's former name (Strata). A secret missing from `current` is read
+/// from `legacy` and copied into `current`; the old entry is left in place, so Strata keeps
+/// working if it is still installed. Deleting removes both, so a removed token never comes back.
+pub struct LegacyFallback<C, L> {
+    pub current: C,
+    pub legacy: L,
+}
+
+impl<C: SecretStore, L: SecretStore> SecretStore for LegacyFallback<C, L> {
+    fn get(&self, id: &str) -> Result<Option<String>, ForgeError> {
+        if let Some(s) = self.current.get(id)? {
+            return Ok(Some(s));
+        }
+        match self.legacy.get(id) {
+            Ok(Some(s)) => {
+                if let Err(e) = self.current.set(id, &s) {
+                    log::warn!("could not copy a saved secret from Strata: {}", e.message);
+                }
+                Ok(Some(s))
+            }
+            Ok(None) => Ok(None),
+            Err(e) => {
+                log::warn!("could not read Strata's saved secret: {}", e.message);
+                Ok(None)
+            }
+        }
+    }
+    fn set(&self, id: &str, secret: &str) -> Result<(), ForgeError> {
+        self.current.set(id, secret)
+    }
+    fn delete(&self, id: &str) -> Result<(), ForgeError> {
+        self.current.delete(id)?;
+        if let Err(e) = self.legacy.delete(id) {
+            log::warn!("could not remove Strata's saved secret: {}", e.message);
+        }
+        Ok(())
+    }
+}
+
+/// The OS credential store under another service name (AI provider keys use `ratatosk-ai`).
 pub struct ServiceKeyring(pub &'static str);
 
 impl SecretStore for ServiceKeyring {
@@ -116,4 +166,43 @@ pub fn save_accounts(path: &PathBuf, accounts: &[Account]) -> Result<(), ForgeEr
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, body).map_err(storage_error)?;
     std::fs::rename(&tmp, path).map_err(storage_error)
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    fn stores() -> LegacyFallback<MemoryStore, MemoryStore> {
+        LegacyFallback {
+            current: MemoryStore::default(),
+            legacy: MemoryStore::default(),
+        }
+    }
+
+    #[test]
+    fn a_secret_saved_by_strata_is_copied_on_first_read_and_the_old_one_stays() {
+        let s = stores();
+        s.legacy.set("acct-1", "old-token").unwrap();
+        assert_eq!(s.get("acct-1").unwrap().as_deref(), Some("old-token"));
+        assert_eq!(
+            s.current.get("acct-1").unwrap().as_deref(),
+            Some("old-token")
+        );
+        assert_eq!(
+            s.legacy.get("acct-1").unwrap().as_deref(),
+            Some("old-token")
+        );
+        assert_eq!(s.get("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn the_new_store_wins_and_deleting_removes_both() {
+        let s = stores();
+        s.legacy.set("acct-1", "old-token").unwrap();
+        s.set("acct-1", "new-token").unwrap();
+        assert_eq!(s.get("acct-1").unwrap().as_deref(), Some("new-token"));
+        s.delete("acct-1").unwrap();
+        assert_eq!(s.get("acct-1").unwrap(), None);
+        assert_eq!(s.legacy.get("acct-1").unwrap(), None);
+    }
 }

@@ -1,6 +1,7 @@
 //! Gitflow with plain git (no git-flow binary): branches, `merge --no-ff`
-//! and tags. Settings live in `strata.flow.*`; an existing git-flow setup
-//! (`gitflow.*`) is read when Strata's own is absent.
+//! and tags. Settings live in `ratatosk.flow.*`; an existing git-flow setup
+//! (`gitflow.*`) is read when Ratatosk's own is absent. Repositories set up
+//! before the rename have `strata.flow.*`; that is read as Ratatosk's own.
 //!
 //! Start and finish are journaled for undo. A finish records its ref moves
 //! as `Ref` steps and one `Switch`, ordered so undo first restores a deleted
@@ -10,7 +11,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use strata_protocol::{ErrorCode, FlowConfig, FlowKind, FlowPrefixes, RpcError, UndoKind};
+use ratatosk_protocol::{ErrorCode, FlowConfig, FlowKind, FlowPrefixes, RpcError, UndoKind};
 
 use crate::diff::check_rev;
 use crate::git;
@@ -36,15 +37,21 @@ fn get(root: &Path, key: &str) -> Option<String> {
     get_raw(root, key).filter(|v| !v.is_empty())
 }
 
+/// Sections holding our own settings, newest first: `strata` is the app's former name.
+const OWN_SECTIONS: [&str; 2] = ["ratatosk", "strata"];
+
 /// The gitflow setup, if any.
 pub fn config(root: &Path) -> Option<FlowConfig> {
     let d = FlowPrefixes::default();
-    if let (Some(main), Some(develop)) = (
-        get(root, "strata.flow.branch.main"),
-        get(root, "strata.flow.branch.develop"),
-    ) {
+    for section in OWN_SECTIONS {
+        let (Some(main), Some(develop)) = (
+            get(root, &format!("{section}.flow.branch.main")),
+            get(root, &format!("{section}.flow.branch.develop")),
+        ) else {
+            continue;
+        };
         let p = |k: &str, def: &str| {
-            get(root, &format!("strata.flow.prefix.{k}")).unwrap_or_else(|| def.to_string())
+            get(root, &format!("{section}.flow.prefix.{k}")).unwrap_or_else(|| def.to_string())
         };
         return Some(FlowConfig {
             main,
@@ -53,10 +60,10 @@ pub fn config(root: &Path) -> Option<FlowConfig> {
                 feature: p("feature", &d.feature),
                 release: p("release", &d.release),
                 hotfix: p("hotfix", &d.hotfix),
-                version_tag: get_raw(root, "strata.flow.prefix.versiontag")
+                version_tag: get_raw(root, &format!("{section}.flow.prefix.versiontag"))
                     .unwrap_or(d.version_tag.clone()),
             },
-            source: "strata".into(),
+            source: "ratatosk".into(),
         });
     }
     let main = get(root, "gitflow.branch.master").or_else(|| get(root, "gitflow.branch.main"))?;
@@ -125,12 +132,16 @@ pub fn init(
         )?;
         created = true;
     }
-    set(root, "strata.flow.branch.main", main)?;
-    set(root, "strata.flow.branch.develop", develop)?;
-    set(root, "strata.flow.prefix.feature", &prefixes.feature)?;
-    set(root, "strata.flow.prefix.release", &prefixes.release)?;
-    set(root, "strata.flow.prefix.hotfix", &prefixes.hotfix)?;
-    set(root, "strata.flow.prefix.versiontag", &prefixes.version_tag)?;
+    set(root, "ratatosk.flow.branch.main", main)?;
+    set(root, "ratatosk.flow.branch.develop", develop)?;
+    set(root, "ratatosk.flow.prefix.feature", &prefixes.feature)?;
+    set(root, "ratatosk.flow.prefix.release", &prefixes.release)?;
+    set(root, "ratatosk.flow.prefix.hotfix", &prefixes.hotfix)?;
+    set(
+        root,
+        "ratatosk.flow.prefix.versiontag",
+        &prefixes.version_tag,
+    )?;
     Ok(Some(if created {
         format!("Gitflow set up; created {develop} from {main}")
     } else {

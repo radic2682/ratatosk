@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use strata_protocol::{ConflictSide, ErrorCode, OperationAction, ResetMode, RpcError};
+use ratatosk_protocol::{ConflictSide, ErrorCode, OperationAction, ResetMode, RpcError};
 
 use crate::diff::{check_rel_path, check_rev};
 use crate::git::{self, Output};

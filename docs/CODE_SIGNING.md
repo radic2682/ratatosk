@@ -1,21 +1,21 @@
 # Code signing
 
-Strata's Windows installers are **not code-signed** at the moment. Windows SmartScreen therefore warns on the first run ("Windows protected your PC"), and the [FAQ](FAQ.md#windows-says-windows-protected-your-pc) explains how to continue. This page records what signing would take, for the maintainers.
+Ratatosk's Windows installers are **not code-signed** at the moment. Windows SmartScreen therefore warns on the first run ("Windows protected your PC"), and the [FAQ](FAQ.md#windows-says-windows-protected-your-pc) explains how to continue. This page records what signing would take, for the maintainers.
 
 > Prices and programs change often. The figures below are rough and were current in 2026; check the official pages before buying anything.
 
 ## Two different signatures
 
-1. **Operating-system code signing (Windows Authenticode).** Shows a verified publisher and, over time, reduces SmartScreen warnings. This is what Strata does not have yet.
-2. **Updater signing (minisign, `TAURI_SIGNING_PRIVATE_KEY`).** Every update is signed at release time, and installed apps refuse an update whose signature does not match the public key built into them. Strata already uses this. It is unrelated to Authenticode and cannot replace it.
+1. **Operating-system code signing (Windows Authenticode).** Shows a verified publisher and, over time, reduces SmartScreen warnings. This is what Ratatosk does not have yet.
+2. **Updater signing (minisign, `TAURI_SIGNING_PRIVATE_KEY`).** Every update is signed at release time, and installed apps refuse an update whose signature does not match the public key built into them. Ratatosk already uses this. It is unrelated to Authenticode and cannot replace it.
 
 Do not mix them up. Losing the updater key means installed copies can never auto-update again, so the key is kept outside the repository with a backup, and is supplied to builds only through the release environment (`release.env` or GitHub secrets).
 
-A third item is specific to Strata: **the server binary.** It is a Linux program uploaded to SSH hosts. Authenticode does not apply to it. Its integrity is protected by the SHA-256 check the bootstrap performs before installing it, and by the fact that it travels inside the signed (updater) installer. Releases also publish its `.sha256` for administrators who install it by hand.
+A third item is specific to Ratatosk: **the server binary.** It is a Linux program uploaded to SSH hosts. Authenticode does not apply to it. Its integrity is protected by the SHA-256 check the bootstrap performs before installing it, and by the fact that it travels inside the signed (updater) installer. Releases also publish its `.sha256` for administrators who install it by hand.
 
 ## Current plan
 
-Ship unsigned and document the SmartScreen step in the FAQ while Strata is in alpha. Revisit once the repository is public and there are regular users.
+Ship unsigned and document the SmartScreen step in the FAQ while Ratatosk is in alpha. Revisit once the repository is public and there are regular users.
 
 ## Options for Windows
 

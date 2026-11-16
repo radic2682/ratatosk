@@ -642,7 +642,7 @@ fn rebase_keeping_merges() {
     assert_eq!(env.git(&r, &["rev-parse", "HEAD"]), head_before);
     assert_eq!(c.status().operation, None);
     assert!(!r.join(".git/rebase-merge").exists());
-    assert!(!r.join(".git/strata-rebase-plan").exists());
+    assert!(!r.join(".git/ratatosk-rebase-plan").exists());
 
     let kinds: Vec<PlanLineKind> = lines.iter().map(|l| l.kind).collect();
     assert!(kinds.contains(&PlanLineKind::Label));
@@ -725,7 +725,7 @@ fn rebase_keeping_merges() {
         .status()
         .unwrap()
         .success());
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
 
     // and it undoes like any interactive rebase
     let (undo, _) = undo_info(&mut c);
@@ -787,7 +787,7 @@ fn gitflow_start_finish_undo_and_conflicts() {
         },
     });
     let cfg = flow_config(&mut c).unwrap();
-    assert_eq!((cfg.main.as_str(), cfg.develop.as_str(), cfg.source.as_str()), ("main", "develop", "strata"));
+    assert_eq!((cfg.main.as_str(), cfg.develop.as_str(), cfg.source.as_str()), ("main", "develop", "ratatosk"));
     assert_eq!(cfg.prefixes.feature, "feature/");
     assert_eq!(cfg.prefixes.version_tag, "v");
     assert_eq!(env.git(&r, &["rev-parse", "develop"]), env.git(&r, &["rev-parse", "main"]));
@@ -904,7 +904,7 @@ fn gitflow_start_finish_undo_and_conflicts() {
     assert_eq!(env.git(&r, &["branch", "--list", "hotfix/1.0.1"]), "hotfix/1.0.1");
     assert_eq!(env.git(&r, &["show", "main:app.txt"]), "v1.0.1");
 
-    // an existing git-flow setup is read when Strata has none
+    // an existing git-flow setup is read when Ratatosk has none
     let g = repo_with(&env, "gitflow", &[("a.txt", "a\n")]);
     for (k, v) in [
         ("gitflow.branch.master", "main"),
@@ -923,4 +923,17 @@ fn gitflow_start_finish_undo_and_conflicts() {
         base: None,
     });
     assert_eq!(branch(&env, &g), "feat-y");
+
+    // a setup made before the rename (`strata.flow.*`) is still our own
+    let old = repo_with(&env, "renamed", &[("a.txt", "a\n")]);
+    for (k, v) in [
+        ("strata.flow.branch.main", "main"),
+        ("strata.flow.branch.develop", "dev"),
+        ("strata.flow.prefix.feature", "f-"),
+    ] {
+        env.git(&old, &["config", k, v]);
+    }
+    c.open(&old);
+    let cfg = flow_config(&mut c).unwrap();
+    assert_eq!((cfg.develop.as_str(), cfg.prefixes.feature.as_str(), cfg.source.as_str()), ("dev", "f-", "ratatosk"));
 }

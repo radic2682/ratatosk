@@ -6,8 +6,8 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DISTRO = process.env.STRATA_WSL_DISTRO ?? "Ubuntu-24.04";
-export const TARGET = process.env.STRATA_E2E_TARGET ?? "dev@localhost:2222";
+export const DISTRO = process.env.RATATOSK_WSL_DISTRO ?? "Ubuntu-24.04";
+export const TARGET = process.env.RATATOSK_E2E_TARGET ?? "dev@localhost:2222";
 export const E2E = "/home/dev/e2e";
 export const FIX = "/home/dev/fixtures";
 export const FORGE = "http://localhost:3000";
@@ -36,12 +36,12 @@ export const sandbox = (kind, name) => sh(`bash ${q(WSL_REPO + "/scripts/e2e/san
 export const resetFixtures = () => sh(`bash ${q(WSL_REPO + "/scripts/dev/make-fixtures.sh")}`, { timeout: 600_000 });
 
 /** Current TOTP code of the `otp` test user (FIXTURES.md "Extra test services"). */
-export const otpCode = () => sh(`oathtool --totp -b "$(head -n1 /home/otp/.google_authenticator)"`, { user: "root" });
+export const otpCode = () => sh(`oathtool --totp -b "$(head -n1 /home/otp/.google_authenticator)"`, { user: "root" }); // release-scan-allow (test server account)
 
 /** Seconds left in the current 30 s TOTP window. */
 export const otpSecondsLeft = () => 30 - (Math.floor(Date.now() / 1000) % 30);
 
-const TOKEN = `"$(sed -n 's/^token=[[:space:]]*//p' /root/strata-forgejo.txt | tr -d '[:space:]')"`;
+const TOKEN = `"$(sed -n 's/^token=[[:space:]]*//p' /root/ratatosk-forgejo.txt | tr -d '[:space:]')"`;
 
 /** Forgejo REST call as the admin test user; returns parsed JSON (or null for 204). */
 export function forge(method, apiPath, body) {
@@ -60,11 +60,11 @@ export function forgeLfsLocks(repo) {
   return JSON.parse(out).locks ?? [];
 }
 
-/** True when Forgejo answers; tries to start it once (FIXTURES.md: strata-forgejo-start). */
+/** True when Forgejo answers; tries to start it once (FIXTURES.md: ratatosk-forgejo-start). */
 export function forgeUp() {
   const ok = () => sh(`curl -s -m 3 -o /dev/null -w '%{http_code}' ${FORGE}/api/v1/version`, { allowFail: true }) === "200";
   if (ok()) return true;
-  sh("strata-forgejo-start", { user: "root", allowFail: true, timeout: 60_000 });
+  sh("ratatosk-forgejo-start", { user: "root", allowFail: true, timeout: 60_000 });
   for (let i = 0; i < 20; i++) {
     if (ok()) return true;
     execFileSync("powershell", ["-NoProfile", "-Command", "Start-Sleep -Milliseconds 500"]);
@@ -72,5 +72,5 @@ export function forgeUp() {
   return false;
 }
 
-/** Number of `strata serve` processes of user dev. */
+/** Number of `ratatosk serve` processes of user dev. */
 export const serveCount = () => Number(sh(`pgrep -u dev -fc '[s]trata serve' || true`) || 0);

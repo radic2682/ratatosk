@@ -1,7 +1,7 @@
 //! Interactive rebase that keeps merge commits (`--rebase-merges`).
 //!
 //! The plan is git's own todo: `git rebase -i --rebase-merges` runs with a
-//! sequence editor (`strata __rebase-capture`) that copies the todo out and
+//! sequence editor (`ratatosk __rebase-capture`) that copies the todo out and
 //! leaves it empty, which makes git stop with "nothing to do" before it
 //! touches HEAD, the index or the work tree. Hooks are switched off for that
 //! run (`core.hooksPath` pointing at nothing) and autostash is refused, so
@@ -17,13 +17,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-use strata_protocol::{ErrorCode, PlanCommit, PlanLine, PlanLineKind, RebaseStep, RpcError};
+use ratatosk_protocol::{ErrorCode, PlanCommit, PlanLine, PlanLineKind, RebaseStep, RpcError};
 
 use crate::git;
 use crate::rebase_i::{self, Plan};
 use crate::status;
 
-const CAPTURE_DIR: &str = "strata-rebase-plan";
+const CAPTURE_DIR: &str = "ratatosk-rebase-plan";
 const CAPTURE_FILE: &str = "todo";
 /// Longest plan offered (lines of the todo).
 const MAX_LINES: usize = 10_000;
@@ -48,7 +48,7 @@ pub struct MergePlan {
     pub lines: Vec<PlanLine>,
 }
 
-/// `strata __rebase-capture <out> <todo>`: git's sequence editor while
+/// `ratatosk __rebase-capture <out> <todo>`: git's sequence editor while
 /// planning. Copies the todo to `out` and empties it.
 pub fn capture_editor(out: &Path, todo: &Path) -> Result<(), String> {
     let data = std::fs::read(todo).map_err(|e| format!("read {}: {e}", todo.display()))?;
@@ -176,7 +176,7 @@ pub fn plan(root: &Path, git_dir: &Path, onto: &str) -> Result<MergePlan, RpcErr
         .map_err(|e| git::internal(format!("cannot write the rebase plan\n{e}")))?;
     let captured = dir.join(CAPTURE_FILE);
     let exe = std::env::current_exe()
-        .map_err(|e| git::internal(format!("cannot find the strata binary\n{e}")))?;
+        .map_err(|e| git::internal(format!("cannot find the ratatosk binary\n{e}")))?;
     let editor = format!(
         "{} __rebase-capture {}",
         rebase_i::sh_quote(&exe.to_string_lossy()),
@@ -344,7 +344,7 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use strata_protocol::RebaseAction;
+    use ratatosk_protocol::RebaseAction;
 
     fn sha(c: char) -> String {
         c.to_string().repeat(40)

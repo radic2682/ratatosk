@@ -3,7 +3,7 @@
 // debug app's dev server on 1420. See CONTRIBUTING.md, "End-to-end tests".
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = Number(process.env.STRATA_E2E_PORT ?? 1430);
+const PORT = Number(process.env.RATATOSK_E2E_PORT ?? 1430);
 
 export default defineConfig({
   testDir: "./e2e",
@@ -24,7 +24,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, channel: process.env.STRATA_E2E_CHANNEL || undefined } }],
+  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, channel: process.env.RATATOSK_E2E_CHANNEL || undefined } }],
   webServer: {
     command: `npx vite --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}`,

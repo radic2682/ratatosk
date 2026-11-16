@@ -27,7 +27,7 @@ describe("mock lane layout", () => {
   });
 
   it("keeps a 5,000-commit history continuous", () => {
-    const repo = new MockRepo("/home/dev/projects/strata", "big");
+    const repo = new MockRepo("/home/dev/projects/ratatosk", "big");
     const { rows, total } = repo.log(0, 10000);
     expect(total).toBe(5000);
     checkContinuity(rows);
@@ -35,7 +35,7 @@ describe("mock lane layout", () => {
   });
 
   it("commit adds a row and moves the branch", () => {
-    const repo = new MockRepo("/home/dev/projects/strata", "big");
+    const repo = new MockRepo("/home/dev/projects/ratatosk", "big");
     const before = repo.log(0, 1).total;
     repo.commit("Test commit", false);
     const after = repo.log(0, 1);
@@ -46,7 +46,7 @@ describe("mock lane layout", () => {
   });
 
   it("stage and unstage move files between lists", () => {
-    const repo = new MockRepo("/home/dev/projects/strata", "big");
+    const repo = new MockRepo("/home/dev/projects/ratatosk", "big");
     const path = repo.status().unstaged.find((f) => f.kind === "modified")!.path;
     repo.stage([path]);
     expect(repo.status().unstaged.some((f) => f.path === path)).toBe(false);
@@ -67,7 +67,7 @@ describe("mock date order", () => {
 
 describe("mock graph order", () => {
   it("keeps the line contract in date order", () => {
-    const repo = new MockRepo("/home/dev/projects/strata", "big");
+    const repo = new MockRepo("/home/dev/projects/ratatosk", "big");
     repo.setGraphOrder("commitDate");
     const rows = repo.log(0, 5000).rows;
     checkContinuity(rows);

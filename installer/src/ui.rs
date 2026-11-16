@@ -59,7 +59,7 @@ pub fn run(args: Args) -> i32 {
 
     let log = Log::create();
     log.line(format!(
-        "Strata setup {} ({mode:?}), args {:?}",
+        "Ratatosk setup {} ({mode:?}), args {:?}",
         env!("CARGO_PKG_VERSION"),
         std::env::args().skip(1).collect::<Vec<_>>()
     ));
@@ -112,7 +112,7 @@ fn hop_to_temp_copy(exe: &std::path::Path, args: &Args) -> Option<i32> {
         .or(beside)
         .or_else(flow::existing_install_dir)?;
     let temp = flow::make_temp_dir().ok()?;
-    let copy = temp.join("Strata-uninstall.exe");
+    let copy = temp.join("Ratatosk-uninstall.exe");
     std::fs::copy(exe, &copy).ok()?;
     let mut cmd = Command::new(&copy);
     cmd.args(["--uninstall", "--temp-copy", "--instdir"])
@@ -182,10 +182,10 @@ fn cleanup(ctx: &Ctx) {
 
 fn title(mode: Mode, lang: Lang) -> &'static str {
     match (mode, lang) {
-        (Mode::Uninstall, Lang::Ko) => "Strata 지우기",
-        (Mode::Uninstall, Lang::En) => "Uninstall Strata",
-        (_, Lang::Ko) => "Strata 설치",
-        (_, Lang::En) => "Strata Setup",
+        (Mode::Uninstall, Lang::Ko) => "Ratatosk 지우기",
+        (Mode::Uninstall, Lang::En) => "Uninstall Ratatosk",
+        (_, Lang::Ko) => "Ratatosk 설치",
+        (_, Lang::En) => "Ratatosk Setup",
     }
 }
 
@@ -345,7 +345,7 @@ async fn choose_dir(
         .set_parent(&window)
         .set_title(match lang {
             Lang::Ko => "설치할 폴더를 고르세요",
-            Lang::En => "Choose where to install Strata",
+            Lang::En => "Choose where to install Ratatosk",
         });
     if let Some(parent) = current.parent().filter(|p| p.exists()) {
         dialog = dialog.set_directory(parent);

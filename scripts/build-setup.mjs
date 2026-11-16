@@ -1,24 +1,24 @@
-// Builds the Windows setup people download: the setup window (installer/, crate strata-setup) with
+// Builds the Windows setup people download: the setup window (installer/, crate ratatosk-setup) with
 // Tauri's NSIS installer and its file list appended.
 //
 //   node scripts/build-setup.mjs [--sign] [--skip-cargo]
 //
 // Run after `npm run tauri -- build` in app/ (same CARGO_TARGET_DIR). Reads
-//   <target>/release/bundle/nsis/Strata_<version>_x64-setup.exe   the inner NSIS setup
+//   <target>/release/bundle/nsis/Ratatosk_<version>_x64-setup.exe   the inner NSIS setup
 //   <target>/release/nsis/x64/installer.nsi                       which files NSIS installs
-// builds <target>/release/strata-setup.exe (cargo build --release -p strata-setup) and writes
-//   <target>/release/bundle/setup/Strata_<version>_x64-setup.exe  (+ .sig with --sign)
+// builds <target>/release/ratatosk-setup.exe (cargo build --release -p ratatosk-setup) and writes
+//   <target>/release/bundle/setup/Ratatosk_<version>_x64-setup.exe  (+ .sig with --sign)
 // The file name matches what latest.json and the updater expect. --sign runs `tauri signer sign`
 // with TAURI_SIGNING_PRIVATE_KEY / _PASSWORD from the environment (never printed).
 //
 // Layout (installer/src/payload.rs reads it):
-//   [stub exe][NSIS setup][manifest JSON]["STRATASETUP1"][u64 LE NSIS length][u64 LE manifest length]
+//   [stub exe][NSIS setup][manifest JSON]["RATATOSKSET1"][u64 LE NSIS length][u64 LE manifest length]
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isMain, repoPath, repoRoot, runMain } from './release-common.mjs'
 
-export const MAGIC = 'STRATASETUP1'
+export const MAGIC = 'RATATOSKSET1'
 
 export function footer(nsisLength, manifestLength) {
   const out = Buffer.alloc(12 + 16)
@@ -74,7 +74,7 @@ export function buildManifest({ version, mainBinary, files }, size = (p) => stat
   }
 }
 
-export const setupName = (version) => `Strata_${version}_x64-setup.exe`
+export const setupName = (version) => `Ratatosk_${version}_x64-setup.exe`
 
 export function parseArgs(argv) {
   const options = { sign: false, skipCargo: false }
@@ -104,9 +104,9 @@ async function main() {
     if (!existsSync(path)) throw new Error(`${what} not found: ${path}\nBuild the app first: cd app && npm run tauri -- build`)
   }
 
-  if (!options.skipCargo) run('cargo', ['build', '--release', '-p', 'strata-setup'], root)
-  const stubPath = join(release, 'strata-setup.exe')
-  if (!existsSync(stubPath)) throw new Error(`strata-setup.exe not found: ${stubPath}`)
+  if (!options.skipCargo) run('cargo', ['build', '--release', '-p', 'ratatosk-setup'], root)
+  const stubPath = join(release, 'ratatosk-setup.exe')
+  if (!existsSync(stubPath)) throw new Error(`ratatosk-setup.exe not found: ${stubPath}`)
 
   const manifest = buildManifest({ version, ...parseNsiFiles(readFileSync(nsi, 'utf8')) })
   const bytes = assembleSetup(readFileSync(stubPath), readFileSync(inner), JSON.stringify(manifest))

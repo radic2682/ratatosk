@@ -189,7 +189,7 @@ fn rebase_interactive_reorders_squashes_fixes_rewords_and_drops() {
     )
     .unwrap();
     assert_eq!(messages_since_base(&env, &r), ["c2", "c4", "c1", "c3"]);
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
     // journaled
     let (u, _) = undo_info(&mut c);
     assert_eq!(u.unwrap().kind, UndoKind::InteractiveRebase);
@@ -282,7 +282,7 @@ fn rebase_interactive_validates_steps() {
     msg_on_pick[1].message = Some("x".into());
     assert_eq!(code(&mut c, msg_on_pick), ErrorCode::BadRequest);
     assert_eq!(env.git(&r, &["rev-parse", "HEAD"]), head);
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
 }
 
 /// base: f.txt = "1"; c1: f = "2"; c2: f = "3"; c3: g.txt. Dropping c1
@@ -322,7 +322,7 @@ fn rebase_interactive_conflict_continue_keeps_messages_and_abort_cleans_up() {
     let err = rebase_i(&mut c, steps.clone()).unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict, "{}", err.message);
     assert_eq!(c.status().operation.as_deref(), Some("rebase"));
-    assert!(r.join(".git/strata-rebase/state.json").exists());
+    assert!(r.join(".git/ratatosk-rebase/state.json").exists());
     // undo is refused while the rebase is in progress
     let (u, _) = undo_info(&mut c);
     assert!(u.is_none() || u.unwrap().blocked.is_some());
@@ -330,7 +330,7 @@ fn rebase_interactive_conflict_continue_keeps_messages_and_abort_cleans_up() {
         action: OperationAction::Abort,
     });
     assert_eq!(env.git(&r, &["rev-parse", "HEAD"]), original);
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
     assert!(c.status().operation.is_none());
     assert!(undo_info(&mut c).0.is_none(), "an aborted rebase is not journaled");
 
@@ -345,7 +345,7 @@ fn rebase_interactive_conflict_continue_keeps_messages_and_abort_cleans_up() {
         action: OperationAction::Continue,
     });
     assert!(c.status().operation.is_none());
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
     let msgs = messages_since_base(&env, &r);
     assert_eq!(msgs, ["c3 reworded ✓\n\n# kept", "c2"]);
     // the finished rebase is journaled and undoable
@@ -382,7 +382,7 @@ fn rebase_interactive_refuses_while_busy() {
         action: OperationAction::Skip,
     });
     assert!(c.status().operation.is_none());
-    assert!(!r.join(".git/strata-rebase").exists());
+    assert!(!r.join(".git/ratatosk-rebase").exists());
     assert_eq!(messages_since_base(&env, &r), ["c3"]);
 }
 

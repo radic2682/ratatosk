@@ -9,7 +9,7 @@ describe("workspace files", () => {
   it("round-trips name, targets and paths only", () => {
     const text = exportWorkspace({ id: "x", name: "Payments", repos: [{ target: "dev-server", path: "~/src/pay" }, { target: "dev@build-01:2222", path: "/srv/git/api" }] });
     const v = JSON.parse(text);
-    expect(Object.keys(v)).toEqual(["strataWorkspace", "name", "repos"]);
+    expect(Object.keys(v)).toEqual(["ratatoskWorkspace", "name", "repos"]);
     expect(v.repos[1]).toEqual({ target: "dev@build-01:2222", path: "/srv/git/api" });
     const back = importWorkspace(text);
     expect(back.ok && back.workspace.name).toBe("Payments");
@@ -22,7 +22,7 @@ describe("workspace files", () => {
   it("drops unknown fields and bad repos from untrusted files", () => {
     const r = importWorkspace(
       JSON.stringify({
-        strataWorkspace: 1,
+        ratatoskWorkspace: 1,
         name: "Team",
         token: "secret",
         repos: [
@@ -46,14 +46,20 @@ describe("workspace files", () => {
   it("says why a file can't be imported", () => {
     expect(importWorkspace("not json")).toEqual({ ok: false, error: "notJson" });
     expect(importWorkspace("{}")).toEqual({ ok: false, error: "notWorkspace" });
-    expect(importWorkspace('{"strataWorkspace":"1","repos":[]}')).toEqual({ ok: false, error: "notWorkspace" });
+    expect(importWorkspace('{"ratatoskWorkspace":"1","repos":[]}')).toEqual({ ok: false, error: "notWorkspace" });
+    expect(importWorkspace('{"ratatoskWorkspace":2,"repos":[{"target":"a","path":"~/a"}]}')).toEqual({ ok: false, error: "newer" });
+    expect(importWorkspace('{"ratatoskWorkspace":1,"repos":[{"target":"a b","path":"x"}]}')).toEqual({ ok: false, error: "empty" });
+  });
+
+  it("reads files saved before the rename from Strata", () => {
+    const r = importWorkspace('{"strataWorkspace":1,"name":"team","repos":[{"target":"dev-server","path":"~/a"}]}');
+    expect(r.ok && r.workspace.repos).toEqual([{ target: "dev-server", path: "~/a" }]);
     expect(importWorkspace('{"strataWorkspace":2,"repos":[{"target":"a","path":"~/a"}]}')).toEqual({ ok: false, error: "newer" });
-    expect(importWorkspace('{"strataWorkspace":1,"repos":[{"target":"a b","path":"x"}]}')).toEqual({ ok: false, error: "empty" });
   });
 
   it("caps repos and names", () => {
     const repos = Array.from({ length: 100 }, (_, i) => ({ target: "h", path: `~/r${i}` }));
-    const r = importWorkspace(JSON.stringify({ strataWorkspace: 1, name: "x".repeat(200), repos }));
+    const r = importWorkspace(JSON.stringify({ ratatoskWorkspace: 1, name: "x".repeat(200), repos }));
     expect(r.ok && r.workspace.repos.length).toBe(MAX_REPOS);
     expect(r.ok && r.workspace.name).toBe("Workspace");
   });

@@ -130,7 +130,7 @@ pub fn find_install() -> Option<Install> {
     })
 }
 
-/// The `--remote` authority for a Strata target. `user@host:port` becomes
+/// The `--remote` authority for a Ratatosk target. `user@host:port` becomes
 /// Remote - SSH's hex-encoded JSON form, since a port can't go in the plain one.
 pub fn remote_authority(target: &str) -> String {
     let t = target.trim();

@@ -87,8 +87,8 @@ export function prefetchRepoChunks() {
   else setTimeout(go, 1500);
 }
 
-const SIDE_KEY = "strata.sideW";
-const PANEL_KEY = "strata.panelW";
+const SIDE_KEY = "ratatosk.sideW";
+const PANEL_KEY = "ratatosk.panelW";
 const SIDE_MIN = 200;
 const SIDE_MAX = 420;
 const SIDE_DEFAULT = 256;
@@ -156,13 +156,13 @@ export function RepoView({
   const [paneW, setPaneW] = useState(900);
   const [dialog, setDialog] = useState<Dialog | null>(() => (isDemo("branch") ? (close: () => void) => <BranchDialog from="HEAD" onCreate={async () => true} onClose={close} /> : null));
   const [side, setSide] = useState<Side | null>(null);
-  const [filter, setFilter] = useState<{ hidden: string[]; solo: string[] }>(() => readJson(`strata.filter:${repoKey}`, { hidden: [], solo: [] }));
+  const [filter, setFilter] = useState<{ hidden: string[]; solo: string[] }>(() => readJson(`ratatosk.filter:${repoKey}`, { hidden: [], solo: [] }));
   // A repo's own Pull mode (toolbar menu) wins; otherwise 설정 → 기본 Pull 방식.
   const prefs = usePrefs();
-  const [ownPull, setPullMode] = useState<PullMode | null>(() => readJson<PullMode | null>(`strata.pull:${repoKey}`, null));
+  const [ownPull, setPullMode] = useState<PullMode | null>(() => readJson<PullMode | null>(`ratatosk.pull:${repoKey}`, null));
   const pullMode: PullMode = ownPull ?? prefs.defaultPull;
   // Same for the graph order (graph header menu per repo, 설정 → 그래프 for the rest).
-  const [ownOrder, setOwnOrder] = useState<GraphOrder | null>(() => readJson<GraphOrder | null>(`strata.order:${repoKey}`, null));
+  const [ownOrder, setOwnOrder] = useState<GraphOrder | null>(() => readJson<GraphOrder | null>(`ratatosk.order:${repoKey}`, null));
   const graphOrder: GraphOrder = ownOrder ?? prefs.graphOrder;
   /** What the server is using; older servers leave RepoInfo.order out and only do topo. */
   const sentOrder = useRef<GraphOrder>("topo");
@@ -171,10 +171,10 @@ export function RepoView({
   const isExample = !!tab.demo;
   /** Connected without the server program (sh + git only): some features answer BadRequest. */
   const agentless = tab.hello?.serverVersion === "agentless";
-  const [prune, setPrune] = useState(() => readJson<boolean>(`strata.prune:${repoKey}`, false));
+  const [prune, setPrune] = useState(() => readJson<boolean>(`ratatosk.prune:${repoKey}`, false));
   // Built-in terminal under the graph: mounted on first open, then only hidden so shells survive.
   const [term, setTerm] = useState<{ open: boolean; mounted: boolean; nonce: number }>({ open: false, mounted: false, nonce: 0 });
-  const [termH, setTermH] = useState(() => readJson<number>("strata.termH", 240));
+  const [termH, setTermH] = useState(() => readJson<number>("ratatosk.termH", 240));
   const toggleTerm = useStable(() => setTerm((s) => ({ open: !s.open, mounted: true, nonce: s.nonce + 1 })));
   /** Asks the changes panel to open the merge editor on a path (conflict banner). */
   const [mergeReq, setMergeReq] = useState<{ path: string; nonce: number } | null>(null);
@@ -485,7 +485,7 @@ export function RepoView({
 
   const setGraphFilter = (next: { hidden: string[]; solo: string[] }) => {
     setFilter(next);
-    writeJson(`strata.filter:${repoKey}`, next);
+    writeJson(`ratatosk.filter:${repoKey}`, next);
     void run({ type: "setGraphFilter", hidden: next.hidden, solo: next.solo }, t("그래프 필터를 바꾸지 못했습니다"));
   };
   const clearFilter = useStable(() => setGraphFilter({ hidden: [], solo: [] }));
@@ -1094,7 +1094,7 @@ export function RepoView({
         tip: orderSupported ? orderTip(o) : t("서버 프로그램을 업데이트하면 고를 수 있습니다."),
         onSelect: () => {
           setOwnOrder(o);
-          writeJson(`strata.order:${repoKey}`, o);
+          writeJson(`ratatosk.order:${repoKey}`, o);
         },
       })),
     ]);
@@ -1109,7 +1109,7 @@ export function RepoView({
         checked: pullMode === m,
         onSelect: () => {
           setPullMode(m);
-          writeJson(`strata.pull:${repoKey}`, m);
+          writeJson(`ratatosk.pull:${repoKey}`, m);
         },
       })),
       { kind: "sep" },
@@ -1135,7 +1135,7 @@ export function RepoView({
         checked: prune,
         onSelect: () => {
           setPrune(!prune);
-          writeJson(`strata.prune:${repoKey}`, !prune);
+          writeJson(`ratatosk.prune:${repoKey}`, !prune);
         },
       },
     ]);
@@ -1144,8 +1144,8 @@ export function RepoView({
   const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
   useEffect(() => {
     const on = () => setAutoMin(readJson<number>(AUTO_FETCH_KEY, 0));
-    window.addEventListener("strata-settings", on);
-    return () => window.removeEventListener("strata-settings", on);
+    window.addEventListener("ratatosk-settings", on);
+    return () => window.removeEventListener("ratatosk-settings", on);
   }, []);
   useEffect(() => {
     if (!autoMin || offline || !(refs?.remotes.length ?? 0)) return;
@@ -1161,7 +1161,7 @@ export function RepoView({
   // ───────────── command palette ─────────────
 
   const actions: Action[] = useMemo(() => {
-    const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기"), app: "Strata" };
+    const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기"), app: "Ratatosk" };
     return [
       { id: "fetch", group: g.repo, label: t("Fetch"), disabled: offline, run: () => void fetchNow() },
       { id: "pull", group: g.repo, label: t("Pull ({mode})", { mode: PULL_LABEL()[pullMode] }), disabled: offline || !status?.upstream, run: () => void pullNow() },
@@ -1239,7 +1239,7 @@ export function RepoView({
       selectRow(pick, true);
     }
     if (isDemo("push-error")) void pushNow();
-    if (isDemo("closed")) (window as unknown as { __strataMock?: { drop: (s: string) => void } }).__strataMock?.drop(sessionId);
+    if (isDemo("closed")) (window as unknown as { __ratatoskMock?: { drop: (s: string) => void } }).__ratatoskMock?.drop(sessionId);
     if (isDemo("loading")) setScrollTo({ index: 2400, nonce: 1 });
     if (isDemo("history")) setSide({ kind: "history", path: "src/graph/lanes.ts" });
     if (isDemo("blame")) setSide({ kind: "blame", path: "src/graph/lanes.ts", rev: null });
@@ -1436,7 +1436,7 @@ export function RepoView({
                       const max = Math.max(160, (paneRef.current?.clientHeight ?? 600) - 160);
                       const v = Math.round(Math.max(120, Math.min(max, h)));
                       setTermH(v);
-                      writeJson("strata.termH", v);
+                      writeJson("ratatosk.termH", v);
                     }}
                     onHide={() => setTerm((s) => ({ ...s, open: false }))}
                   />

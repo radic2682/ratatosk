@@ -15,7 +15,7 @@ const blockHead = (page: Page, which: "unstaged" | "staged") => view(page).locat
 
 /** Requests the app sent to the mock server (oldest first). */
 async function sent(page: Page, type: string): Promise<Record<string, unknown>[]> {
-  return page.evaluate((t) => (window as unknown as { __strataMock: { requests: Record<string, unknown>[] } }).__strataMock.requests.filter((r) => r.type === t), type);
+  return page.evaluate((t) => (window as unknown as { __ratatoskMock: { requests: Record<string, unknown>[] } }).__ratatoskMock.requests.filter((r) => r.type === t), type);
 }
 
 async function select(page: Page, list: Locator, name: string) {
@@ -126,7 +126,7 @@ test.describe("staging files", () => {
     await expect(toast).toContainText("서버에서 바뀜 · ");
     await expect(toast).toContainText("방금");
     // The changed file appears (or its row changes): the list is refreshed from the server.
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __strataMock: { requests: { type: string }[] } }).__strataMock.requests.filter((r) => r.type === "status").length)).toBeGreaterThan(1);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ratatoskMock: { requests: { type: string }[] } }).__ratatoskMock.requests.filter((r) => r.type === "status").length)).toBeGreaterThan(1);
     const after = await unstagedList(page).getByRole("option").count();
     expect(after).toBeGreaterThanOrEqual(before);
     await expect(view(page).locator(".f.flash, .f.flash2").first()).toBeVisible();
@@ -389,7 +389,7 @@ test.describe("diff views", () => {
     await btn.click();
     await expect(diff(page).getByRole("button", { name: "줄 바꿈 끄기" })).toHaveAttribute("aria-pressed", "true");
     await expect(diff(page).locator(".diff-body")).toHaveClass(/wrap/);
-    expect(await page.evaluate(() => localStorage.getItem("strata.diffWrap"))).toBe("true");
+    expect(await page.evaluate(() => localStorage.getItem("ratatosk.diffWrap"))).toBe("true");
     await diff(page).getByRole("button", { name: "줄 바꿈 끄기" }).click();
     await expect(diff(page).locator(".diff-body")).not.toHaveClass(/wrap/);
   });
@@ -437,7 +437,7 @@ test.describe("big diff", () => {
     // Two number columns in the big inline view.
     await expect(ov.locator(".dl .gut .ln").first()).toBeVisible();
     expect(await ov.locator(".dl").first().locator(".gut .ln").count()).toBe(2);
-    expect(await page.evaluate(() => localStorage.getItem("strata.diffMode"))).toBe('"inline"');
+    expect(await page.evaluate(() => localStorage.getItem("ratatosk.diffMode"))).toBe('"inline"');
     await ov.getByRole("button", { name: "줄 바꿈" }).click();
     await expect(ov.locator(".diff-body")).toHaveClass(/wrap/);
 
@@ -446,7 +446,7 @@ test.describe("big diff", () => {
   });
 
   test("the chosen mode is remembered and the close button works", async ({ page }) => {
-    await open(page, "bigdiff", { storage: { "strata.diffMode": '"inline"' } });
+    await open(page, "bigdiff", { storage: { "ratatosk.diffMode": '"inline"' } });
     const ov = page.locator(".diff-overlay");
     await expect(ov.locator(".diff-body.inline")).toBeVisible();
     await expect(ov.getByRole("radio", { name: "한 줄로" })).toHaveAttribute("aria-checked", "true");

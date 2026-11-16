@@ -1,4 +1,4 @@
-//! Language picked in the Strata setup window. Setup writes `installer-language` (an LCID: 1042
+//! Language picked in the Ratatosk setup window. Setup writes `installer-language` (an LCID: 1042
 //! Korean, 1033 English) next to the app exe. The UI and backend messages follow it when no
 //! language was saved: saved choice, then installer language, then the OS language.
 
@@ -25,7 +25,7 @@ pub fn installer_language() -> Option<String> {
 /// synchronously (app/src/i18n `systemLang`), so the first frame is already in that language.
 pub fn init_script() -> String {
     match installer_language_code() {
-        Some(code) => format!("window.__STRATA_INSTALLER_LANG__ = \"{code}\";"),
+        Some(code) => format!("window.__RATATOSK_INSTALLER_LANG__ = \"{code}\";"),
         None => String::new(),
     }
 }

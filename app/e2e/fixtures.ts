@@ -1,5 +1,5 @@
 // Shared helpers for the browser suite. Every test gets a fresh page with:
-//  - `window.__STRATA_E2E__ = true` (mock bridge: no timer-driven server changes, fixed delays),
+//  - `window.__RATATOSK_E2E__ = true` (mock bridge: no timer-driven server changes, fixed delays),
 //  - a fixed clock (relative dates stay the same),
 //  - empty storage, except what a test seeds with `prefs`/`storage`.
 import { test as base, expect, type Locator, type Page } from "@playwright/test";
@@ -28,10 +28,10 @@ export async function prepare(page: Page, opts: OpenOptions = {}) {
   await page.clock.setFixedTime(NOW);
   const storage: Record<string, string> = {};
   // The tour starts by itself on a first run; tests opt in explicitly.
-  if (opts.noTour !== false) storage["strata.tour"] = JSON.stringify({ seen: [], dismissed: true });
+  if (opts.noTour !== false) storage["ratatosk.tour"] = JSON.stringify({ seen: [], dismissed: true });
   for (const [k, v] of Object.entries(opts.storage ?? {})) storage[k] = typeof v === "string" ? v : JSON.stringify(v);
   await page.addInitScript((seed) => {
-    (window as unknown as { __STRATA_E2E__: boolean }).__STRATA_E2E__ = true;
+    (window as unknown as { __RATATOSK_E2E__: boolean }).__RATATOSK_E2E__ = true;
     if (!sessionStorage.getItem("__e2e_seeded")) {
       localStorage.clear();
       for (const [k, v] of Object.entries(seed)) localStorage.setItem(k, v);
@@ -81,7 +81,7 @@ export const toast = (page: Page) => page.locator(".toast, .notice, [role=status
 
 /** Pretend server controls exposed by the mock bridge. */
 export async function mock(page: Page, fn: "fireChange" | "drop" | "setSlow", arg?: unknown) {
-  await page.evaluate(([f, a]) => (window as unknown as { __strataMock: Record<string, (x?: unknown) => void> }).__strataMock[f as string](a), [fn, arg] as const);
+  await page.evaluate(([f, a]) => (window as unknown as { __ratatoskMock: Record<string, (x?: unknown) => void> }).__ratatoskMock[f as string](a), [fn, arg] as const);
 }
 
 export async function hover(loc: Locator) {

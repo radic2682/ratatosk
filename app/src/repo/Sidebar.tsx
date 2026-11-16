@@ -142,7 +142,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     <aside className="side">
       <div className="side-top" data-tauri-drag-region="deep">
         <Logo size={20} />
-        <b>Strata</b>
+        <b>Ratatosk</b>
         <span className="flex1" />
         <IconButton tip={t("검색")} kbd="Ctrl K" onClick={p.onSearch} data-tauri-drag-region="false">
           <Search size={15} />

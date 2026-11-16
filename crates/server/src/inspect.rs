@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 
-use strata_protocol::{BlameLine, ErrorCode, FileChange, HistoryEntry, RpcError};
+use ratatosk_protocol::{BlameLine, ErrorCode, FileChange, HistoryEntry, RpcError};
 
 use crate::diff::{check_rel_path, check_rev};
 use crate::{fsops, git, repo};

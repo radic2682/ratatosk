@@ -63,8 +63,8 @@ describe("forge helpers", () => {
     expect(serverUrl("gitea", "http://172.32.0.1")).toBeNull();
     expect(serverUrl("gitea", "http://192.169.1.1")).toBeNull();
     expect(serverUrl("gitlab", "https://git.example.com/api/v4")).toBe("https://git.example.com");
-    expect(tokenPageUrl("github", "")).toBe("https://github.com/settings/tokens/new?description=Strata&scopes=repo");
-    expect(tokenPageUrl("gitlab", "https://git.example.com")).toBe("https://git.example.com/-/user_settings/personal_access_tokens?name=Strata&scopes=api");
+    expect(tokenPageUrl("github", "")).toBe("https://github.com/settings/tokens/new?description=Ratatosk&scopes=repo");
+    expect(tokenPageUrl("gitlab", "https://git.example.com")).toBe("https://git.example.com/-/user_settings/personal_access_tokens?name=Ratatosk&scopes=api");
     expect(tokenPageUrl("gitea", "https://forge.example.org")).toBe("https://forge.example.org/user/settings/applications");
   });
 
@@ -89,14 +89,14 @@ describe("PR checkout through the PR refspec", () => {
     const { MockRepo } = await import("../bridge/mock/repo");
     const forge = createMockForge();
     await forge.addAccount("gitea", "https://git.example.com", "token", []);
-    const url = "git@git.example.com:team/strata.git";
+    const url = "git@git.example.com:team/ratatosk.git";
     const prs = await forge.listPrs(url, "open");
     const n = prs.items[0].number;
     const plan = await forge.checkoutPr(url, n, [{ name: "origin", url }]);
     expect(plan.fetchRefspecs).toEqual([`+refs/pull/${n}/head:refs/remotes/origin/pr/${n}`]);
     expect(plan.remoteBranch).toBe(`origin/pr/${n}`);
     // What the hook does: fetch with the refspecs, read Refs, start from the sha.
-    const repo = new MockRepo("/home/dev/projects/strata", "medium");
+    const repo = new MockRepo("/home/dev/projects/ratatosk", "medium");
     repo.fetch(plan.remote, false, plan.fetchRefspecs);
     const start = checkoutStart(plan.remoteBranch, repo.refs().remotes);
     expect(start).toMatch(/^[0-9a-f]{40}$/);

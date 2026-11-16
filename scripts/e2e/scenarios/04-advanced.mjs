@@ -244,17 +244,17 @@ export default [
     title: "Built-in terminal runs a command in the repo folder on the server",
     run: async (c) => {
       const repo = await openSandbox(c, "play", "term");
-      c.sh("rm -f /tmp/strata-e2e-term.txt");
+      c.sh("rm -f /tmp/ratatosk-e2e-term.txt");
       await c.ui.click({ role: "button", name: "터미널", within: TOOLBAR });
       await c.ui.waitFor({ sel: `${A} .term-panel .xterm` }, { timeout: 15_000 });
       await sleep(2500); // login shell prompt
       await c.ui.click({ sel: `${A} .term-panel .xterm` });
-      await c.ui.type("pwd > /tmp/strata-e2e-term.txt; echo STRATA_$((6*7)) >> /tmp/strata-e2e-term.txt");
+      await c.ui.type("pwd > /tmp/ratatosk-e2e-term.txt; echo RATATOSK_$((6*7)) >> /tmp/ratatosk-e2e-term.txt");
       await c.ui.key("Enter");
-      await serverUntil(() => c.sh("cat /tmp/strata-e2e-term.txt 2>/dev/null || true"), "the command ran", 15_000);
-      const out = c.sh("cat /tmp/strata-e2e-term.txt").split("\n");
+      await serverUntil(() => c.sh("cat /tmp/ratatosk-e2e-term.txt 2>/dev/null || true"), "the command ran", 15_000);
+      const out = c.sh("cat /tmp/ratatosk-e2e-term.txt").split("\n");
       c.eq(out[0], repo, "shell started in the repo folder");
-      c.eq(out[1], "STRATA_42", "shell evaluated the command");
+      c.eq(out[1], "RATATOSK_42", "shell evaluated the command");
       // Ctrl+W inside the terminal belongs to the shell, not the tab.
       await c.ui.key("Control+w");
       c.check(await c.ui.exists({ sel: `${A} .term-panel` }), "tab still open after Ctrl+W in the terminal");
@@ -273,7 +273,7 @@ export default [
       await setHostMode(c.ui, c.TARGET, "agentless");
       const before = c.remote.serveCount();
       await c.time("agentless open", () => openRepo(c.ui, repo));
-      c.eq(c.remote.serveCount(), before, "no strata serve started for this tab");
+      c.eq(c.remote.serveCount(), before, "no ratatosk serve started for this tab");
       const tips = await c.ui.eval(`[...document.querySelectorAll('${A} [data-tip]')].map((e) => e.dataset.tip).join(" ") + " " + document.querySelector('${A}').innerText`);
       c.check(/agentless|에이전트 없이|업로드 없이/i.test(tips), "the UI says it runs agentless");
       await c.ui.click({ role: "button", name: "모두 스테이징", within: PANEL });
@@ -369,10 +369,10 @@ export default [
         await c.ui.key("Enter");
         await c.ui.waitFor({ sel: `${GRAPH} [role="row"][aria-selected="true"]`, text: "Initial revision" }, { timeout: 15_000 });
       });
-      const perf = await c.ui.eval(`(window.__strataPerf || []).filter((e) => e.name === "page").map((e) => e.ms)`);
+      const perf = await c.ui.eval(`(window.__ratatoskPerf || []).filter((e) => e.name === "page").map((e) => e.ms)`);
       if (perf.length) c.note(`log pages: ${perf.length}, median ${perf.sort((a, b) => a - b)[Math.floor(perf.length / 2)]} ms`);
     },
-    cleanup: async (c) => c.ui.eval(`localStorage.removeItem("strata.perf")`),
+    cleanup: async (c) => c.ui.eval(`localStorage.removeItem("ratatosk.perf")`),
   },
   // ───────────── app ─────────────
   {
@@ -391,10 +391,10 @@ export default [
       await c.ui.click({ role: "button", name: { re: `^${themeBefore === "dark" ? "어둡게" : "밝게"}` }, within: DIALOG }).catch(() => {});
       await c.ui.key("Escape");
       await c.ui.key("Control+=");
-      const z = await c.ui.eval(`localStorage.getItem("strata.zoom")`);
+      const z = await c.ui.eval(`localStorage.getItem("ratatosk.zoom")`);
       c.check(z && Number(z) > 1, "zoom stepped up", z);
       await c.ui.key("Control+0");
-      c.check(Number((await c.ui.eval(`localStorage.getItem("strata.zoom")`)) ?? 1) === 1, "zoom back to 100%");
+      c.check(Number((await c.ui.eval(`localStorage.getItem("ratatosk.zoom")`)) ?? 1) === 1, "zoom back to 100%");
     },
   },
   {
@@ -419,7 +419,7 @@ export default [
     title: "Reload offers the last tabs; 다시 열기 reconnects the selected one",
     run: async (c) => {
       const repo = await openSandbox(c, "play", "restore");
-      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("strata.prefs") || "{}"); p.restoreSession = true; localStorage.setItem("strata.prefs", JSON.stringify(p)); })()`);
+      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("ratatosk.prefs") || "{}"); p.restoreSession = true; localStorage.setItem("ratatosk.prefs", JSON.stringify(p)); })()`);
       await sleep(500);
       await c.ui.reload();
       await c.ui.waitFor({ role: "button", name: "다시 열기", within: A }, { timeout: 15_000 });
@@ -429,7 +429,7 @@ export default [
       c.note(`restored ${repo}`);
     },
     cleanup: async (c) => {
-      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("strata.prefs") || "{}"); p.restoreSession = false; localStorage.setItem("strata.prefs", JSON.stringify(p)); localStorage.removeItem("strata.session"); })()`);
+      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("ratatosk.prefs") || "{}"); p.restoreSession = false; localStorage.setItem("ratatosk.prefs", JSON.stringify(p)); localStorage.removeItem("ratatosk.session"); })()`);
     },
   },
   {
@@ -460,7 +460,7 @@ async function addForgeAccount(c) {
   await c.ui.pick({ re: "Gitea / Forgejo" });
   await c.ui.fill({ role: "textbox", name: "서버 주소", within: `${DIALOG} .acct-form` }, "http://localhost:3000");
   // The local Forgejo's test token (FIXTURES.md); typed into the debug app's own field, never logged.
-  const token = c.sh(`sed -n 's/^token=[[:space:]]*//p' /root/strata-forgejo.txt | tr -d '[:space:]'`, { user: "root" });
+  const token = c.sh(`sed -n 's/^token=[[:space:]]*//p' /root/ratatosk-forgejo.txt | tr -d '[:space:]'`, { user: "root" });
   await c.ui.fill({ role: "textbox", name: "토큰", within: `${DIALOG} .acct-form` }, token);
   await c.ui.click({ role: "button", name: "연결", within: `${DIALOG} .acct-form` });
   await c.ui.waitFor({ sel: DIALOG, text: "tester" }, { timeout: 15_000 });

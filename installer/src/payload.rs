@@ -1,8 +1,8 @@
-//! The setup exe is `strata-setup.exe` with the inner NSIS installer and a JSON manifest appended,
+//! The setup exe is `ratatosk-setup.exe` with the inner NSIS installer and a JSON manifest appended,
 //! followed by a fixed footer (scripts/build-setup.mjs writes it):
 //!
 //! ```text
-//! [stub exe][NSIS setup][manifest JSON]["STRATASETUP1"][u64 LE NSIS length][u64 LE manifest length]
+//! [stub exe][NSIS setup][manifest JSON]["RATATOSKSET1"][u64 LE NSIS length][u64 LE manifest length]
 //! ```
 //!
 //! The stub alone (the first `stub_len` bytes) is the uninstall window, `uninstall-ui.exe`.
@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub const MAGIC: &[u8; 12] = b"STRATASETUP1";
+pub const MAGIC: &[u8; 12] = b"RATATOSKSET1";
 pub const FOOTER_LEN: u64 = 12 + 8 + 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,10 +143,10 @@ mod tests {
 
     #[test]
     fn reads_a_payload_and_copies_ranges() {
-        let dir = std::env::temp_dir().join(format!("strata-setup-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ratatosk-setup-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("setup.exe");
-        let manifest = br#"{"version":"1.2.3","mainBinary":"strata-app.exe","files":[{"path":"strata-app.exe","size":5}]}"#;
+        let manifest = br#"{"version":"1.2.3","mainBinary":"ratatosk-app.exe","files":[{"path":"ratatosk-app.exe","size":5}]}"#;
         let mut bytes = b"STUB!".to_vec();
         bytes.extend_from_slice(b"NSIS-BYTES");
         bytes.extend_from_slice(manifest);
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(
             p.manifest.files,
             vec![FileSpec {
-                path: "strata-app.exe".into(),
+                path: "ratatosk-app.exe".into(),
                 size: 5
             }]
         );

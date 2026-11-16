@@ -1,12 +1,12 @@
 //! The commit graph of an agentless session, built on the client from
 //! `git rev-list --parents --timestamp` with the same ordering and lane
-//! layout `strata serve` uses (`strata-graph-core`), plus refs and the
+//! layout `ratatosk serve` uses (`ratatosk-graph-core`), plus refs and the
 //! sidebar data from `git for-each-ref`.
 
 use std::collections::HashMap;
 
-use strata_graph_core as graph;
-use strata_protocol::{
+use ratatosk_graph_core as graph;
+use ratatosk_protocol::{
     Branch, CompactDown, GraphOrder, GraphRow, RefKind, RefLabel, Refs, Remote, Stash, Tag,
 };
 
@@ -357,7 +357,7 @@ impl Known {
 
 impl Graph {
     /// Lays out the commits of `revlist` (the output of `rev-list --parents
-    /// --timestamp` over [`tips`]) as `strata serve` would.
+    /// --timestamp` over [`tips`]) as `ratatosk serve` would.
     #[cfg(test)]
     pub fn build(snap: Snapshot, filter: GraphFilter, revlist: &[u8]) -> Graph {
         let mut known = Known::default();
@@ -653,7 +653,7 @@ impl Graph {
         (start, end)
     }
 
-    /// Rows `offset..offset + limit`, as `strata serve` pages them. `metas`
+    /// Rows `offset..offset + limit`, as `ratatosk serve` pages them. `metas`
     /// must hold the commits of that range (see [`Graph::page_range`]).
     pub fn page(
         &self,
@@ -676,9 +676,9 @@ impl Graph {
         } else {
             Vec::new()
         };
-        let colors = strata_protocol::arriving_colors(&above);
+        let colors = ratatosk_protocol::arriving_colors(&above);
         let compacted = if compact {
-            strata_protocol::compact_downs(&colors, &self.layout.lane[start..end], &downs)
+            ratatosk_protocol::compact_downs(&colors, &self.layout.lane[start..end], &downs)
         } else {
             None
         };

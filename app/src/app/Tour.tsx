@@ -9,7 +9,7 @@ import { afterRun, bodyParts, clipRect, holeRect, placeCard, planTour, rectVisib
 import { t } from "../i18n";
 import { onAppRequest } from "./appEvents";
 
-export const TOUR_KEY = "strata.tour";
+export const TOUR_KEY = "ratatosk.tour";
 interface TourState {
   seen: string[];
   /** Skipped once: the tour no longer starts by itself (the menu still opens it). */

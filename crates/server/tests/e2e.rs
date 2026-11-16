@@ -1,4 +1,4 @@
-//! End-to-end: spawns `strata serve`, speaks the protocol, and checks the
+//! End-to-end: spawns `ratatosk serve`, speaks the protocol, and checks the
 //! answers against real git repositories built in temp directories.
 
 use std::io::Write;
@@ -7,7 +7,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use strata_protocol::*;
+use ratatosk_protocol::*;
 
 // ───────────────────────── harness ─────────────────────────
 
@@ -63,7 +63,7 @@ impl Env {
     }
 
     fn serve(&self, extra_env: &[(&str, &str)]) -> Client {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_strata"));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_ratatosk"));
         self.git_env(&mut c);
         for (k, v) in extra_env {
             c.env(k, v);
@@ -333,13 +333,13 @@ fn kinds(fs: &[FileChange]) -> Vec<(String, ChangeKind)> {
 
 #[test]
 fn version_flag_and_usage() {
-    let out = Command::new(env!("CARGO_BIN_EXE_strata"))
+    let out = Command::new(env!("CARGO_BIN_EXE_ratatosk"))
         .arg("--version")
         .output()
         .unwrap();
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains(env!("CARGO_PKG_VERSION")));
-    let out = Command::new(env!("CARGO_BIN_EXE_strata"))
+    let out = Command::new(env!("CARGO_BIN_EXE_ratatosk"))
         .arg("bogus")
         .output()
         .unwrap();
@@ -397,7 +397,7 @@ fn hello_ping_errors_and_eof() {
 fn silent_client_times_out() {
     let env = Env::new();
     // a client that keeps talking stays connected past the timeout
-    let mut c = env.serve(&[("STRATA_IDLE_TIMEOUT", "1")]);
+    let mut c = env.serve(&[("RATATOSK_IDLE_TIMEOUT", "1")]);
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_millis(2500) {
         assert_eq!(c.ok(Request::Ping), Response::Pong);
@@ -1462,7 +1462,7 @@ fn watcher_reports_outside_changes() {
 fn watcher_falls_back_to_polling() {
     let env = Env::new();
     let r = sample_repo(&env);
-    let mut c = env.serve(&[("STRATA_MAX_WATCHES", "2")]);
+    let mut c = env.serve(&[("RATATOSK_MAX_WATCHES", "2")]);
     let info = c.open(&r);
     assert_eq!(info.watch_mode, "poll");
     c.event("WatchDegraded", |e| {

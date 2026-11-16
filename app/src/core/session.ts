@@ -15,7 +15,7 @@ export interface SavedSession {
   active: number;
 }
 
-export const SESSION_KEY = "strata.session";
+export const SESSION_KEY = "ratatosk.session";
 const MAX_TABS = 12;
 
 /** The part of a tab that session restore looks at. */

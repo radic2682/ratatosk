@@ -95,9 +95,9 @@ export function StatusBar({
           {t("설치 없이 연결됨")}
         </span>
       ) : (
-        <span className="it ok" data-tip={t("서버에서 도는 strata 버전")}>
+        <span className="it ok" data-tip={t("서버에서 도는 ratatosk 버전")}>
           <ShieldCheck size={14} />
-          {compact ? version : `strata serve ${version}`}
+          {compact ? version : `ratatosk serve ${version}`}
         </span>
       )}
       <span className="vsep" />

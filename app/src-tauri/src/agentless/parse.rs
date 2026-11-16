@@ -1,13 +1,13 @@
 //! Pure parsers and patch builders for git's output. These mirror the
 //! functions of the same names in `crates/server` (`status.rs`, `diff.rs`,
 //! `repo.rs`, `inspect.rs`, `ops.rs`), so agentless answers match what
-//! `strata serve` sends; keep them in step when those change.
+//! `ratatosk serve` sends; keep them in step when those change.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use strata_graph_core::stable_hash;
-use strata_protocol::{
+use ratatosk_graph_core::stable_hash;
+use ratatosk_protocol::{
     BlameLine, ChangeKind, DiffLine, ErrorCode, FileChange, HistoryEntry, Hunk, LineKind, RpcError,
     SubmoduleStatus,
 };

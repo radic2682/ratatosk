@@ -86,7 +86,7 @@ export function ChangesPanel({
   const [signOff, setSignOff] = useState(() => getPrefs().signOff);
   const [noVerify, setNoVerify] = useState(false);
   // 서명: null = the repo's commit.gpgSign, remembered per repo.
-  const signKey = `strata.sign:${draftKey}`;
+  const signKey = `ratatosk.sign:${draftKey}`;
   const [sign, setSignState] = useState<boolean | null>(() => readJson<boolean | null>(signKey, null));
   const setSign = (v: boolean | null) => {
     setSignState(v);

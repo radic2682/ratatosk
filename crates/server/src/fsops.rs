@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use strata_protocol::{DirEntry, ErrorCode, RpcError};
+use ratatosk_protocol::{DirEntry, ErrorCode, RpcError};
 
 /// Entries listed per directory at most.
 const MAX_ENTRIES: usize = 100_000;

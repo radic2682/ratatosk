@@ -23,11 +23,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 use std::time::Duration;
 
-pub const ENV_PORT: &str = "STRATA_ASKPASS_PORT";
-pub const ENV_TOKEN: &str = "STRATA_ASKPASS_TOKEN";
-pub const ENV_TARGET: &str = "STRATA_ASKPASS_TARGET";
+pub const ENV_PORT: &str = "RATATOSK_ASKPASS_PORT";
+pub const ENV_TOKEN: &str = "RATATOSK_ASKPASS_TOKEN";
+pub const ENV_TARGET: &str = "RATATOSK_ASKPASS_TARGET";
 /// Internal: which connection attempt the prompt belongs to.
-pub const ENV_SESSION: &str = "STRATA_ASKPASS_SESSION";
+pub const ENV_SESSION: &str = "RATATOSK_ASKPASS_SESSION";
 
 /// Longest request line the listener accepts.
 const MAX_LINE: u64 = 64 * 1024;
@@ -71,7 +71,7 @@ pub fn run_client_if_requested() {
         }
         Ok(None) => 1,
         Err(e) => {
-            let _ = writeln!(io::stderr(), "strata askpass: {e}");
+            let _ = writeln!(io::stderr(), "ratatosk askpass: {e}");
             1
         }
     };
@@ -163,7 +163,7 @@ pub fn classify_with_hint(text: &str, hint: &str) -> (PromptKind, bool) {
 
 // ───────────────────────── server (app side) ─────────────────────────
 
-/// Payload of the `strata://prompt` event.
+/// Payload of the `ratatosk://prompt` event.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptEvent {
@@ -174,7 +174,7 @@ pub struct PromptEvent {
     pub secret: bool,
 }
 
-/// Payload of the `strata://prompt-closed` event: the prompt can no longer be
+/// Payload of the `ratatosk://prompt-closed` event: the prompt can no longer be
 /// answered (ssh exited, the connect attempt ended) and its dialog should go.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -243,7 +243,7 @@ pub fn ssh_env(
         ("SSH_ASKPASS_REQUIRE", "force".into()),
     ];
     if cfg!(windows) {
-        v.push(("DISPLAY", "strata:0".into()));
+        v.push(("DISPLAY", "ratatosk:0".into()));
     }
     v.extend([
         (ENV_PORT, ap.port.to_string().into()),

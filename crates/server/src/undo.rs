@@ -1,4 +1,4 @@
-//! Undo / redo for operations made through Strata.
+//! Undo / redo for operations made through Ratatosk.
 //!
 //! Every journaled request records what it changed as a list of [`Step`]s,
 //! each with the state before and after (HEAD, a ref, a stash). Undoing
@@ -8,7 +8,7 @@
 //! entry is refused with Conflict until the state matches again. Ref changes
 //! go through `git update-ref <new> <old>`, which re-checks atomically.
 //!
-//! The journal lives in memory and in `<git dir>/strata-undo.json`, so it
+//! The journal lives in memory and in `<git dir>/ratatosk-undo.json`, so it
 //! survives reconnects. Not journaled: discard, push, fetch, pull, stash
 //! save/apply/pop/clear, staging, remotes (nothing safe to undo them with,
 //! or nothing in the repository's history changes).
@@ -19,10 +19,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
-use strata_protocol::{
+use ratatosk_protocol::{
     ErrorCode, OperationAction, Request, ResetMode, RpcError, UndoEntry, UndoKind,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::diff::check_rev;
 use crate::git;
@@ -30,7 +30,9 @@ use crate::status;
 
 /// Entries kept per stack.
 const MAX_ENTRIES: usize = 50;
-const FILE: &str = "strata-undo.json";
+const FILE: &str = "ratatosk-undo.json";
+/// The journal's name before the app was renamed from Strata; read when ours is missing.
+const LEGACY_FILE: &str = "strata-undo.json";
 const FILE_VERSION: u32 = 1;
 
 fn bad(message: impl Into<String>) -> RpcError {
@@ -332,7 +334,7 @@ impl Step {
     }
 
     fn apply(&mut self, root: &Path, dir: Dir, why: &str) -> Result<(), RpcError> {
-        let reflog = format!("strata: {why}");
+        let reflog = format!("ratatosk: {why}");
         match self {
             Step::Move {
                 branch,
@@ -495,10 +497,12 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// Loads `<git dir>/strata-undo.json` (empty when missing or unreadable).
+    /// Loads `<git dir>/ratatosk-undo.json`, else the journal Strata left (the next save writes
+    /// ours; the old file is left alone). Empty when missing or unreadable.
     pub fn load(git_dir: &Path) -> Mutex<Journal> {
         let path = git_dir.join(FILE);
         let data = std::fs::read(&path)
+            .or_else(|_| std::fs::read(git_dir.join(LEGACY_FILE)))
             .ok()
             .and_then(|raw| serde_json::from_slice::<Data>(&raw).ok())
             .filter(|d| d.version == FILE_VERSION)
@@ -1121,5 +1125,31 @@ mod tests {
         let reloaded = reloaded.lock().unwrap();
         assert_eq!(reloaded.data.undo.len(), MAX_ENTRIES);
         assert_eq!(reloaded.data.next_id, (MAX_ENTRIES + 5) as u64);
+    }
+
+    #[test]
+    fn journal_left_by_strata_is_read_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let j = Journal::load(dir.path());
+            let mut j = j.lock().unwrap();
+            j.push(
+                UndoKind::CreateTag,
+                "t".into(),
+                None,
+                vec![Step::Rename {
+                    from: "a".into(),
+                    to: "b".into(),
+                    sha: "c".into(),
+                }],
+            );
+        }
+        std::fs::rename(dir.path().join(FILE), dir.path().join(LEGACY_FILE)).unwrap();
+        let j = Journal::load(dir.path());
+        let mut j = j.lock().unwrap();
+        assert_eq!(j.data.undo.len(), 1);
+        j.save();
+        assert!(dir.path().join(FILE).is_file());
+        assert!(dir.path().join(LEGACY_FILE).is_file());
     }
 }

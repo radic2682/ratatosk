@@ -146,11 +146,11 @@ mod tests {
 
     #[test]
     fn reads_small_text_files_only() {
-        let dir = std::env::temp_dir().join(format!("strata-ws-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ratatosk-ws-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let ok = dir.join("w.json");
-        std::fs::write(&ok, "{\"strataWorkspace\":1}").unwrap();
-        assert_eq!(read_limited(&ok).unwrap(), "{\"strataWorkspace\":1}");
+        std::fs::write(&ok, "{\"ratatoskWorkspace\":1}").unwrap();
+        assert_eq!(read_limited(&ok).unwrap(), "{\"ratatoskWorkspace\":1}");
         let bin = dir.join("b.json");
         std::fs::write(&bin, [0xff, 0xfe, 0x00]).unwrap();
         assert!(read_limited(&bin).is_err());

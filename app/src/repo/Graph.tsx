@@ -113,7 +113,7 @@ export function Graph(p: GraphProps) {
   // 설정 → 그래프: SHA column on/off and the date format (rows re-render when it changes).
   const prefs = usePrefs();
   const cols = useMemo(() => columnsFor(width, prefs.showSha), [width, prefs.showSha]);
-  const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("strata.graphW", null));
+  const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("ratatosk.graphW", null));
   // Branch-chip column follows the widest chip group on screen (grows at once, shrinks after idle).
   const [chipNeed, setChipNeed] = useState(0);
   const [refShrinking, setRefShrinking] = useState(false);
@@ -139,7 +139,7 @@ export function Graph(p: GraphProps) {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
-      writeJson("strata.graphW", last);
+      writeJson("ratatosk.graphW", last);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -147,7 +147,7 @@ export function Graph(p: GraphProps) {
   };
   const resetWidth = () => {
     setUserW(null);
-    writeJson("strata.graphW", null);
+    writeJson("ratatosk.graphW", null);
   };
 
   useLayoutEffect(() => {

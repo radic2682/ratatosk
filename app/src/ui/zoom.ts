@@ -5,7 +5,7 @@ import { bridge } from "../bridge";
 import { readJson, writeJson } from "../core/storage";
 
 export const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5] as const;
-const KEY = "strata.zoom";
+const KEY = "ratatosk.zoom";
 const listeners = new Set<() => void>();
 
 const nearest = (z: number) => ZOOMS.reduce((a, b) => (Math.abs(b - z) < Math.abs(a - z) ? b : a), 1 as number);

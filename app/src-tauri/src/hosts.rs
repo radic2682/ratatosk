@@ -415,7 +415,8 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("strata-hosts-{name}-{}", uuid::Uuid::new_v4()));
+        let d =
+            std::env::temp_dir().join(format!("ratatosk-hosts-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

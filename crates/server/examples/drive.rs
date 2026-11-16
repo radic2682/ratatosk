@@ -4,8 +4,8 @@
 //! ```text
 //! cargo run --example drive -- [--exec "<command>"] <step>...
 //!
-//!   --exec "strata serve"                       (default)
-//!   --exec "ssh -p 2222 user@host ~/.strata/bin/0.1.0/strata serve"
+//!   --exec "ratatosk serve"                       (default)
+//!   --exec "ssh -p 2222 user@host ~/.ratatosk/bin/0.1.0/ratatosk serve"
 //!
 //! steps: ping | home | ls:<dir> | open:<path> | refs | log:<offset>:<limit>
 //!        clog:<offset>:<limit> (compact graph encoding)
@@ -21,11 +21,11 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use strata_protocol::*;
+use ratatosk_protocol::*;
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut exec = "strata serve".to_string();
+    let mut exec = "ratatosk serve".to_string();
     if args.first().map(String::as_str) == Some("--exec") {
         args.remove(0);
         exec = args.remove(0);

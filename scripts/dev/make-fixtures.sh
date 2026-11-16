@@ -5,8 +5,8 @@
 #
 # Everything is rebuilt from scratch under /home/dev/fixtures (deleted first).
 # Outside it, the script only creates throwaway signing keys for `dev`, once:
-# a GPG key labelled "strata test key" in ~/.gnupg (no passphrase) and
-# ~/.ssh/strata_test_signing_ed25519{,.pub}. It changes no global git config
+# a GPG key labelled "ratatosk test key" in ~/.gnupg (no passphrase) and
+# ~/.ssh/ratatosk_test_signing_ed25519{,.pub}. It changes no global git config
 # (everything is repo-local) and needs no root. See scripts/dev/FIXTURES.md.
 set -euo pipefail
 
@@ -21,8 +21,8 @@ done
 F=/home/dev/fixtures
 UP=$F/_upstream   # bare repositories the fixtures clone from / use as submodules
 TMP=$F/_tmp       # scratch (removed at the end)
-SSH_KEY=$HOME/.ssh/strata_test_signing_ed25519
-KEY_LABEL="strata test key"
+SSH_KEY=$HOME/.ssh/ratatosk_test_signing_ed25519
+KEY_LABEL="ratatosk test key"
 
 # Fixed identity and clock: same input, same commit ids (except signed commits).
 export GIT_AUTHOR_NAME="Fixture Author" GIT_AUTHOR_EMAIL="author@example.invalid"
@@ -169,7 +169,7 @@ png "$L/images/logo.png" 64 64 40 180 60
 ci "$L" "Recolor the logo"
 # a pointer whose object exists nowhere (fetchexclude keeps it a pointer)
 put "$L/pointer-only/huge.bin" "version https://git-lfs.github.com/spec/v1
-oid sha256:$(printf 'strata fixture missing object' | sha256sum | cut -c1-64)
+oid sha256:$(printf 'ratatosk fixture missing object' | sha256sum | cut -c1-64)
 size 104857600
 "
 ci "$L" "Add a pointer-only file (object not available)"
@@ -249,7 +249,7 @@ put "$G/fix.txt" "crash fix
 "
 ci "$G" "Fix crash on start"
 g -C "$G" checkout -q feature/login
-# the git-flow tool's own config (Strata reads it when strata.flow.* is absent)
+# the git-flow tool's own config (Ratatosk reads it when ratatosk.flow.* is absent)
 g -C "$G" config gitflow.branch.master main
 g -C "$G" config gitflow.branch.develop develop
 g -C "$G" config gitflow.prefix.feature feature/
@@ -418,7 +418,7 @@ g -C "$C" merge theirs >/dev/null 2>&1 || true
 
 rm -rf "$TMP"
 cat >"$F/README.txt" <<EOF
-Strata test fixtures, made by scripts/dev/make-fixtures.sh (see scripts/dev/FIXTURES.md).
+Ratatosk test fixtures, made by scripts/dev/make-fixtures.sh (see scripts/dev/FIXTURES.md).
 Rebuilt from scratch on every run: do not keep work here.
 
 submodules/              uninitialized (docs; vendor never cloned), modified (libs/lib), out of date (theme), nested (outer/inner)

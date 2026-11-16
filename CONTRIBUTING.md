@@ -1,6 +1,6 @@
-# Contributing to Strata
+# Contributing to Ratatosk
 
-Thank you for helping. Strata is in alpha, so small, focused changes with the checks below are the easiest to review.
+Thank you for helping. Ratatosk is in alpha, so small, focused changes with the checks below are the easiest to review.
 
 ## Development setup
 
@@ -25,24 +25,24 @@ Thank you for helping. Strata is in alpha, so small, focused changes with the ch
 4. Build the server binary that the app bundles and uploads. `scripts/build-server.sh` builds both (x86_64 and aarch64; `--arch` picks one) in WSL. By hand, on Linux:
 
    ```sh
-   cargo build -p strata-server --release --target x86_64-unknown-linux-musl
-   install -D -m 755 target/x86_64-unknown-linux-musl/release/strata app/src-tauri/resources/server/x86_64/strata
+   cargo build -p ratatosk-server --release --target x86_64-unknown-linux-musl
+   install -D -m 755 target/x86_64-unknown-linux-musl/release/ratatosk app/src-tauri/resources/server/x86_64/ratatosk
    # aarch64 links with Rust's bundled musl and rust-lld, no cross C toolchain needed
-   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build -p strata-server --release --target aarch64-unknown-linux-musl
-   install -D -m 755 target/aarch64-unknown-linux-musl/release/strata app/src-tauri/resources/server/aarch64/strata
+   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build -p ratatosk-server --release --target aarch64-unknown-linux-musl
+   install -D -m 755 target/aarch64-unknown-linux-musl/release/ratatosk app/src-tauri/resources/server/aarch64/ratatosk
    ```
 
-   In WSL, set `CARGO_TARGET_DIR` to a folder inside the Linux file system (for example `~/strata-target`); building under `/mnt/c` is much slower.
+   In WSL, set `CARGO_TARGET_DIR` to a folder inside the Linux file system (for example `~/ratatosk-target`); building under `/mnt/c` is much slower.
 
 ## Project layout
 
 ```
 crates/protocol   the wire contract (Rust): the source of truth for every message
 crates/graph-core commit ordering and graph lane layout (no I/O), shared by the server and the app's agentless mode
-crates/server     the `strata` binary; `strata serve` runs on the remote host
+crates/server     the `ratatosk` binary; `ratatosk serve` runs on the remote host
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap and upload, askpass, bridge
 app/src           React + TypeScript interface; app/src/protocol.ts mirrors crates/protocol
-installer/        the Windows setup window (crate strata-setup) that runs the NSIS installer silently
+installer/        the Windows setup window (crate ratatosk-setup) that runs the NSIS installer silently
 design/           mockups, logo and screenshots
 docs/             spec, copy guide, FAQ, release notes
 scripts/          build and release scripts (dependency-free Node, tested with node --test)
@@ -67,23 +67,23 @@ The Tauri crate embeds `app/dist`, so build the frontend (`npm run build`) befor
 
 ## The Windows installer
 
-The download is a small Tauri window (`installer/`, crate `strata-setup`, identifier `dev.strata.setup`) with Tauri's NSIS installer appended to it. The window runs NSIS with `/S` and shows its own progress (bytes written against the file list made at build time).
+The download is a small Tauri window (`installer/`, crate `ratatosk-setup`, identifier `dev.ratatosk.setup`) with Tauri's NSIS installer appended to it. The window runs NSIS with `/S` and shows its own progress (bytes written against the file list made at build time).
 
 ```sh
 cd app && npm run tauri -- build          # the app and the inner NSIS setup
-cd .. && node scripts/build-setup.mjs     # target/release/bundle/setup/Strata_<version>_x64-setup.exe
+cd .. && node scripts/build-setup.mjs     # target/release/bundle/setup/Ratatosk_<version>_x64-setup.exe
 ```
 
 - `--sign` signs the result with the updater key; `release-local` and the release workflow pass it, so `latest.json` and in-app updates keep working.
-- Modes come from the command line: none is the install window; `/P /UPDATE /R /ARGS …` is the in-app updater (starts at the progress screen, restarts Strata); `/S` installs without a window; `--uninstall` is the uninstall window.
+- Modes come from the command line: none is the install window; `/P /UPDATE /R /ARGS …` is the in-app updater (starts at the progress screen, restarts Ratatosk); `/S` installs without a window; `--uninstall` is the uninstall window.
 - The uninstall window is `uninstall-ui.exe`: the same exe without the payload, registered as `UninstallString`. `QuietUninstallString` is `uninstall.exe /S`.
 - The setup writes `installer-language` (an LCID) next to the app. The app's language order is saved choice, then installer language, then Windows.
 - NSIS hooks live in `app/src-tauri/installer/installer-hooks.nsh`; the window's text is in `installer/ui/strings.js`. After changing that text, run `node scripts/subset-installer-font.mjs` (needs `uv`) to rebuild the bundled Pretendard subset.
-- NSIS always gets `/D=<folder>` last: the chosen location, else the existing install (`InstallLocation`, else `HKCU\Software\Strata\Strata`), else `%LOCALAPPDATA%\Strata`.
-- NSIS and the uninstaller are not tied to the setup window: if setup is killed they finish. The next run waits for a still-running inner setup (`%TEMP%\Strata-inner-setup.pid`), installs again and redoes the steps after it, which only overwrite.
-- Logs go to `%TEMP%\Strata-setup-<time>.log`.
+- NSIS always gets `/D=<folder>` last: the chosen location, else the existing install (`InstallLocation`, else `HKCU\Software\Ratatosk\Ratatosk`), else `%LOCALAPPDATA%\Ratatosk`.
+- NSIS and the uninstaller are not tied to the setup window: if setup is killed they finish. The next run waits for a still-running inner setup (`%TEMP%\Ratatosk-inner-setup.pid`), installs again and redoes the steps after it, which only overwrite.
+- Logs go to `%TEMP%\Ratatosk-setup-<time>.log`.
 
-Try installs only into a scratch folder (`/D=<folder>` as the last argument) and uninstall afterwards: an install writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Strata`, which a real Strata install shares.
+Try installs only into a scratch folder (`/D=<folder>` as the last argument) and uninstall afterwards: an install writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Ratatosk`, which a real Ratatosk install shares.
 
 When you change the server, also build it for Linux (above) and try it against a real SSH server. For interface changes, look at every changed screen in the light and dark themes and attach screenshots of both to the pull request.
 
@@ -103,7 +103,7 @@ npx playwright test graph         # one file
 npx playwright test --ui          # watch and debug
 ```
 
-- Every test opens `#demo=<preset>` (see `app/src/demo.ts`) with `window.__STRATA_E2E__` set, which makes the mock deterministic: no fake server changes on a timer, fixed delays, a request log at `window.__strataMock.requests`, and controls such as `fireChange`, `drop`, `stall` and `addCommits`. `app/e2e/fixtures.ts` also fixes the clock and clears storage.
+- Every test opens `#demo=<preset>` (see `app/src/demo.ts`) with `window.__RATATOSK_E2E__` set, which makes the mock deterministic: no fake server changes on a timer, fixed delays, a request log at `window.__ratatoskMock.requests`, and controls such as `fireChange`, `drop`, `stall` and `addCommits`. `app/e2e/fixtures.ts` also fixes the clock and clears storage.
 - `app/e2e/interaction.spec.ts` runs the interaction rules from `scripts/dev/check-interaction.mjs` (cursors, labels on icon buttons, centred text) on every screen, in light and dark.
 - `app/e2e/visual.spec.ts` compares about a dozen key screens in both themes with baselines in `app/e2e/__screenshots__/<platform>/`. Baselines differ per OS, so a platform without them skips these tests. After an intended visual change, run `npm run e2e:update-shots`, then look at every changed PNG before committing it. Baselines show only the mock's made-up data.
 - To find selectors, `node scripts/e2e/explore.mjs "#demo=main" ".tabview:not([hidden]) .side"` prints the DOM outline of a preset. It needs a Vite server on port 1430.
@@ -138,21 +138,21 @@ sudo tee -a /home/dev/.ssh/authorized_keys < id_ed25519.pub
 sudo chown dev:dev /home/dev/.ssh/authorized_keys
 sudo chmod 600 /home/dev/.ssh/authorized_keys
 
-printf 'Port 2222\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/strata-dev.conf
+printf 'Port 2222\nPasswordAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/ratatosk-dev.conf
 sudo systemctl daemon-reload
 sudo systemctl restart ssh.socket ssh   # or: sudo service ssh restart (without systemd)
 ```
 
-On Windows, check it from PowerShell with `ssh -p 2222 dev@localhost`, and add a host entry so it shows up in Strata's list:
+On Windows, check it from PowerShell with `ssh -p 2222 dev@localhost`, and add a host entry so it shows up in Ratatosk's list:
 
 ```
-Host strata-dev
+Host ratatosk-dev
     HostName localhost
     Port 2222
     User dev
 ```
 
-Give it something to look at, for example `sudo -u dev git clone https://github.com/git/git.git /home/dev/git` for a large history, or a few small repositories made with `git init`. To test a fresh upload, remove `~/.strata` for the `dev` user.
+Give it something to look at, for example `sudo -u dev git clone https://github.com/git/git.git /home/dev/git` for a large history, or a few small repositories made with `git init`. To test a fresh upload, remove `~/.ratatosk` for the `dev` user.
 
 ## Commit messages
 
@@ -163,7 +163,7 @@ Give it something to look at, for example `sudo -u dev git clone https://github.
 
 ## Interface text
 
-Strata's interface is written in Korean first, with an English dictionary keyed by the Korean sentence. Follow [docs/copy-guide.md](docs/copy-guide.md) for style and the fixed git glossary, and add the English entry for every new string.
+Ratatosk's interface is written in Korean first, with an English dictionary keyed by the Korean sentence. Follow [docs/copy-guide.md](docs/copy-guide.md) for style and the fixed git glossary, and add the English entry for every new string.
 
 ## Security
 

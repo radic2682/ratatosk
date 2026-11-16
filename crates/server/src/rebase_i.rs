@@ -1,9 +1,9 @@
 //! Interactive rebase without an editor.
 //!
 //! `git rebase -i` runs with `GIT_SEQUENCE_EDITOR` and `GIT_EDITOR` pointing
-//! at this very binary (`strata __rebase-todo` / `strata __rebase-editor`).
+//! at this very binary (`ratatosk __rebase-todo` / `ratatosk __rebase-editor`).
 //! The todo list and the reword/squash messages live under
-//! `<git dir>/strata-rebase/`, so a rebase that stops on conflicts keeps
+//! `<git dir>/ratatosk-rebase/`, so a rebase that stops on conflicts keeps
 //! getting the right messages when `Operation` continues it later. The
 //! editor finds which message git wants from the last line of
 //! `rebase-merge/done` (the step being committed), so it never depends on
@@ -17,8 +17,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use ratatosk_protocol::{
+    ErrorCode, OperationAction, PlanCommit, RebaseAction, RebaseStep, RpcError,
+};
 use serde::{Deserialize, Serialize};
-use strata_protocol::{ErrorCode, OperationAction, PlanCommit, RebaseAction, RebaseStep, RpcError};
 
 use crate::diff::check_rev;
 use crate::git::{self, Output};
@@ -28,7 +30,7 @@ use crate::status;
 /// Longest plan offered; beyond this a todo list is not something to edit by hand.
 const MAX_PLAN: usize = 5000;
 
-const STATE_DIR: &str = "strata-rebase";
+const STATE_DIR: &str = "ratatosk-rebase";
 const STATE_FILE: &str = "state.json";
 const TODO_FILE: &str = "todo";
 
@@ -287,7 +289,7 @@ pub fn sh_quote(s: &str) -> String {
 
 fn editor_cmds(dir: &Path) -> Result<(String, String), RpcError> {
     let exe = std::env::current_exe()
-        .map_err(|e| git::internal(format!("cannot find the strata binary\n{e}")))?;
+        .map_err(|e| git::internal(format!("cannot find the ratatosk binary\n{e}")))?;
     let exe = sh_quote(&exe.to_string_lossy());
     let dir = sh_quote(&dir.to_string_lossy());
     Ok((
@@ -424,8 +426,8 @@ pub fn operation(
 
 // ───────────────────────── editor side ─────────────────────────
 //
-// These run as `strata __rebase-todo <dir> <file>` and
-// `strata __rebase-editor <dir> <file>`, started by git.
+// These run as `ratatosk __rebase-todo <dir> <file>` and
+// `ratatosk __rebase-editor <dir> <file>`, started by git.
 
 /// GIT_SEQUENCE_EDITOR: replaces git's todo list with ours.
 pub fn todo_editor(dir: &Path, file: &Path) -> Result<(), String> {

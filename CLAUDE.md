@@ -1,7 +1,7 @@
-# Working on Strata
+# Working on Ratatosk
 
-Strata is a desktop Git GUI for repositories on SSH servers: a Tauri 2 app (React + TypeScript UI,
-Rust backend that drives the system `ssh.exe`) and `strata serve`, a static Rust binary the app
+Ratatosk is a desktop Git GUI for repositories on SSH servers: a Tauri 2 app (React + TypeScript UI,
+Rust backend that drives the system `ssh.exe`) and `ratatosk serve`, a static Rust binary the app
 uploads to the server and talks to over SSH stdio. Read `docs/spec.md` first; the wire contract is
 `crates/protocol/src/lib.rs`, mirrored in `app/src/protocol.ts`.
 

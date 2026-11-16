@@ -1,6 +1,6 @@
 # Copy guide
 
-Strata's UI is written in Korean first. English lives in a dictionary keyed by the
+Ratatosk's UI is written in Korean first. English lives in a dictionary keyed by the
 Korean sentence (`t('커밋')`), and the app follows the OS language unless the user
 picks one. A missing English entry falls back to Korean, so a gap never breaks a screen.
 
@@ -18,7 +18,7 @@ picks one. A missing English entry falls back to Korean, so a gap never breaks a
 
 Git commands are English proper nouns on buttons and in sentences. Git objects are Korean nouns.
 
-| English | Strata (Korean) | Notes |
+| English | Ratatosk (Korean) | Notes |
 |---|---|---|
 | Fetch / Pull / Push | Fetch / Pull / Push | buttons and sentences: `Push했습니다` |
 | Merge / Rebase / Cherry-pick | Merge / Rebase / Cherry-pick | |

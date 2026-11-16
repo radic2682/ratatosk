@@ -25,7 +25,7 @@ export interface Prefs {
   hostModes: Record<string, ConnectMode>;
 }
 
-export const PREFS_KEY = "strata.prefs";
+export const PREFS_KEY = "ratatosk.prefs";
 
 export const DEFAULT_PREFS: Prefs = {
   restoreSession: true,
@@ -71,7 +71,7 @@ export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   writeJson(PREFS_KEY, current);
   for (const fn of listeners) fn();
   // Views that read settings once (auto-fetch, graph) listen for this.
-  window.dispatchEvent(new Event("strata-settings"));
+  window.dispatchEvent(new Event("ratatosk-settings"));
 }
 
 export function subscribePrefs(fn: () => void) {

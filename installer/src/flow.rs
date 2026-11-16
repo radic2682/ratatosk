@@ -10,17 +10,18 @@ use std::time::{Duration, Instant};
 use std::os::windows::process::CommandExt;
 
 use crate::args::nsis_args;
+use crate::legacy;
 use crate::payload::{copy_range, Payload};
 use crate::progress;
 use crate::win;
 
-pub const PRODUCT: &str = "Strata";
-pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Strata";
+pub const PRODUCT: &str = "Ratatosk";
+pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Ratatosk";
 /// Tauri's NSIS script keeps the install folder here (default value).
-pub const PRODUCT_KEY: &str = r"Software\Strata\Strata";
+pub const PRODUCT_KEY: &str = r"Software\Ratatosk\Ratatosk";
 pub const UNINSTALL_UI: &str = "uninstall-ui.exe";
 pub const LANG_FILE: &str = "installer-language";
-pub const DEFAULT_MAIN_BINARY: &str = "strata-app.exe";
+pub const DEFAULT_MAIN_BINARY: &str = "ratatosk-app.exe";
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const UNINSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -65,7 +66,7 @@ impl Lang {
     }
 }
 
-/// `%TEMP%\Strata-setup-<time>.log`
+/// `%TEMP%\Ratatosk-setup-<time>.log`
 pub struct Log {
     pub path: PathBuf,
     file: Mutex<Option<File>>,
@@ -74,7 +75,7 @@ pub struct Log {
 impl Log {
     pub fn create() -> Log {
         let (stamp, _) = win::local_time();
-        let path = std::env::temp_dir().join(format!("Strata-setup-{stamp}.log"));
+        let path = std::env::temp_dir().join(format!("Ratatosk-setup-{stamp}.log"));
         let file = File::create(&path).ok();
         Log {
             path,
@@ -140,8 +141,8 @@ fn registry_dir(value: Option<String>) -> Option<PathBuf> {
 }
 
 /// Install target. Order: the location the user chose, else the existing install (the Uninstall
-/// key's InstallLocation, else the default value of HKCU\Software\Strata\Strata that Tauri's NSIS
-/// keeps), else `<LOCALAPPDATA>\Strata`. It is always passed to NSIS as `/D=`: an interrupted
+/// key's InstallLocation, else the default value of HKCU\Software\Ratatosk\Ratatosk that Tauri's NSIS
+/// keeps), else `<LOCALAPPDATA>\Ratatosk`. It is always passed to NSIS as `/D=`: an interrupted
 /// upgrade can delete the Uninstall key while the HKCU key stays, and without `/D=` NSIS would
 /// pick a location on its own.
 pub fn resolve_target(
@@ -162,7 +163,7 @@ pub fn resolve_target(
         })
 }
 
-/// Where Strata is installed now, from the registry (None when it is not installed).
+/// Where Ratatosk is installed now, from the registry (None when it is not installed).
 pub fn existing_install_dir() -> Option<PathBuf> {
     registry_dir(win::hkcu_string(UNINSTALL_KEY, "InstallLocation"))
         .or_else(|| registry_dir(win::hkcu_string(PRODUCT_KEY, "")))
@@ -190,13 +191,13 @@ pub fn read_lang_file(dir: &Path) -> Option<Lang> {
     Lang::from_lcid_text(&std::fs::read_to_string(dir.join(LANG_FILE)).ok()?)
 }
 
-/// A folder picked for "change location": keep it if it is already a Strata folder, otherwise
-/// install into `<picked>\Strata` like the NSIS directory page does.
+/// A folder picked for "change location": keep it if it is already a Ratatosk folder, otherwise
+/// install into `<picked>\Ratatosk` like the NSIS directory page does.
 pub fn install_dir_for_pick(picked: &Path) -> PathBuf {
-    let is_strata = picked
+    let is_ratatosk = picked
         .file_name()
         .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(PRODUCT));
-    if is_strata {
+    if is_ratatosk {
         picked.to_path_buf()
     } else {
         picked.join(PRODUCT)
@@ -209,7 +210,7 @@ pub fn make_temp_dir() -> std::io::Result<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("strata-setup-{}-{nanos:x}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ratatosk-setup-{}-{nanos:x}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -219,14 +220,14 @@ pub fn make_temp_dir() -> std::io::Result<PathBuf> {
 /// PID of the inner NSIS setup that is running, so a later run can wait for it when an earlier
 /// setup was killed (NSIS is left to finish on purpose).
 fn nsis_pid_file() -> PathBuf {
-    std::env::temp_dir().join("Strata-inner-setup.pid")
+    std::env::temp_dir().join("Ratatosk-inner-setup.pid")
 }
 
 pub fn parse_pid(text: &str) -> Option<u32> {
     text.trim().parse().ok().filter(|&p| p != 0)
 }
 
-const INNER_SETUP: &str = "Strata-inner-setup.exe";
+const INNER_SETUP: &str = "Ratatosk-inner-setup.exe";
 
 /// Waits (up to the install timeout) for an inner setup an earlier, killed run left running.
 fn wait_for_earlier_setup(log: &Log) -> Result<(), Failure> {
@@ -292,6 +293,13 @@ pub fn install(
     let target = target_dir(req.dir.as_deref());
     let main_exe = target.join(&payload.manifest.main_binary);
     wait_for_earlier_setup(log)?;
+    // The updater of an install under the old name (Strata) starts this setup with /UPDATE. NSIS's
+    // update mode only refreshes shortcuts that exist, so a first Ratatosk install runs as a
+    // normal one (the window and the restart stay those of an update).
+    let nsis_update = req.update && existing_install_dir().is_some();
+    if req.update && !nsis_update {
+        log.line("update without a Ratatosk install (updating from Strata): installing fresh");
+    }
 
     if req.update {
         // The updater starts us and then exits the app; give it time to let go of its files.
@@ -300,7 +308,7 @@ pub fn install(
             std::thread::sleep(Duration::from_millis(200));
         }
         if win::exe_in_use(&main_exe) {
-            log.line("Strata is still running after 10 s; NSIS will close it");
+            log.line("Ratatosk is still running after 10 s; NSIS will close it");
         }
     }
 
@@ -314,11 +322,13 @@ pub fn install(
     .map_err(|e| fail(log, Failure::Extract(e.to_string())))?;
 
     let desktop_link = win::desktop_dir().map(|d| d.join(format!("{PRODUCT}.lnk")));
-    let had_desktop_link = desktop_link.as_ref().is_some_and(|p| p.exists());
+    // A Desktop shortcut the user had for Strata carries over to Ratatosk.
+    let had_desktop_link = desktop_link.as_ref().is_some_and(|p| p.exists())
+        || win::desktop_dir().is_some_and(|d| d.join(legacy::LEGACY_DESKTOP_LINK).exists());
 
     let args = nsis_args(
         req.passive_window,
-        req.update,
+        nsis_update,
         req.no_shortcuts,
         &target.display().to_string(),
     );
@@ -387,8 +397,79 @@ pub fn install(
         log.line(format!("could not write {LANG_FILE}: {e}"));
     }
     register_uninstall_window(exe, payload.layout.stub_len, &dir, log);
+    remove_legacy_install(&dir, log);
     on_progress(100);
     Ok(dir)
+}
+
+/// After a successful install: runs the old Strata install's quiet uninstaller and removes
+/// `HKCU\Software\Strata`. Settings in %APPDATA% and %LOCALAPPDATA% are not touched (the
+/// uninstaller keeps them when quiet, and the app copies them on its first start). A failure is
+/// logged and leaves the old install registered, so it can still be removed from "Installed apps".
+pub fn remove_legacy_install(new_dir: &Path, log: &Log) {
+    let quiet = win::hkcu_string(legacy::LEGACY_UNINSTALL_KEY, "QuietUninstallString");
+    let product_key = win::hkcu_string(legacy::LEGACY_PRODUCT_KEY, "");
+    let Some(plan) = legacy::plan(quiet.as_deref(), new_dir) else {
+        if quiet.is_some() {
+            log.line("Strata is registered in the new install folder; not running its uninstaller");
+        } else if product_key.is_some() {
+            win::delete_hkcu_tree(legacy::LEGACY_VENDOR_KEY);
+            log.line(r"removed the leftover HKCU\Software\Strata key");
+        }
+        return;
+    };
+    log.line(format!(
+        "found Strata in {}; removing it",
+        plan.dir.display()
+    ));
+    if !plan.program.exists() {
+        log.line("Strata's uninstaller is missing; leaving its entry in Installed apps");
+        return;
+    }
+    // Updating from Strata: its updater started us and is closing the old app.
+    let main = win::hkcu_string(legacy::LEGACY_UNINSTALL_KEY, "MainBinaryName")
+        .unwrap_or_else(|| legacy::LEGACY_MAIN_BINARY.into());
+    let old_exe = plan.dir.join(main);
+    let until = Instant::now() + Duration::from_secs(10);
+    while win::exe_in_use(&old_exe) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let mut cmd = Command::new(&plan.program);
+    for arg in &plan.args {
+        cmd.raw_arg(arg);
+    }
+    let mut child = match win::spawn_free(&mut cmd, true) {
+        Ok(c) => c,
+        Err(e) => {
+            log.line(format!("could not start Strata's uninstaller: {e}"));
+            return;
+        }
+    };
+    let started = Instant::now();
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s.code().unwrap_or(-1),
+            Ok(None) if started.elapsed() > UNINSTALL_TIMEOUT => {
+                log.line("Strata's uninstaller timed out");
+                return;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(150)),
+            Err(e) => {
+                log.line(format!("could not watch Strata's uninstaller: {e}"));
+                return;
+            }
+        }
+    };
+    log.line(format!("Strata's uninstaller exited with {code}"));
+    if code != 0 {
+        return;
+    }
+    if plan.in_place {
+        let _ = std::fs::remove_file(&plan.program);
+        let _ = std::fs::remove_dir(&plan.dir);
+    }
+    win::delete_hkcu_tree(legacy::LEGACY_VENDOR_KEY);
+    log.line("removed Strata");
 }
 
 /// Puts `uninstall-ui.exe` (this exe without the payload) into the install folder and points
@@ -430,7 +511,7 @@ pub fn launch_app(dir: &Path, main_binary: &str, args: &[String], log: &Log) {
 // ---------- uninstall ----------
 
 /// Runs `uninstall.exe /S` in place and waits, then removes what it cannot remove itself.
-/// Settings and history (%APPDATA%, %LOCALAPPDATA%\dev.strata.app) are left alone.
+/// Settings and history (%APPDATA%, %LOCALAPPDATA%\dev.ratatosk.app) are left alone.
 pub fn uninstall(dir: &Path, log: &Log) -> Result<(), Failure> {
     log.line(format!("uninstall from {}", dir.display()));
     let uninstaller = dir.join("uninstall.exe");
@@ -490,35 +571,35 @@ mod tests {
     }
 
     #[test]
-    fn picked_folder_gets_a_strata_folder() {
+    fn picked_folder_gets_a_ratatosk_folder() {
         assert_eq!(
             install_dir_for_pick(Path::new(r"D:\Apps")),
-            PathBuf::from(r"D:\Apps\Strata")
+            PathBuf::from(r"D:\Apps\Ratatosk")
         );
         assert_eq!(
-            install_dir_for_pick(Path::new(r"D:\Apps\strata")),
-            PathBuf::from(r"D:\Apps\strata")
+            install_dir_for_pick(Path::new(r"D:\Apps\ratatosk")),
+            PathBuf::from(r"D:\Apps\ratatosk")
         );
     }
 
     #[test]
     fn target_order_is_choice_then_install_location_then_hkcu_key_then_default() {
         let local = Some(PathBuf::from(r"C:\Users\u\AppData\Local"));
-        let loc = || Some(r#""D:\Apps\Strata""#.to_string()); // InstallLocation is quoted
-        let key = || Some(r"E:\Old\Strata".to_string());
-        let chosen = PathBuf::from(r"F:\Picked\Strata");
+        let loc = || Some(r#""D:\Apps\Ratatosk""#.to_string()); // InstallLocation is quoted
+        let key = || Some(r"E:\Old\Ratatosk".to_string());
+        let chosen = PathBuf::from(r"F:\Picked\Ratatosk");
         assert_eq!(
             resolve_target(Some(&chosen), loc(), key(), local.clone()),
             chosen
         );
         assert_eq!(
             resolve_target(None, loc(), key(), local.clone()),
-            PathBuf::from(r"D:\Apps\Strata")
+            PathBuf::from(r"D:\Apps\Ratatosk")
         );
-        // An interrupted upgrade removed the Uninstall key but HKCU\Software\Strata\Strata stayed.
+        // An interrupted upgrade removed the Uninstall key but HKCU\Software\Ratatosk\Ratatosk stayed.
         assert_eq!(
             resolve_target(None, None, key(), local.clone()),
-            PathBuf::from(r"E:\Old\Strata")
+            PathBuf::from(r"E:\Old\Ratatosk")
         );
         assert_eq!(
             resolve_target(
@@ -527,11 +608,11 @@ mod tests {
                 Some(String::new()),
                 local.clone()
             ),
-            PathBuf::from(r"C:\Users\u\AppData\Local\Strata")
+            PathBuf::from(r"C:\Users\u\AppData\Local\Ratatosk")
         );
         assert_eq!(
             resolve_target(None, None, None, local),
-            PathBuf::from(r"C:\Users\u\AppData\Local\Strata")
+            PathBuf::from(r"C:\Users\u\AppData\Local\Ratatosk")
         );
     }
 

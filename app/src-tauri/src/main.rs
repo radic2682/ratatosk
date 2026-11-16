@@ -4,6 +4,6 @@
 fn main() {
     // ssh runs this same exe as SSH_ASKPASS: answer the prompt and exit before
     // anything else (no window, no Tauri).
-    strata_app_lib::askpass::run_client_if_requested();
-    strata_app_lib::run()
+    ratatosk_app_lib::askpass::run_client_if_requested();
+    ratatosk_app_lib::run()
 }

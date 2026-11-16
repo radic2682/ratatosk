@@ -1,9 +1,9 @@
 // Profiling hooks for the graph and live updates. Off by default and free when off (one boolean
-// check). Turned on by the browser tests (`window.__STRATA_E2E__`), by the real-app runner
-// (scripts/e2e) or by hand with `localStorage["strata.perf"] = "1"` and a reload.
+// check). Turned on by the browser tests (`window.__RATATOSK_E2E__`), by the real-app runner
+// (scripts/e2e) or by hand with `localStorage["ratatosk.perf"] = "1"` and a reload.
 //
-// Entries go to a ring buffer at `window.__strataPerf` (newest last, at most 500) and to the
-// Performance timeline as `strata:<name>` measures, so the DevTools Performance panel shows them.
+// Entries go to a ring buffer at `window.__ratatoskPerf` (newest last, at most 500) and to the
+// Performance timeline as `ratatosk:<name>` measures, so the DevTools Performance panel shows them.
 //   page   a log page: request round trip (ms), decodeMs for the compact expansion, rows
 //   draw   one canvas draw of the graph lanes (ms), rows drawn, first row
 
@@ -14,15 +14,15 @@ export interface PerfEntry {
   [k: string]: unknown;
 }
 
-type PerfWindow = { __STRATA_E2E__?: boolean; __strataPerfOn?: boolean; __strataPerf?: PerfEntry[] };
+type PerfWindow = { __RATATOSK_E2E__?: boolean; __ratatoskPerfOn?: boolean; __ratatoskPerf?: PerfEntry[] };
 
 const enabled = (() => {
   if (typeof window === "undefined") return false;
   const w = window as unknown as PerfWindow;
   try {
-    return !!(w.__STRATA_E2E__ || w.__strataPerfOn || localStorage.getItem("strata.perf") === "1");
+    return !!(w.__RATATOSK_E2E__ || w.__ratatoskPerfOn || localStorage.getItem("ratatosk.perf") === "1");
   } catch {
-    return !!(w.__STRATA_E2E__ || w.__strataPerfOn);
+    return !!(w.__RATATOSK_E2E__ || w.__ratatoskPerfOn);
   }
 })();
 
@@ -31,12 +31,12 @@ export const perfOn = () => enabled;
 export function perfMark(name: string, ms: number, detail: Record<string, unknown> = {}) {
   if (!enabled) return;
   const w = window as unknown as PerfWindow;
-  const buf = (w.__strataPerf ??= []);
+  const buf = (w.__ratatoskPerf ??= []);
   const at = performance.now();
   buf.push({ ...detail, name, ms: Math.round(ms * 100) / 100, at: Math.round(at) });
   if (buf.length > 500) buf.splice(0, buf.length - 500);
   try {
-    performance.measure(`strata:${name}`, { start: at - ms, duration: ms, detail });
+    performance.measure(`ratatosk:${name}`, { start: at - ms, duration: ms, detail });
   } catch {
     /* older engines: the buffer is enough */
   }

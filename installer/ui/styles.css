@@ -1,4 +1,4 @@
-/* Setup window, 480x320. Colours and radii are Strata's (app/src/ui/tokens.css); light and dark
+/* Setup window, 480x320. Colours and radii are Ratatosk's (app/src/ui/tokens.css); light and dark
    follow the Windows app theme through prefers-color-scheme. */
 @font-face {
   font-family: "Pretendard Setup";

@@ -1,4 +1,4 @@
-# Strata — spec v0.1 (working name)
+# Ratatosk — spec v0.1 (working name)
 
 A desktop Git GUI for repositories that live on SSH servers. Windows first; macOS and Linux
 builds too (see docs/BUILD_MACOS.md, Test environment).
@@ -11,24 +11,24 @@ no ports, no forwarding, no node, no outbound traffic.
 ```
 crates/protocol   wire contract (Rust). THE source of truth for messages.
 crates/graph-core commit ordering and lane layout, shared by the server and agentless mode
-crates/server     `strata` binary; `strata serve` runs on the remote host
+crates/server     `ratatosk` binary; `ratatosk serve` runs on the remote host
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap, askpass, bridge
 app/src           React + TypeScript UI
 design/           mockups; mockup-iwae.html is the chosen look
 scripts/          build helpers (server musl build runs inside WSL)
 ```
 
-## Server (`strata serve`)
+## Server (`ratatosk serve`)
 
 - Rust, static musl builds for x86_64 and aarch64 (`x86_64-unknown-linux-musl`,
   `aarch64-unknown-linux-musl`; aarch64 links with Rust's bundled musl CRT and rust-lld, no C cross
-  toolchain). The app bundles both as `resources/server/<arch>/strata` and picks one from
+  toolchain). The app bundles both as `resources/server/<arch>/ratatosk` and picks one from
   `uname -m`. Talks only over stdin/stdout with length-prefixed JSON frames (`crates/protocol`). Exits on stdin EOF, and
   when no client frame arrived for 60 s (the app pings every 10 s; a dropped network would
-  otherwise keep it, and any git it runs, alive until TCP keepalive; `STRATA_IDLE_TIMEOUT`
+  otherwise keep it, and any git it runs, alive until TCP keepalive; `RATATOSK_IDLE_TIMEOUT`
   seconds overrides, `0` = never). Either way running git children get SIGTERM first, so they
   drop their lock files.
-- Process shows as `strata serve`. Installed at `~/.strata/bin/<version>/strata`.
+- Process shows as `ratatosk serve`. Installed at `~/.ratatosk/bin/<version>/ratatosk`.
 - Reads (graph/log, refs, commit detail, search) with `gix`, kept in memory: commits in
   columns (no allocation per commit; the musl allocator is slow and serializes threads), read
   ahead from the packs on up to 8 threads at open. Numbers and how to reproduce them:
@@ -97,9 +97,9 @@ scripts/          build helpers (server musl build runs inside WSL)
   needs a message; squash takes an optional one (the last given in a squash run wins; none = git's
   combined text with its comment lines stripped); other actions refuse a message.
 - How: git runs with `GIT_SEQUENCE_EDITOR` / `GIT_EDITOR` set to this binary
-  (`strata __rebase-todo|__rebase-editor <state dir> <file>`, both paths sh-quoted) and
+  (`ratatosk __rebase-todo|__rebase-editor <state dir> <file>`, both paths sh-quoted) and
   `commit.cleanup=whitespace`, so supplied messages are kept verbatim (lines starting with `#`
-  included). The todo and messages live in `<git dir>/strata-rebase/`; the editor picks the message
+  included). The todo and messages live in `<git dir>/ratatosk-rebase/`; the editor picks the message
   by the step git is committing (last line of `rebase-merge/done`). Commits that become empty
   are dropped (`--empty=drop`, git ≥ 2.26).
 - Conflicts: Conflict, the rebase stays in progress. `Operation` continue/skip keep supplying the
@@ -109,7 +109,7 @@ scripts/          build helpers (server musl build runs inside WSL)
   todo: `lines: [PlanLine { kind: pick|label|reset|merge|updateRef|other, line, sha?, segment }]`
   plus `commits` in todo order, merge commits included (`merge: true`). The todo is captured by
   running `git rebase -i --rebase-merges --no-autostash` with `core.hooksPath` pointing at nothing
-  and `GIT_SEQUENCE_EDITOR=strata __rebase-capture <file>`, which copies the todo out and empties
+  and `GIT_SEQUENCE_EDITOR=ratatosk __rebase-capture <file>`, which copies the todo out and empties
   it, so git stops ("nothing to do") before touching HEAD, index or work tree; it runs under the
   write lock and, like any rebase, needs a clean work tree (else BadRequest).
   `RebaseInteractive { …, keepMerges: true }` takes steps for every non-merge commit only (a
@@ -151,8 +151,8 @@ scripts/          build helpers (server musl build runs inside WSL)
   only (no `..`, no `.git`, no symlink on the way or at the file), temp file + rename, the old
   mode kept, `git add` when `stage`.
 - Gitflow with plain git: `FlowConfig` → `FlowConfig { config: { main, develop, prefixes: {
-  feature, release, hotfix, versionTag }, source: strata|gitflow }? }` (`strata.flow.*`, else
-  git-flow's `gitflow.*`). `FlowInit { main, develop, prefixes }` stores `strata.flow.*` and
+  feature, release, hotfix, versionTag }, source: ratatosk|gitflow }? }` (`ratatosk.flow.*`, else
+  git-flow's `gitflow.*`). `FlowInit { main, develop, prefixes }` stores `ratatosk.flow.*` and
   creates develop from main. `FlowStart { kind: feature|release|hotfix, name, base? }` checks out
   `<prefix><name>` from develop (hotfix: main). `FlowFinish { kind, name, tagMessage?,
   deleteBranch }`: feature → `merge --no-ff` into develop; release/hotfix → into main, annotated
@@ -169,7 +169,7 @@ scripts/          build helpers (server musl build runs inside WSL)
   deleteTag, flowStart, flowFinish. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
   The UI re-asks after each mutation and on `RefsChanged`.
 - `Undo { id }` / `Redo { id }` → `Done`. `id` must be the top entry (else Conflict).
-- Journal: per repository, in memory and in `<git dir>/strata-undo.json` (survives reconnects),
+- Journal: per repository, in memory and in `<git dir>/ratatosk-undo.json` (survives reconnects),
   50 entries per stack; a new journaled operation clears redo. Each entry stores before/after
   states and every step re-checks them first (HEAD branch and commit, ref values via
   `update-ref <new> <old>`), so changes made in a terminal never get clobbered: the entry is
@@ -198,27 +198,27 @@ scripts/          build helpers (server musl build runs inside WSL)
     follows the forking thread). macOS has no equivalent: the exit hook and the job's drop kill
     the group, and on a crash ssh still gets stdin EOF.
 - One ssh process per connected host does everything: version check, upload when
-  missing, then `exec strata serve`. Bootstrap script (sent as the remote command):
+  missing, then `exec ratatosk serve`. Bootstrap script (sent as the remote command):
 
   ```sh
-  V=<version>; D="$HOME/.strata/bin/$V"; B="$D/strata"
+  V=<version>; D="$HOME/.ratatosk/bin/$V"; B="$D/ratatosk"
   h() { first of sha256sum | shasum -a 256 | openssl dgst -sha256 -r | busybox sha256sum
         on "$1"; H=<hex digest>, or empty when no tool exists; }
   case $(uname -m) in x86_64|amd64|x64) E=<sha256 of the bundled x86_64 binary> ;;
     aarch64|arm64) E=<sha256 of the bundled aarch64 binary> ;; *) E= ;; esac
   if [ -x "$B" ]; then h "$B"
-    if [ -z "$E" ] || [ -z "$H" ] || [ "$H" = "$E" ]; then echo STRATA_READY; exec "$B" serve; fi
+    if [ -z "$E" ] || [ -z "$H" ] || [ "$H" = "$E" ]; then echo RATATOSK_READY; exec "$B" serve; fi
   fi
-  echo "STRATA_NEED $(uname -s) $(uname -m)"
+  echo "RATATOSK_NEED $(uname -s) $(uname -m)"
   IFS= read -r SIZE; IFS= read -r SUM
   T="$B.tmp.$$"; M=$(umask); umask 077
   mkdir -p "$D" || exit 90
-  find "$D" -maxdepth 1 -name "strata.tmp.*" -mmin +10 -exec rm -f {} +
+  find "$D" -maxdepth 1 -name "ratatosk.tmp.*" -mmin +10 -exec rm -f {} +
   head -c "$SIZE" > "$T" || { rm -f "$T"; exit 90; }
   h "$T"; if [ -z "$H" ]; then rm -f "$T"; exit 92; fi
   if [ "$H" != "$SUM" ]; then rm -f "$T"; exit 91; fi
   umask "$M"
-  chmod 755 "$T" && mv -f "$T" "$B" && echo STRATA_READY && exec "$B" serve
+  chmod 755 "$T" && mv -f "$T" "$B" && echo RATATOSK_READY && exec "$B" serve
   ```
   (Sent as one line: `sh -c '...'`, statements joined with `; `, no single quotes inside.)
   Exit codes: 90 write failed, 91 checksum mismatch, 92 no checksum tool. The binary is
@@ -228,9 +228,9 @@ scripts/          build helpers (server musl build runs inside WSL)
   An admin pre-install of the release asset has the same checksum and is kept. Without a
   checksum tool or a bundled binary for the arch, the installed binary is used as is.
   Hashing the ~3 MB binary costs about 10 ms per connect.
-  The app reads stdout lines until `STRATA_READY`; on `STRATA_NEED <os> <arch>` it
+  The app reads stdout lines until `RATATOSK_READY`; on `RATATOSK_NEED <os> <arch>` it
   writes `<size>\n<sha256hex>\n<bytes>` from its bundled binaries
-  (`resources/server/<arch>/strata`). After READY, stdout carries frames.
+  (`resources/server/<arch>/ratatosk`). After READY, stdout carries frames.
 - Prompts (host key, password, OTP, passphrase) go through `SSH_ASKPASS` with
   `SSH_ASKPASS_REQUIRE=force`: the askpass program is the app's own exe in askpass
   mode; it relays the prompt to the running app over a loopback socket guarded by a
@@ -242,20 +242,20 @@ scripts/          build helpers (server musl build runs inside WSL)
 ### Agentless mode (app backend)
 
 For servers where uploading a program is forbidden or cannot work. The server needs only
-`sh` and `git`; Strata is slower there but the UI is the same. Code: `app/src-tauri/src/agentless/`.
+`sh` and `git`; Ratatosk is slower there but the UI is the same. Code: `app/src-tauri/src/agentless/`.
 
-- Per-host setting, sent as `connect { mode }`: `agent` (upload `strata serve`, failures are
+- Per-host setting, sent as `connect { mode }`: `agent` (upload `ratatosk serve`, failures are
   errors), `agentless` (never upload) or `auto` (default: try the agent, fall back in the same
   ssh session, so there is one login and one OTP). In auto the bootstrap above falls back,
-  printing `STRATA_AGENTLESS <reason>`, when the version directory cannot be created (`mkdir`),
+  printing `RATATOSK_AGENTLESS <reason>`, when the version directory cannot be created (`mkdir`),
   the upload cannot be written (`write`; the rest of the upload is drained first), there is no
   checksum tool (`nosum`), the app has no binary for the server's OS/CPU (it answers
-  `STRATA_NEED` with `agentless` instead of a size: `noarch`), installing fails (`install`), or
-  the binary does not run (`strata --version` fails: noexec home, exec policy; `noexec`). A
-  checksum mismatch stays an error. Agentless mode runs `echo STRATA_AGENTLESS chosen`.
-- After `STRATA_AGENTLESS` the app writes `<length>\n<script>`: one line of POSIX sh, a
-  request loop (`agentless/script.rs`) that prints `STRATA_SH 1 <os> <arch> <git --version>`
-  when ready (`STRATA_SH_FAIL git|tmp` when it cannot run). Sending it on stdin keeps the
+  `RATATOSK_NEED` with `agentless` instead of a size: `noarch`), installing fails (`install`), or
+  the binary does not run (`ratatosk --version` fails: noexec home, exec policy; `noexec`). A
+  checksum mismatch stays an error. Agentless mode runs `echo RATATOSK_AGENTLESS chosen`.
+- After `RATATOSK_AGENTLESS` the app writes `<length>\n<script>`: one line of POSIX sh, a
+  request loop (`agentless/script.rs`) that prints `RATATOSK_SH 1 <os> <arch> <git --version>`
+  when ready (`RATATOSK_SH_FAIL git|tmp` when it cannot run). Sending it on stdin keeps the
   command line short; it is the app's own code, like the agent binary.
 - Loop protocol, one request at a time: `Q <op> <nargs> <payload bytes>\n`, then one line per
   argument (`=text` for printable ASCII without `\`, else `%` + `printf %b` escapes: `\\`,
@@ -269,7 +269,7 @@ For servers where uploading a program is forbidden or cannot work. The server ne
   data only ever reaches them as positional parameters expanded inside double quotes; the
   loop never uses `eval`, globbing is off, and paths are passed after `--` (as
   `:(literal)` pathspecs). Revisions and names git could read as options are refused by the
-  app first (same checks as `strata serve`). Tests fuzz the argument encoding and run hostile
+  app first (same checks as `ratatosk serve`). Tests fuzz the argument encoding and run hostile
   file names, messages and ignore patterns through a live loop.
 - The app side (`agentless/engine.rs`) speaks the normal protocol to the session: `Hello`
   has `serverVersion: "agentless"`, `pid: 0`, `arch` from `uname -m`; `RepoInfo.watchMode` is
@@ -279,7 +279,7 @@ For servers where uploading a program is forbidden or cannot work. The server ne
   messages once on the first Search. Requests run one at a time; a Ping during a long one is
   answered locally.
 - On the server the loop keeps one private temporary directory (`mktemp -d`, mode 700) for
-  op outputs and patches, removed when the session ends. Strata itself writes nothing else there.
+  op outputs and patches, removed when the session ends. Ratatosk itself writes nothing else there.
 - Live updates: while idle, every 3 s (at most 10% of the time: slow repos back off up to
   60 s, and after every mutation) one `poll` op returns the refs snapshot, `git status
   --porcelain=v2`, `git diff --numstat` and the index checksum: changed refs rebuild the graph
@@ -296,7 +296,7 @@ For servers where uploading a program is forbidden or cannot work. The server ne
   and no data (the loop keeps the listing in its temp dir); 16k refs cost 95 ms a tick
   instead of 220 ms and 1.9 MB.
 - The loop ends itself after about two minutes without a request and no op running (a
-  watchdog subshell; four 30 s ticks, `STRATA_SH_IDLE_TICK` for tests); the app sends a `ping`
+  watchdog subshell; four 30 s ticks, `RATATOSK_SH_IDLE_TICK` for tests); the app sends a `ping`
   op after 30 s of silence.
 - Measured on git.git (83k commits, WSL test server via its VM address, release build): agent
   open + first page 0.18 s, agentless 0.85-0.97 s, almost all of it the server's `rev-list`
@@ -335,14 +335,14 @@ Events (`listen`):
 
 | event | payload |
 |---|---|
-| `strata://repo-event` | `{ sessionId, event: Event }` |
-| `strata://progress` | `{ sessionId, requestId, clientId?, line }` |
-| `strata://prompt` | `{ promptId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
-| `strata://prompt-closed` | `{ promptId }` |
-| `strata://update-progress` | `{ downloaded, total?, done }` |
-| `strata://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` | The UI also pings every 15 s on its own; a ping unanswered for 12 s shows "server not responding" (status bar, sidebar footer, tab tooltip) until a reply arrives. No event carries this. 
-| `strata://ai` | `{ requestId, delta }` (a piece of an AI answer; see AI commit messages) |
-| `strata://terminal` | `{ terminalId, data: string }` (base64 output) or `{ terminalId, exit: { code: number \| null } }` |
+| `ratatosk://repo-event` | `{ sessionId, event: Event }` |
+| `ratatosk://progress` | `{ sessionId, requestId, clientId?, line }` |
+| `ratatosk://prompt` | `{ promptId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
+| `ratatosk://prompt-closed` | `{ promptId }` |
+| `ratatosk://update-progress` | `{ downloaded, total?, done }` |
+| `ratatosk://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` | The UI also pings every 15 s on its own; a ping unanswered for 12 s shows "server not responding" (status bar, sidebar footer, tab tooltip) until a reply arrives. No event carries this. 
+| `ratatosk://ai` | `{ requestId, delta }` (a piece of an AI answer; see AI commit messages) |
+| `ratatosk://terminal` | `{ terminalId, data: string }` (base64 output) or `{ terminalId, exit: { code: number \| null } }` |
 
 Connect rejections and `closed` details are strings shaped `headline\n\ndetails`: the UI shows the headline and puts the rest under 자세히.
 
@@ -371,7 +371,7 @@ terminal inside a pseudo terminal (ConPTY on Windows, a pty on macOS/Linux, via 
   quote or a backslash-escape that the login shell (bash, zsh, fish, csh) would read inside
   the outer quotes. Newline, CR and NUL are refused. A folder that can't be entered leaves the
   shell in the login directory (sh prints why); an empty `cwd` opens the login directory.
-- Prompts go through the askpass relay like connections (`strata://prompt`,
+- Prompts go through the askpass relay like connections (`ratatosk://prompt`,
   `sessionTarget` = the target); cancelling one closes the terminal.
 - `terminal_open` resolves once ssh is started, not logged in: login errors appear as output,
   followed by `exit`. `terminal_write` is a non-async command (runs in call order) that only
@@ -387,7 +387,7 @@ terminal inside a pseudo terminal (ConPTY on Windows, a pty on macOS/Linux, via 
 - Lifetime: Windows: job object (kill-on-close). macOS/Linux: ssh leads its pty session;
   closing kills the process group, and if the app dies the pty master closes and the kernel
   hangs up the session. All terminals are closed on page reload and app exit.
-- UI side (to do, xterm.js): listen to `strata://terminal` before `terminal_open` (or buffer
+- UI side (to do, xterm.js): listen to `ratatosk://terminal` before `terminal_open` (or buffer
   by id) so no output is lost; send `onData` as base64 UTF-8 and `onBinary` as base64 bytes;
   call `terminal_resize` from the fit addon; on tab close call `terminal_close`.
 
@@ -399,7 +399,7 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 (`<base>/api/v4`, relative URL roots work), `gitea` (Gitea and Forgejo, `<base>/api/v1`).
 
 - Accounts: `{ id, kind, baseUrl, login, hosts[] }` in `<app config>/forge-accounts.json`; the
-  token only in the OS credential store (`keyring`, service `strata-forge`, user = account id).
+  token only in the OS credential store (`keyring`, service `ratatosk-forge`, user = account id).
   `hosts` are extra remote host names (ssh aliases) that mean the account's server.
 - Base URLs: https only (http just for loopback); no user info, query or fragment.
 - Remote matching (no network): scp-like, `ssh://`, `https://` and `git://` URLs; host =
@@ -432,7 +432,7 @@ true }`. This needs no new remote and works when the fork was deleted. If that f
 runs `fallback` (absent when the source repo is gone): `AddRemote` (when the PR comes from a fork
 with no remote yet; same scheme as the base remote), `Fetch { remote }`, then `CreateBranch { start:
 remoteBranch }`. `Fetch.refspecs` accepts only `[+]<src>:<dst>` with full ref names, `src` under
-`refs/{pull,merge-requests,heads,remotes,tags}/`, `dst` under `refs/{remotes,heads,strata}/`, no
+`refs/{pull,merge-requests,heads,remotes,tags}/`, `dst` under `refs/{remotes,heads,ratatosk}/`, no
 globs (`check_fetch_refspec` in the protocol crate; both the server and the agentless engine apply
 it).
 
@@ -473,15 +473,15 @@ local clone. No accounts: no request at all (the UI checks `forge_accounts`, a l
 
 ### Workspaces
 
-Named sets of repositories (`{ target, path }`, up to 40) in localStorage (`strata.workspaces`).
+Named sets of repositories (`{ target, path }`, up to 40) in localStorage (`ratatosk.workspaces`).
 "모두 열기" works like session restore: repos already open stay, the rest become tabs that reconnect
 when clicked, and only the first connects now (no stack of password/OTP prompts).
 
-Shared file (UTF-8 JSON, at most 1 MB): `{ "strataWorkspace": 1, "name": "…", "repos": [{ "target":
+Shared file (UTF-8 JSON, at most 1 MB): `{ "ratatoskWorkspace": 1, "name": "…", "repos": [{ "target":
 "dev-server", "path": "~/src/app" }] }`. Nothing else is written: no secrets, hosts' keys or server
 output. Import treats the file as untrusted: unknown fields are dropped; a repo is kept only when
 `target` is an ssh alias or `user@host[:port]` (not starting with `-`) and `path` is absolute or
-`~`-relative without `..`; a newer `strataWorkspace` version is refused. The native save/open
+`~`-relative without `..`; a newer `ratatoskWorkspace` version is refused. The native save/open
 dialogs run in Rust (`workspace_save_file { name, content } → path | null`,
 `workspace_open_file → text | null`, tauri-plugin-dialog called from Rust), so the webview gets no
 dialog or file-system permission.
@@ -520,7 +520,7 @@ what is sent where (or every time, with "보내기 전에 항상 확인"). Never
   hosts (the forge rule); no user info, query or fragment.
 - Settings (`<app config>/ai.json`): provider, model, endpoint, `confirm`, and `acknowledged` (the
   `provider endpoint` the user agreed to). The key lives only in the OS credential store, service
-  `strata-ai`, user `<provider>@<endpoint origin>`: changing the endpoint asks for the key again and a
+  `ratatosk-ai`, user `<provider>@<endpoint origin>`: changing the endpoint asks for the key again and a
   key never goes to a host it wasn't entered for. Keys are never logged, never sent to the webview and
   scrubbed from error text.
 - What is sent (built in the UI, `app/src/ai/prompt.ts`): a fixed system prompt (follow the repo's
@@ -529,7 +529,7 @@ what is sent where (or every time, with "보내기 전에 항상 확인"). Never
   (status letter, counts) and the staged diff from the usual `Diff { target: staged }` requests up to
   60 KB (at most 80 files read; binary, LFS and submodule entries are listed, never read). The
   backend refuses prompts over 100 KB.
-- Streaming: SSE parsed incrementally; text pieces arrive as `strata://ai { requestId, delta }` and
+- Streaming: SSE parsed incrementally; text pieces arrive as `ratatosk://ai { requestId, delta }` and
   go straight into the commit box (summary = first line, the rest = description), which stays
   editable; a toast offers the previous text back. Stop = `ai_cancel` (the request task is aborted)
   and the box goes back to what it had. Timeouts: connect 10 s, 90 s without a byte, 240 s in all.
@@ -546,7 +546,7 @@ what is sent where (or every time, with "보내기 전에 항상 확인"). Never
 | `ai_set_key` | `{ key }` (empty deletes) | settings |
 | `ai_acknowledge` | – | settings (records consent for the current endpoint) |
 | `ai_test` | – | `string` (a one-word answer; no repository data, no consent needed) |
-| `ai_generate` | `{ requestId, system, prompt }` | `string` (whole text; pieces as `strata://ai`) |
+| `ai_generate` | `{ requestId, system, prompt }` | `string` (whole text; pieces as `ratatosk://ai`) |
 | `ai_cancel` | `{ requestId }` | – |
 
 ## UI (v1)
@@ -571,6 +571,27 @@ Screens/parts:
 
 Copy: Korean, short and plain. Git verbs stay English (Fetch, Pull, Push, Stash).
 
+## Rename from Strata
+
+The app was called Strata up to v0.2.0 (identifier `dev.strata.app`, server binary `strata`).
+What carries over to Ratatosk, and where:
+
+- **Settings** (app/src-tauri/src/legacy.rs, app/src/core/legacy.ts): on the first start, when
+  Ratatosk's folders hold no settings and `dev.strata.app` folders exist next to them, the config
+  folder (AI settings, forge accounts, window state) and the webview's local storage are copied
+  (never moved); a `.migrated-from-strata` marker makes it run once. The UI then renames
+  `strata.*` localStorage keys to `ratatosk.*`. Workspace files with `strataWorkspace` still open.
+- **Secrets**: forge tokens and AI keys are read from the old credential store services
+  (`strata-forge`, `strata-ai`) when missing under the new ones and copied over; the old entries
+  stay. Removing an account removes both.
+- **Install** (installer/src/legacy.rs, installer-hooks.nsh): after Ratatosk is installed, an
+  old Strata install is removed with its quiet uninstaller and `HKCU\Software\Strata` goes;
+  %APPDATA% data stays. When Strata's updater starts the Ratatosk setup with `/UPDATE`, it runs
+  as a first install (so the Start menu entry is created) and restarts the app.
+- **Server**: the first upload removes `~/.strata/bin` when it holds only old `strata`
+  binaries. `strata.flow.*` gitflow settings and `<git dir>/strata-undo.json` are read when the
+  new names are missing.
+
 ## Out of scope for v1
 
 File explorer, code editing, interactive rebase,
@@ -583,13 +604,13 @@ opt-in PR/MR and issue integration, agentless mode (backend; per-host setting UI
 WSL Ubuntu 24.04 on this PC runs sshd on port 2222 with user `dev` (key auth with the
 Windows `~/.ssh/id_ed25519`). Target: `dev@localhost:2222`. WSL has Rust + musl for
 building the server: `scripts/build-server.sh [--arch x86_64|aarch64|all]` runs
-`cargo build -p strata-server --release --target <arch>-unknown-linux-musl` in WSL with
-`CARGO_TARGET_DIR=/root/strata-target` (aarch64 with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`).
+`cargo build -p ratatosk-server --release --target <arch>-unknown-linux-musl` in WSL with
+`CARGO_TARGET_DIR=/root/ratatosk-target` (aarch64 with `CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld`).
 WSL also has `qemu-user-static` with binfmt, so the aarch64 binary runs directly; tests:
-`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static cargo test -p strata-server --target aarch64-unknown-linux-musl`.
+`CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static cargo test -p ratatosk-server --target aarch64-unknown-linux-musl`.
 
 The Linux desktop app builds in the same WSL (WebKitGTK 4.1 dev packages, Node 22):
-`CARGO_TARGET_DIR=/root/strata-target-app cargo build -p strata-app` (and `--example smoke`);
+`CARGO_TARGET_DIR=/root/ratatosk-target-app cargo build -p ratatosk-app` (and `--example smoke`);
 bundles from a copy of the repo with its own Linux `node_modules`:
 `cd app && npx tauri build --bundles deb,appimage`. The WSL `root` user has no key for
 `dev@localhost:2222`, so the Linux smoke runs against the real app code with `--ssh` pointing

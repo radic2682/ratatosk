@@ -65,7 +65,7 @@ export function TitleBar({
       {brand && (
         <div className="tb-brand">
           <Logo size={18} />
-          <b>Strata</b>
+          <b>Ratatosk</b>
         </div>
       )}
       <IconButton tip="Launchpad" onClick={openLaunchpad} className="tb-home" data-tauri-drag-region="false" data-tour="launchpad">

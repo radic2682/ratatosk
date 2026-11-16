@@ -2,7 +2,7 @@
 
 The owner found the main window's elements too large. GitKraken's main window is
 noticeably denser: smaller rows, smaller nodes and chips, thinner lines, smaller
-text, and a UI zoom control (80%–300%) in its status bar. Strata keeps its own look
+text, and a UI zoom control (80%–300%) in its status bar. Ratatosk keeps its own look
 (B2 graph, IWAE tokens); only sizes change.
 
 ## Target sizes (at 100% zoom)

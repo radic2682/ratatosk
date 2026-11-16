@@ -94,7 +94,7 @@ pub const STREAM_OPS: &[&str] = &[
 /// `<rc> <len>` record; `S_bg` runs the final git of a streaming op in the
 /// background, remembering its pid so a cancel can stop exactly that git.
 const HELPERS: &[&str] = &[
-    r#"S_mk() { S_T=$(mktemp -d "${TMPDIR:-/tmp}/strata-sh.XXXXXX" 2>/dev/null) && return 0; S_T="$HOME/.strata/tmp.$$"; mkdir -p "$S_T" && chmod 700 "$S_T"; }"#,
+    r#"S_mk() { S_T=$(mktemp -d "${TMPDIR:-/tmp}/ratatosk-sh.XXXXXX" 2>/dev/null) && return 0; S_T="$HOME/.ratatosk/tmp.$$"; mkdir -p "$S_T" && chmod 700 "$S_T"; }"#,
     r#"S_end() { [ -n "$S_T" ] && rm -rf "$S_T"; }"#,
     r#"g() { git -c core.quotepath=off -c color.ui=never "$@"; }"#,
     r#"S_bg() { git -c core.quotepath=off -c color.ui=never "$@" <"$S_T/in" & S_g=$!; echo "$S_g" >"$S_T/pid"; [ -e "$S_T/cancel" ] && kill "$S_g" 2>/dev/null; wait "$S_g"; }"#,
@@ -190,11 +190,11 @@ const OP_FUNCS: &[&str] = &[
 
 /// Watchdog: a dropped network can leave the loop waiting for input for
 /// hours (until TCP keepalive). The client sends something at least every
-/// 30 s (a `ping` op when idle). Every tick (30 s, `STRATA_SH_IDLE_TICK`
+/// 30 s (a `ping` op when idle). Every tick (30 s, `RATATOSK_SH_IDLE_TICK`
 /// for tests) the watchdog clears the `alive` mark each request leaves; after
 /// four ticks in a row without one, and no op running, it ends the loop (its
 /// EXIT trap removes the temp dir). No timestamps, so plain POSIX tools do.
-const WATCHDOG: &str = r#"S_wd() { S_me=$$; S_wt=${STRATA_SH_IDLE_TICK:-30}; ( S_s=0; while sleep "$S_wt"; do [ -d "$S_T" ] || exit 0; if [ -e "$S_T/alive" ] || [ -e "$S_T/busy" ]; then rm -f "$S_T/alive"; S_s=0; else S_s=$((S_s + 1)); fi; if [ "$S_s" -ge 4 ]; then kill "$S_me" 2>/dev/null; exit 0; fi; done ) </dev/null >/dev/null 2>&1 & }"#;
+const WATCHDOG: &str = r#"S_wd() { S_me=$$; S_wt=${RATATOSK_SH_IDLE_TICK:-30}; ( S_s=0; while sleep "$S_wt"; do [ -d "$S_T" ] || exit 0; if [ -e "$S_T/alive" ] || [ -e "$S_T/busy" ]; then rm -f "$S_T/alive"; S_s=0; else S_s=$((S_s + 1)); fi; if [ "$S_s" -ge 4 ]; then kill "$S_me" 2>/dev/null; exit 0; fi; done ) </dev/null >/dev/null 2>&1 & }"#;
 
 /// Reads one request: header, arguments (into `"$@"`), payload (into `$S_T/in`).
 const READ_REQUEST: &str = r#"S_rq() { IFS=" " read -r S_k S_op S_na S_pl S_xx || exit 0; [ "$S_k" = Q ] || exit 95; case $S_na in ""|*[!0-9]*) exit 95;; esac; case $S_pl in ""|*[!0-9]*) exit 95;; esac; }"#;
@@ -216,8 +216,8 @@ fn dispatch() -> String {
     )
 }
 
-/// The loop itself. Prints `STRATA_SH 1 <os> <arch>` once ready.
-const MAIN: &str = r#"S_main() { set -f; export LC_ALL=C LANGUAGE=C GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; S_mk || { echo "STRATA_SH_FAIL tmp"; exit 96; }; trap S_end EXIT; trap "exit 1" HUP INT TERM; : >"$S_T/alive"; S_wd; command -v git >/dev/null 2>&1 || { echo "STRATA_SH_FAIL git"; exit 94; }; printf "STRATA_SH 1 %s %s %s\n" "$(uname -s)" "$(uname -m)" "$(git --version 2>/dev/null)"; while :; do S_rq; set --; S_i=0; while [ "$S_i" -lt "$S_na" ]; do IFS= read -r S_a || exit 0; case $S_a in =*) S_a=${S_a#=};; %*) S_a=$(printf "%bx" "${S_a#%}"); S_a=${S_a%x};; *) exit 95;; esac; set -- "$@" "$S_a"; S_i=$((S_i + 1)); done; if [ "$S_pl" -gt 0 ]; then head -c "$S_pl" >"$S_T/in" || exit 0; else : >"$S_T/in"; fi; S_dp "$@"; done; }"#;
+/// The loop itself. Prints `RATATOSK_SH 1 <os> <arch>` once ready.
+const MAIN: &str = r#"S_main() { set -f; export LC_ALL=C LANGUAGE=C GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat PAGER=cat GIT_OPTIONAL_LOCKS=0; unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS; S_mk || { echo "RATATOSK_SH_FAIL tmp"; exit 96; }; trap S_end EXIT; trap "exit 1" HUP INT TERM; : >"$S_T/alive"; S_wd; command -v git >/dev/null 2>&1 || { echo "RATATOSK_SH_FAIL git"; exit 94; }; printf "RATATOSK_SH 1 %s %s %s\n" "$(uname -s)" "$(uname -m)" "$(git --version 2>/dev/null)"; while :; do S_rq; set --; S_i=0; while [ "$S_i" -lt "$S_na" ]; do IFS= read -r S_a || exit 0; case $S_a in =*) S_a=${S_a#=};; %*) S_a=$(printf "%bx" "${S_a#%}"); S_a=${S_a%x};; *) exit 95;; esac; set -- "$@" "$S_a"; S_i=$((S_i + 1)); done; if [ "$S_pl" -gt 0 ]; then head -c "$S_pl" >"$S_T/in" || exit 0; else : >"$S_T/in"; fi; S_dp "$@"; done; }"#;
 
 /// Function definitions of the loop, one line, no single quotes.
 pub fn loop_definitions() -> String {
@@ -233,7 +233,7 @@ pub fn loop_definitions() -> String {
     parts.join("; ")
 }
 
-/// Reads the loop script the client sends after `STRATA_AGENTLESS`
+/// Reads the loop script the client sends after `RATATOSK_AGENTLESS`
 /// (`<length>\n<script>`, see [`loop_payload`]) and runs it. The script is
 /// the app's own, sent over the session like the agent binary is; keeping it
 /// off the command line keeps that short (Windows caps it at 32K).
@@ -241,10 +241,10 @@ const LOAD: &str = r#"IFS= read -r S_n || exit 0; case $S_n in ""|*[!0-9]*) exit
 
 /// Remote command for agentless mode: announce, then load and run the loop.
 pub fn loop_command() -> String {
-    format!("sh -c 'echo STRATA_AGENTLESS chosen; {LOAD}'")
+    format!("sh -c 'echo RATATOSK_AGENTLESS chosen; {LOAD}'")
 }
 
-/// What the client writes after `STRATA_AGENTLESS`: the loop, as one line.
+/// What the client writes after `RATATOSK_AGENTLESS`: the loop, as one line.
 pub fn loop_payload() -> Vec<u8> {
     let script = format!("{}; S_main\n", loop_definitions());
     let mut out = format!("{}\n", script.len()).into_bytes();
@@ -255,7 +255,7 @@ pub fn loop_payload() -> Vec<u8> {
 /// Turns the agent bootstrap (`session::bootstrap_command`) into "auto":
 /// every place where the upload or the binary cannot work falls back to the
 /// loop in the same ssh session (one login, one OTP), announced by
-/// `STRATA_AGENTLESS <reason>`. `None` when the bootstrap no longer has the
+/// `RATATOSK_AGENTLESS <reason>`. `None` when the bootstrap no longer has the
 /// shape these edits expect (a test keeps them in step).
 ///
 /// Fallbacks: the version directory cannot be created (`mkdir`), the upload
@@ -271,7 +271,7 @@ pub fn auto_bootstrap_command(agent_bootstrap: &str) -> Option<String> {
         .strip_suffix('\'')?;
     let edits: [(&str, &str); 6] = [
         (
-            r#"then echo STRATA_READY; exec "$B" serve; fi; fi"#,
+            r#"then echo RATATOSK_READY; exec "$B" serve; fi; fi"#,
             r#"then S_try; fi; fi"#,
         ),
         (
@@ -291,7 +291,7 @@ pub fn auto_bootstrap_command(agent_bootstrap: &str) -> Option<String> {
             r#"h "$T"; if [ -z "$H" ]; then rm -f "$T"; S_fall nosum; fi"#,
         ),
         (
-            r#"chmod 755 "$T" && mv -f "$T" "$B" && echo STRATA_READY && exec "$B" serve"#,
+            r#"chmod 755 "$T" && mv -f "$T" "$B" && echo RATATOSK_READY && exec "$B" serve"#,
             r#"{ chmod 755 "$T" && mv -f "$T" "$B"; } || { rm -f "$T"; S_fall install; }; S_try"#,
         ),
     ];
@@ -303,8 +303,8 @@ pub fn auto_bootstrap_command(agent_bootstrap: &str) -> Option<String> {
         script = script.replacen(from, to, 1);
     }
     let fallback = [
-        format!(r#"S_fall() {{ [ -n "$M" ] && umask "$M"; echo "STRATA_AGENTLESS $1"; {LOAD}; exit 0; }}"#),
-        r#"S_try() { if "$B" --version >/dev/null 2>&1; then echo STRATA_READY; exec "$B" serve; fi; S_fall noexec; }"#.to_string(),
+        format!(r#"S_fall() {{ [ -n "$M" ] && umask "$M"; echo "RATATOSK_AGENTLESS $1"; {LOAD}; exit 0; }}"#),
+        r#"S_try() { if "$B" --version >/dev/null 2>&1; then echo RATATOSK_READY; exec "$B" serve; fi; S_fall noexec; }"#.to_string(),
     ];
     Some(format!("sh -c '{}; {}'", fallback.join("; "), script))
 }
@@ -425,14 +425,14 @@ mod tests {
         );
     }
 
-    /// `cargo test -p strata-app --lib print_auto_bootstrap -- --ignored --nocapture`
+    /// `cargo test -p ratatosk-app --lib print_auto_bootstrap -- --ignored --nocapture`
     /// prints the auto bootstrap, for running it by hand in a shell.
     #[test]
     #[ignore]
     fn print_auto_bootstrap() {
         let agent = crate::session::bootstrap_command("9.9.9", &[]);
         println!("{}", auto_bootstrap_command(&agent).unwrap());
-        if let Some(dir) = std::env::var_os("STRATA_DUMP") {
+        if let Some(dir) = std::env::var_os("RATATOSK_DUMP") {
             let dir = std::path::PathBuf::from(dir);
             std::fs::write(dir.join("payload.bin"), loop_payload()).unwrap();
         }
@@ -467,7 +467,7 @@ mod tests {
         let mut child = std::process::Command::new("sh")
             .arg("-c")
             .arg(LOAD)
-            .env("STRATA_SH_IDLE_TICK", "1")
+            .env("RATATOSK_SH_IDLE_TICK", "1")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -497,7 +497,7 @@ mod tests {
         let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
         let mut first = String::new();
         out.read_line(&mut first).unwrap();
-        if !first.starts_with("STRATA_SH 1") {
+        if !first.starts_with("RATATOSK_SH 1") {
             eprintln!("loop said {first:?}");
             return; // no git here
         }

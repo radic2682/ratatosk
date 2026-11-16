@@ -23,7 +23,7 @@ test('finds personal folder paths on Windows, Linux and macOS, and leaves placeh
   assert.equal(scanText('see /Users/jane/Library', null).length, 1) // release-scan-allow
   for (const fine of [
     'C:/Users/Public/x', String.raw`C:\Users\<name>\.ssh`, String.raw`%USERPROFILE%\.ssh`, String.raw`C:\Users\%USERNAME%`,
-    '/home/dev/.ssh/authorized_keys', '/home/x/.strata/bin', String.raw`C:\Users\x/.ssh`, '/home/$USER/x', '/home/<you>/x', '~/.strata/bin/0.1.0/strata', 'https://example.com/home/page',
+    '/home/dev/.ssh/authorized_keys', '/home/x/.ratatosk/bin', String.raw`C:\Users\x/.ssh`, '/home/$USER/x', '/home/<you>/x', '~/.ratatosk/bin/0.1.0/ratatosk', 'https://example.com/home/page',
   ]) {
     assert.equal(scanText(fine, null).length, 0, fine)
   }
@@ -32,7 +32,7 @@ test('finds personal folder paths on Windows, Linux and macOS, and leaves placeh
 test('finds email addresses but not noreply, example or test ones', () => {
   assert.equal(scanText('mail jane@corp.io', null)[0]?.rule, 'email jane@corp.io') // release-scan-allow
   assert.equal(scanText('user@example.com noreply@github.com radic2682@users.noreply.github.com dev@box.test', null).length, 0)
-  assert.equal(scanText('git@github.com:radic2682/strata.git git@git.example.com:team/x.git dev@host.example.com', null).length, 0)
+  assert.equal(scanText('git@github.com:radic2682/ratatosk.git git@git.example.com:team/x.git dev@host.example.com', null).length, 0)
   assert.equal(scanText('mail jane@corp.io // release-scan-allow', null).length, 0)
   assert.equal(scanText('ssh dev@localhost -p 2222', null).length, 0)
   assert.equal(scanText('ssh dev@10.0.0.5', null).length, 0)
@@ -45,7 +45,7 @@ test('generated third-party notices may carry upstream authors\' emails', () => 
 })
 
 test('history scan finds deleted file contents, commit messages and author emails', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'strata-scan-history-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ratatosk-scan-history-'))
   try {
     const git = (...args) => execFileSync('git', ['-c', 'user.name=dev', '-c', 'user.email=dev@users.noreply.github.com', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stdio: 'pipe' })
     git('init', '-q')

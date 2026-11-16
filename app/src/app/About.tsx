@@ -49,7 +49,7 @@ export function AboutBody({ onUpdate }: { onUpdate: (info: UpdateInfo) => void }
       <div className="about-head">
         <Logo size={48} />
         <div>
-          <b>Strata</b>
+          <b>Ratatosk</b>
           <span>{t("버전 {v}", { v: APP_VERSION })}</span>
         </div>
       </div>

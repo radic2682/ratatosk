@@ -153,7 +153,7 @@ fn github_router(base: String) -> Box<Handler> {
             return json(401, serde_json::json!({"message": "Bad credentials"}));
         }
         assert_eq!(r.header("accept"), Some("application/vnd.github+json"));
-        assert!(r.header("user-agent").unwrap().starts_with("Strata/"));
+        assert!(r.header("user-agent").unwrap().starts_with("Ratatosk/"));
         match (r.method.as_str(), r.path.as_str()) {
             ("GET", "/api/v3/user") => json(200, serde_json::json!({"login": "alice"})),
             ("GET", "/api/v3/repos/octo/hello/pulls") if r.has("page=2") => json(
@@ -798,7 +798,7 @@ async fn server_errors_never_echo_the_token() {
 #[tokio::test]
 async fn accounts_file_holds_no_token() {
     let mock = Mock::start(gitea_router);
-    let dir = std::env::temp_dir().join(format!("strata-forge-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("ratatosk-forge-test-{}", uuid::Uuid::new_v4()));
     let path = dir.join(store::ACCOUNTS_FILE);
     let secrets = Arc::new(MemoryStore::default());
     let core = ForgeCore::new(Some(path.clone()), secrets.clone());

@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_updater::UpdaterExt;
 
-pub const EV_UPDATE_PROGRESS: &str = "strata://update-progress";
+pub const EV_UPDATE_PROGRESS: &str = "ratatosk://update-progress";
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +30,7 @@ impl UpdateInfo {
     }
 }
 
-/// Payload of `strata://update-progress`. `total` is unknown when the server
+/// Payload of `ratatosk://update-progress`. `total` is unknown when the server
 /// sends no length; `done` is set once, after the download finished.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

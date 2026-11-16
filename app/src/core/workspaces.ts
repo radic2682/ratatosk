@@ -17,7 +17,7 @@ export interface Workspace {
   repos: WorkspaceRepo[];
 }
 
-export const WORKSPACES_KEY = "strata.workspaces";
+export const WORKSPACES_KEY = "ratatosk.workspaces";
 export const MAX_WORKSPACES = 30;
 export const MAX_REPOS = 40;
 /** File format marker and version. */
@@ -30,7 +30,7 @@ const clean = (s: unknown, max: number): string | null => {
   return v;
 };
 
-/** A target as Strata accepts it for connecting: an ssh alias or user@host[:port], no options. */
+/** A target as Ratatosk accepts it for connecting: an ssh alias or user@host[:port], no options. */
 export function validTarget(s: string): boolean {
   return isSshTarget(s) && !s.startsWith("-");
 }
@@ -82,7 +82,7 @@ export function saveWorkspaces(list: Workspace[]) {
 
 /** The shareable file: a marker, the name and the repos. Nothing else. */
 export function exportWorkspace(w: Workspace): string {
-  return JSON.stringify({ strataWorkspace: FILE_VERSION, name: w.name, repos: w.repos.map((r) => ({ target: r.target, path: r.path })) }, null, 2) + "\n";
+  return JSON.stringify({ ratatoskWorkspace: FILE_VERSION, name: w.name, repos: w.repos.map((r) => ({ target: r.target, path: r.path })) }, null, 2) + "\n";
 }
 
 export type ImportError = "notJson" | "notWorkspace" | "newer" | "empty";
@@ -95,10 +95,12 @@ export function importWorkspace(text: string): { ok: true; workspace: Workspace;
   } catch {
     return { ok: false, error: "notJson" };
   }
-  if (!v || typeof v !== "object" || !("strataWorkspace" in v)) return { ok: false, error: "notWorkspace" };
-  const o = v as { strataWorkspace: unknown; name?: unknown; repos?: unknown };
-  if (typeof o.strataWorkspace !== "number") return { ok: false, error: "notWorkspace" };
-  if (o.strataWorkspace > FILE_VERSION) return { ok: false, error: "newer" };
+  if (!v || typeof v !== "object") return { ok: false, error: "notWorkspace" };
+  // Files saved before the app was renamed from Strata carry `strataWorkspace`.
+  const o = v as { ratatoskWorkspace?: unknown; strataWorkspace?: unknown; name?: unknown; repos?: unknown };
+  const version = "ratatoskWorkspace" in o ? o.ratatoskWorkspace : o.strataWorkspace;
+  if (typeof version !== "number") return { ok: false, error: "notWorkspace" };
+  if (version > FILE_VERSION) return { ok: false, error: "newer" };
   const repos = cleanRepos(o.repos);
   const total = Array.isArray(o.repos) ? o.repos.length : 0;
   if (!repos.length) return { ok: false, error: "empty" };

@@ -16,6 +16,10 @@ describe("josa", () => {
     expect(josa("3", "개")).toBe("3개");
     expect(josa("2", "을")).toBe("2를");
     expect(josa("7", "으로")).toBe("7로");
+    // The app's name reads 라타토스크: no final consonant.
+    expect(josa("Ratatosk", "을")).toBe("Ratatosk를");
+    expect(josa("ratatosk", "이")).toBe("ratatosk가");
+    expect(josa("Ratatosk", "으로")).toBe("Ratatosk로");
   });
 
   it("knows ㄹ endings", () => {

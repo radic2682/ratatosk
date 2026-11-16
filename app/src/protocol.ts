@@ -236,7 +236,7 @@ export interface FlowConfig {
   main: string;
   develop: string;
   prefixes: FlowPrefixes;
-  /** "strata" or "gitflow". */
+  /** "ratatosk" or "gitflow". */
   source: string;
   merge?: boolean;
 }

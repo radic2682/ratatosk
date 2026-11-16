@@ -1,4 +1,4 @@
-// Branches and history operations against the mock repo (strata: feature/graph-canvas checked out,
+// Branches and history operations against the mock repo (ratatosk: feature/graph-canvas checked out,
 // local main 1 ahead / 2 behind origin/main, 7 changed files).
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
 import { chip, confirmBtn, ctx, currentBranch, errorDialog, localNames, localRow, openPlain, remoteRow, rowWithChip, side, tagRow, tb } from "./gitops";
@@ -304,7 +304,7 @@ test.describe("sync: fetch, pull, push", () => {
   test("pull (repository default) on a diverged branch makes a merge commit", async ({ page }) => {
     await onMain(page);
     await tb(page, /^받을 커밋 2개를 받아 합치기/).click();
-    await expect(topMsg(page)).toHaveText(/^Merge branch 'main' of git\.example\.com:team\/strata/);
+    await expect(topMsg(page)).toHaveText(/^Merge branch 'main' of git\.example\.com:team\/ratatosk/);
     await expect(localRow(page, "main").locator(".dn")).toHaveCount(0);
   });
 

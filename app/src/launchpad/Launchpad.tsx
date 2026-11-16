@@ -219,7 +219,7 @@ export function Launchpad({
     if (text === null) return;
     const r = importWorkspace(text);
     if (!r.ok) {
-      const why = { notJson: t("JSON 파일이 아닙니다."), notWorkspace: t("Strata 작업 공간 파일이 아닙니다."), newer: t("더 새 버전의 Strata에서 만든 파일입니다. Strata를 업데이트하세요."), empty: t("열 수 있는 저장소가 없습니다.") }[r.error];
+      const why = { notJson: t("JSON 파일이 아닙니다."), notWorkspace: t("Ratatosk 작업 공간 파일이 아닙니다."), newer: t("더 새 버전의 Ratatosk에서 만든 파일입니다. Ratatosk를 업데이트하세요."), empty: t("열 수 있는 저장소가 없습니다.") }[r.error];
       notify(t("가져오지 못했습니다. {why}", { why }), "error");
       return;
     }

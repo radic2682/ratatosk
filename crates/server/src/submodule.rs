@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use strata_protocol::{RpcError, Submodule, SubmoduleStatus};
+use ratatosk_protocol::{RpcError, Submodule, SubmoduleStatus};
 
 use crate::diff::check_rel_path;
 use crate::git;

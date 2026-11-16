@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use strata_protocol::{ErrorCode, RpcError, Worktree};
+use ratatosk_protocol::{ErrorCode, RpcError, Worktree};
 
 use crate::diff::check_rev;
 use crate::fsops;

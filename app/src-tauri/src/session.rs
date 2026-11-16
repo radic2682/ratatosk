@@ -5,6 +5,10 @@
 
 use crate::askpass::{self, AskpassEnv};
 use crate::hosts;
+use ratatosk_protocol::{
+    read_frame_raw, write_frame, ClientMsg, ErrorCode, Event, Request, Response, RpcError,
+    RpcResult, ServerMsg, PROTOCOL_VERSION,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -14,16 +18,12 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use strata_protocol::{
-    read_frame_raw, write_frame, ClientMsg, ErrorCode, Event, Request, Response, RpcError,
-    RpcResult, ServerMsg, PROTOCOL_VERSION,
-};
 
 /// ssh options for every session.
 ///
 /// Compression pays off: graph pages are large, very repetitive JSON. The
 /// rest neutralizes `~/.ssh/config` directives that would break or burden a
-/// Strata session: a configured `RemoteCommand` (ssh refuses a command-line
+/// Ratatosk session: a configured `RemoteCommand` (ssh refuses a command-line
 /// command next to it), forwards (bind conflicts with a terminal or a second
 /// session), agent/X11 forwarding (nothing to forward to a helper process)
 /// and TTY allocation (would mangle the binary stream).
@@ -61,7 +61,7 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 const GRACEFUL_EXIT: Duration = Duration::from_secs(3);
 /// Kept tail of ssh's stderr, for error messages.
 const STDERR_KEEP: usize = 16 * 1024;
-/// Longest bootstrap line read before `STRATA_READY`.
+/// Longest bootstrap line read before `RATATOSK_READY`.
 const MAX_BOOT_LINE: u64 = 8 * 1024;
 
 // ───────────────────────── events ─────────────────────────
@@ -75,7 +75,7 @@ pub enum ConnState {
     Closed,
 }
 
-/// Payload of the `strata://connection` event.
+/// Payload of the `ratatosk://connection` event.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionEvent {
@@ -192,9 +192,9 @@ impl Drop for AttemptDone {
 pub struct ConnectOptions {
     /// ssh config alias or `user@host[:port]`.
     pub target: String,
-    /// Version directory on the server (`~/.strata/bin/<version>`).
+    /// Version directory on the server (`~/.ratatosk/bin/<version>`).
     pub version: String,
-    /// Directories holding `<arch>/strata`, searched in order.
+    /// Directories holding `<arch>/ratatosk`, searched in order.
     pub server_dirs: Vec<PathBuf>,
     pub askpass: Option<AskpassEnv>,
     /// Used to tell "the user cancelled a prompt" apart from other failures.
@@ -234,7 +234,7 @@ impl ConnectOptions {
 /// with the first tool found (sha256sum, shasum, openssl, busybox), and only a
 /// verified file is made executable and moved into place. Exit codes: 90 write
 /// failed, 91 checksum mismatch, 92 no checksum tool. Each attempt writes its
-/// own temp file (`strata.tmp.<pid>`), stale ones are swept. The caller's umask is
+/// own temp file (`ratatosk.tmp.<pid>`), stale ones are swept. The caller's umask is
 /// restored before `exec`, so files git creates through the server are normal.
 ///
 /// `expected` is the SHA-256 of each bundled binary by resource arch (`x86_64`,
@@ -266,28 +266,43 @@ pub fn bootstrap_command(version: &str, expected: &[(&str, String)]) -> String {
     };
     let (x86, arm) = (sum_for("x86_64"), sum_for("aarch64"));
     let script = [
-        format!("V={version}; D=\"$HOME/.strata/bin/$V\"; B=\"$D/strata\""),
+        format!("V={version}; D=\"$HOME/.ratatosk/bin/$V\"; B=\"$D/ratatosk\""),
         // First checksum tool found; empty H when there is none.
         "h() { if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$1\"); elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$1\"); elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$1\"); elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$1\"); else H=; fi; H=${H%% *}; }".into(),
         format!("case $(uname -m) in x86_64|amd64|x64) E={x86} ;; aarch64|arm64) E={arm} ;; *) E= ;; esac"),
-        "if [ -x \"$B\" ]; then h \"$B\"; if [ -z \"$E\" ] || [ -z \"$H\" ] || [ \"$H\" = \"$E\" ]; then echo STRATA_READY; exec \"$B\" serve; fi; fi".into(),
-        "echo \"STRATA_NEED $(uname -s) $(uname -m)\"".into(),
+        "if [ -x \"$B\" ]; then h \"$B\"; if [ -z \"$E\" ] || [ -z \"$H\" ] || [ \"$H\" = \"$E\" ]; then echo RATATOSK_READY; exec \"$B\" serve; fi; fi".into(),
+        "echo \"RATATOSK_NEED $(uname -s) $(uname -m)\"".into(),
         "IFS= read -r SIZE; IFS= read -r SUM".into(),
         // One temp file per attempt: parallel first connects must not share it.
         "T=\"$B.tmp.$$\"; M=$(umask); umask 077".into(),
         "mkdir -p \"$D\" || exit 90".into(),
         // Leftovers of attempts that died mid-upload (older than 10 minutes).
-        "find \"$D\" -maxdepth 1 -name \"strata.tmp.*\" -mmin +10 -exec rm -f {} + 2>/dev/null"
+        "find \"$D\" -maxdepth 1 -name \"ratatosk.tmp.*\" -mmin +10 -exec rm -f {} + 2>/dev/null"
             .into(),
+        LEGACY_CLEANUP.into(),
         "head -c \"$SIZE\" > \"$T\" || { rm -f \"$T\"; exit 90; }".into(),
         "h \"$T\"; if [ -z \"$H\" ]; then rm -f \"$T\"; exit 92; fi".into(),
         "if [ \"$H\" != \"$SUM\" ]; then rm -f \"$T\"; exit 91; fi".into(),
         "umask \"$M\"".into(),
-        "chmod 755 \"$T\" && mv -f \"$T\" \"$B\" && echo STRATA_READY && exec \"$B\" serve".into(),
+        "chmod 755 \"$T\" && mv -f \"$T\" \"$B\" && echo RATATOSK_READY && exec \"$B\" serve".into(),
     ]
     .join("; ");
     format!("sh -c '{script}'")
 }
+
+/// Part of an upload: removes `~/.strata/bin`, where the app kept its server binaries before it
+/// was renamed from Strata, but only when it holds nothing else: every entry is a real folder
+/// (not a link) containing a `strata` file and at most `strata.tmp.*` leftovers. Then
+/// `~/.strata` goes too if it ends up empty. Nothing else under `~/.strata` is touched.
+pub const LEGACY_CLEANUP: &str = concat!(
+    "O=\"$HOME/.strata/bin\"; if [ -d \"$O\" ] && [ ! -L \"$O\" ]; then K=1; ",
+    "for v in \"$O\"/* \"$O\"/.[!.]*; do [ -e \"$v\" ] || [ -L \"$v\" ] || continue; ",
+    "if [ -d \"$v\" ] && [ ! -L \"$v\" ] && [ -f \"$v/strata\" ]; then ",
+    "for f in \"$v\"/* \"$v\"/.[!.]*; do [ -e \"$f\" ] || [ -L \"$f\" ] || continue; ",
+    "case ${f##*/} in strata|strata.tmp.*) { [ -f \"$f\" ] && [ ! -L \"$f\" ]; } || K=0 ;; *) K=0 ;; esac; done; ",
+    "else K=0; fi; done; ",
+    "if [ \"$K\" = 1 ]; then rm -rf \"$O\"; rmdir \"$HOME/.strata\" 2>/dev/null; fi; fi"
+);
 
 /// Normalizes `uname -m` to our resource directory names. Only 64-bit userlands map:
 /// `armv8l` (and `armv7l`, `i686`, …) is a 32-bit userland where neither bundled
@@ -300,7 +315,7 @@ pub fn map_arch(uname_m: &str) -> Option<&'static str> {
     }
 }
 
-/// What a line printed before `STRATA_READY` means.
+/// What a line printed before `RATATOSK_READY` means.
 #[derive(Debug, PartialEq, Eq)]
 pub enum BootLine {
     Ready,
@@ -314,10 +329,10 @@ pub enum BootLine {
 
 pub fn parse_boot_line(line: &str) -> BootLine {
     let line = line.trim_end_matches(['\r', '\n']).trim();
-    if line == "STRATA_READY" {
+    if line == "RATATOSK_READY" {
         return BootLine::Ready;
     }
-    if let Some(rest) = line.strip_prefix("STRATA_NEED ") {
+    if let Some(rest) = line.strip_prefix("RATATOSK_NEED ") {
         let mut parts = rest.split_whitespace();
         let os = parts.next().unwrap_or("").to_string();
         let arch = parts.next().unwrap_or("").to_string();
@@ -331,7 +346,7 @@ pub fn find_server_binary(dirs: &[PathBuf], os: &str, arch: &str) -> Result<Path
     let unsupported = || {
         tr!(
             format!("이 서버({os} {arch})용 실행 파일이 없습니다. 지금은 Linux x86_64와 aarch64 서버만 지원합니다."),
-            format!("There's no server program for this machine ({os} {arch}). Strata supports Linux x86_64 and aarch64 servers for now.")
+            format!("There's no server program for this machine ({os} {arch}). Ratatosk supports Linux x86_64 and aarch64 servers for now.")
         )
     };
     if !os.eq_ignore_ascii_case("linux") {
@@ -341,7 +356,7 @@ pub fn find_server_binary(dirs: &[PathBuf], os: &str, arch: &str) -> Result<Path
         return Err(unsupported());
     };
     dirs.iter()
-        .map(|d| d.join(dir).join("strata"))
+        .map(|d| d.join(dir).join("ratatosk"))
         .find(|p| p.is_file())
         .ok_or_else(unsupported)
 }
@@ -354,7 +369,7 @@ pub fn bundled_checksums(dirs: &[PathBuf]) -> Vec<(&'static str, String)> {
         .filter_map(|arch| {
             let path = dirs
                 .iter()
-                .map(|d| d.join(arch).join("strata"))
+                .map(|d| d.join(arch).join("ratatosk"))
                 .find(|p| p.is_file())?;
             let bytes = std::fs::read(path).ok()?;
             let sum = Sha256::digest(&bytes);
@@ -525,8 +540,8 @@ pub fn diagnose(exit_code: Option<i32>, stderr: &str) -> Failure {
             )
             .into(),
             Some(126) | Some(127) => tr!(
-                "서버에서 strata를 실행하지 못했습니다. 홈 폴더에서 프로그램을 실행할 수 있는지 확인하세요.",
-                "Couldn't run strata on the server. Check that programs can run from your home folder."
+                "서버에서 ratatosk를 실행하지 못했습니다. 홈 폴더에서 프로그램을 실행할 수 있는지 확인하세요.",
+                "Couldn't run ratatosk on the server. Check that programs can run from your home folder."
             )
             .into(),
             _ => {
@@ -1136,7 +1151,7 @@ struct Pending {
 #[derive(Debug, Clone, Default)]
 pub struct SessionMeta {
     pub hello: Option<ServerMsg>,
-    pub repo: Option<strata_protocol::RepoInfo>,
+    pub repo: Option<ratatosk_protocol::RepoInfo>,
 }
 
 pub struct Session {
@@ -1344,7 +1359,7 @@ pub fn connect_with_id(
     let mut stdin = Some(stdin);
     let mut agentless: Option<crate::agentless::LoopInfo> = None;
 
-    // ── bootstrap: lines until STRATA_READY ──
+    // ── bootstrap: lines until RATATOSK_READY ──
     loop {
         let mut line = Vec::new();
         match (&mut reader)
@@ -1903,7 +1918,7 @@ impl Session {
         let _ = reap(&self.child, timeout);
     }
 
-    /// Closes ssh's stdin (EOF ends `strata serve`) unless a write is stuck
+    /// Closes ssh's stdin (EOF ends `ratatosk serve`) unless a write is stuck
     /// holding the writer; then the caller's kill-after-grace takes over.
     fn close_stdin(&self) {
         if let Ok(mut w) = self.writer.try_lock() {
@@ -1920,7 +1935,7 @@ impl Session {
     }
 }
 
-/// Resource candidates for `<arch>/strata`: `<resource_dir>/server`, then (for
+/// Resource candidates for `<arch>/ratatosk`: `<resource_dir>/server`, then (for
 /// `cargo run`/dev builds) the source tree's `resources/server`.
 pub fn default_server_dirs(resource_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut v = Vec::new();
@@ -1942,7 +1957,7 @@ pub fn default_server_dirs(resource_dir: Option<&Path>) -> Vec<PathBuf> {
 //
 // Everything mode-specific lives in `crate::agentless`; the session only
 // picks the remote command and, when the sh loop answered instead of
-// `strata serve`, reads and writes frames through the agentless engine.
+// `ratatosk serve`, reads and writes frames through the agentless engine.
 
 /// The remote command for the connect mode.
 fn remote_command(opts: &ConnectOptions) -> String {
@@ -2043,8 +2058,8 @@ mod tests {
         let inner = &cmd[7..cmd.len() - 1];
         assert!(!inner.contains('\''));
         assert!(!inner.contains('\n'));
-        assert!(inner.starts_with("V=1.2.3; D=\"$HOME/.strata/bin/$V\"; B=\"$D/strata\"; "));
-        assert!(inner.contains("echo \"STRATA_NEED $(uname -s) $(uname -m)\""));
+        assert!(inner.starts_with("V=1.2.3; D=\"$HOME/.ratatosk/bin/$V\"; B=\"$D/ratatosk\"; "));
+        assert!(inner.contains("echo \"RATATOSK_NEED $(uname -s) $(uname -m)\""));
         assert!(
             inner.contains("|| exit 90") && inner.contains("exit 91") && inner.contains("exit 92")
         );
@@ -2083,7 +2098,7 @@ mod tests {
         }
     }
     fn scratch_dir(tag: &str) -> Scratch {
-        let p = std::env::temp_dir().join(format!("strata-test-{tag}-{}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("ratatosk-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         Scratch(p)
@@ -2117,9 +2132,9 @@ mod tests {
     fn bootstrap_reuses_only_a_matching_binary() {
         use std::io::Write;
         let home = scratch_dir("boot-reuse");
-        let dir = home.path().join(".strata/bin/9.9.9");
+        let dir = home.path().join(".ratatosk/bin/9.9.9");
         std::fs::create_dir_all(&dir).unwrap();
-        let bin = dir.join("strata");
+        let bin = dir.join("ratatosk");
         let body = b"#!/bin/sh\necho served\n";
         std::fs::File::create(&bin)
             .unwrap()
@@ -2146,16 +2161,86 @@ mod tests {
                 .unwrap();
             String::from_utf8_lossy(&out.stdout).to_string()
         };
-        assert!(run(&[(arch, sum.clone())]).starts_with("STRATA_READY"));
-        assert!(run(&[(arch, "0".repeat(64))]).starts_with("STRATA_NEED"));
-        assert!(run(&[]).starts_with("STRATA_READY"));
+        assert!(run(&[(arch, sum.clone())]).starts_with("RATATOSK_READY"));
+        assert!(run(&[(arch, "0".repeat(64))]).starts_with("RATATOSK_NEED"));
+        assert!(run(&[]).starts_with("RATATOSK_READY"));
+    }
+
+    #[test]
+    fn upload_removes_the_old_strata_binaries_only() {
+        let cmd = bootstrap_command("1.2.3", &[]);
+        let upload = cmd.find("head -c").unwrap();
+        // Runs on upload, after the reuse check.
+        assert!(cmd.find(LEGACY_CLEANUP).is_some_and(|at| at < upload));
+        assert!(!LEGACY_CLEANUP.contains('\''));
+        assert!(crate::agentless::auto_bootstrap_command(&cmd)
+            .unwrap()
+            .contains(LEGACY_CLEANUP));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn legacy_cleanup_in_sh() {
+        let run = |name: &str, setup: &[&str]| -> Scratch {
+            let home = scratch_dir(name);
+            for p in setup {
+                let path = home.path().join(p);
+                if p.ends_with('/') {
+                    std::fs::create_dir_all(&path).unwrap();
+                } else {
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(&path, b"x").unwrap();
+                }
+            }
+            // The exit status is not checked: an `rmdir` that finds ~/.strata in use fails quietly.
+            Command::new("sh")
+                .arg("-c")
+                .arg(LEGACY_CLEANUP)
+                .env("HOME", home.path())
+                .status()
+                .unwrap();
+            home
+        };
+        // Only old version folders: all of it goes, and the empty ~/.strata too.
+        let h = run(
+            "legacy-only",
+            &[
+                ".strata/bin/0.1.0/strata",
+                ".strata/bin/0.2.0/strata",
+                ".strata/bin/0.2.0/strata.tmp.9",
+            ],
+        );
+        assert!(!h.path().join(".strata").exists());
+        // Something else under ~/.strata stays.
+        let h = run(
+            "legacy-other",
+            &[".strata/bin/0.1.0/strata", ".strata/tmp.5/"],
+        );
+        assert!(!h.path().join(".strata/bin").exists());
+        assert!(h.path().join(".strata/tmp.5").is_dir());
+        // Anything unexpected inside bin keeps all of it.
+        for (name, extra) in [
+            ("legacy-file", ".strata/bin/0.1.0/notes"),
+            ("legacy-top", ".strata/bin/README"),
+            ("legacy-dir", ".strata/bin/x/"),
+        ] {
+            let h = run(name, &[".strata/bin/0.1.0/strata", extra]);
+            assert!(
+                h.path().join(".strata/bin/0.1.0/strata").is_file(),
+                "{name}"
+            );
+            assert!(
+                h.path().join(extra.trim_end_matches('/')).exists(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
     fn bundled_checksums_hash_each_arch() {
         let d = scratch_dir("checksums");
         std::fs::create_dir_all(d.path().join("x86_64")).unwrap();
-        std::fs::write(d.path().join("x86_64/strata"), b"abc").unwrap();
+        std::fs::write(d.path().join("x86_64/ratatosk"), b"abc").unwrap();
         let sums = bundled_checksums(&[d.path().to_path_buf()]);
         assert_eq!(
             sums,
@@ -2168,24 +2253,24 @@ mod tests {
 
     #[test]
     fn boot_lines() {
-        assert_eq!(parse_boot_line("STRATA_READY\n"), BootLine::Ready);
-        assert_eq!(parse_boot_line("STRATA_READY\r\n"), BootLine::Ready);
+        assert_eq!(parse_boot_line("RATATOSK_READY\n"), BootLine::Ready);
+        assert_eq!(parse_boot_line("RATATOSK_READY\r\n"), BootLine::Ready);
         assert_eq!(
-            parse_boot_line("STRATA_NEED Linux x86_64\n"),
+            parse_boot_line("RATATOSK_NEED Linux x86_64\n"),
             BootLine::Need {
                 os: "Linux".into(),
                 arch: "x86_64".into()
             }
         );
         assert_eq!(
-            parse_boot_line("STRATA_NEED Linux\n"),
+            parse_boot_line("RATATOSK_NEED Linux\n"),
             BootLine::Need {
                 os: "Linux".into(),
                 arch: "".into()
             }
         );
         assert_eq!(parse_boot_line("Welcome to the server\n"), BootLine::Other);
-        assert_eq!(parse_boot_line("echo STRATA_READY"), BootLine::Other);
+        assert_eq!(parse_boot_line("echo RATATOSK_READY"), BootLine::Other);
     }
 
     #[test]
@@ -2204,13 +2289,13 @@ mod tests {
 
     #[test]
     fn server_binary_lookup() {
-        let dir = std::env::temp_dir().join(format!("strata-res-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ratatosk-res-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("x86_64")).unwrap();
-        std::fs::write(dir.join("x86_64").join("strata"), b"bin").unwrap();
+        std::fs::write(dir.join("x86_64").join("ratatosk"), b"bin").unwrap();
         let dirs = vec![PathBuf::from("/nonexistent"), dir.clone()];
         assert_eq!(
             find_server_binary(&dirs, "Linux", "amd64").unwrap(),
-            dir.join("x86_64").join("strata")
+            dir.join("x86_64").join("ratatosk")
         );
         let head = |os, arch| find_server_binary(&dirs, os, arch).unwrap_err();
         assert!(
@@ -2228,10 +2313,10 @@ mod tests {
 
     #[test]
     fn server_binary_picks_aarch64_when_bundled() {
-        let dir = std::env::temp_dir().join(format!("strata-res-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ratatosk-res-{}", uuid::Uuid::new_v4()));
         for arch in ["x86_64", "aarch64"] {
             std::fs::create_dir_all(dir.join(arch)).unwrap();
-            std::fs::write(dir.join(arch).join("strata"), arch.as_bytes()).unwrap();
+            std::fs::write(dir.join(arch).join("ratatosk"), arch.as_bytes()).unwrap();
         }
         let dirs = vec![dir.clone()];
         for (uname, want) in [
@@ -2241,7 +2326,7 @@ mod tests {
         ] {
             assert_eq!(
                 find_server_binary(&dirs, "Linux", uname).unwrap(),
-                dir.join(want).join("strata")
+                dir.join(want).join("ratatosk")
             );
         }
         assert!(find_server_binary(&dirs, "Linux", "armv8l").is_err());
@@ -2256,10 +2341,10 @@ mod tests {
             .join("server");
         let dirs = vec![res.clone()];
         for (uname, want) in [("x86_64", "x86_64"), ("aarch64", "aarch64")] {
-            if res.join(want).join("strata").is_file() {
+            if res.join(want).join("ratatosk").is_file() {
                 assert_eq!(
                     find_server_binary(&dirs, "Linux", uname).unwrap(),
-                    res.join(want).join("strata")
+                    res.join(want).join("ratatosk")
                 );
             }
         }
@@ -2340,8 +2425,8 @@ mod tests {
         );
         starts(
             Some(127),
-            "sh: 1: /home/x/.strata/bin/0.1.0/strata: not found",
-            "서버에서 strata를 실행하지 못했습니다.",
+            "sh: 1: /home/x/.ratatosk/bin/0.1.0/ratatosk: not found",
+            "서버에서 ratatosk를 실행하지 못했습니다.",
         );
         starts(None, "", "서버에 연결하지 못했습니다. 주소와 계정을");
         // Noise is dropped from the details; details follow a blank line.
@@ -2387,8 +2472,8 @@ mod tests {
             format!("{lost}\n\nsomething odd")
         );
         assert!(
-            describe_drop(Some(127), "sh: 1: exec: /x/strata: not found", true)
-                .starts_with("서버에서 strata를 실행하지 못했습니다.")
+            describe_drop(Some(127), "sh: 1: exec: /x/ratatosk: not found", true)
+                .starts_with("서버에서 ratatosk를 실행하지 못했습니다.")
         );
         assert_eq!(describe_drop(Some(139), "", true), not_started);
         assert_eq!(

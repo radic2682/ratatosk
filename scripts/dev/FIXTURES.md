@@ -14,8 +14,8 @@ commit ids stay the same across runs (signed commits excepted). All config it se
 repo-local; dev's `~/.gitconfig` is never touched. The only files it writes outside the fixtures
 folder are throwaway signing keys for `dev`, made once and reused:
 
-- a GPG key `strata test key <dev@example.invalid>` in `~/.gnupg` (ed25519, no passphrase)
-- `~/.ssh/strata_test_signing_ed25519{,.pub}` (comment `strata test key`, no passphrase)
+- a GPG key `ratatosk test key <dev@example.invalid>` in `~/.gnupg` (ed25519, no passphrase)
+- `~/.ssh/ratatosk_test_signing_ed25519{,.pub}` (comment `ratatosk test key`, no passphrase)
 
 Needs `git`, `git-lfs`, `gpg`, `ssh-keygen` and `python3` (all already on the test server).
 `/home/dev/fixtures/README.txt` lists the fixtures on the server itself.
@@ -23,8 +23,8 @@ Needs `git`, `git-lfs`, `gpg`, `ssh-keygen` and `python3` (all already on the te
 Check a fixture over ssh with the driver (no install needed, it runs the freshly built binary):
 
 ```sh
-cargo run -p strata-server --example drive -- \
-  --exec "ssh -p 2222 dev@localhost /mnt/c/<repo>/app/src-tauri/resources/server/x86_64/strata serve" \
+cargo run -p ratatosk-server --example drive -- \
+  --exec "ssh -p 2222 dev@localhost /mnt/c/<repo>/app/src-tauri/resources/server/x86_64/ratatosk serve" \
   open:/home/dev/fixtures/signed log:0:10 detail@1 worktrees flow
 ```
 
@@ -77,7 +77,7 @@ Configured the way the git-flow tool does it (`gitflow.*`, so `FlowConfig` answe
 `source: "gitflow"`): `main` with tags `1.0.0` and `1.1.0`, `develop`, and work in progress on
 `feature/login` (checked out, two commits), `feature/search`, `release/1.2.0` and `hotfix/1.1.1`.
 Test: the flow panel, finishing a feature, a release (merge to main and develop, tag) and a
-hotfix. Strata's own `strata.flow.*` path: run `FlowInit` here and check it wins over `gitflow.*`.
+hotfix. Ratatosk's own `ratatosk.flow.*` path: run `FlowInit` here and check it wins over `gitflow.*`.
 
 ### `signed/`
 
@@ -87,13 +87,13 @@ Six commits, newest first (`%G?` in brackets):
 2. signed with an SSH key not in the allowed signers file (`U` → `untrusted`)
 3. signed with a GPG key dev's keyring does not have (`E` → `unknownKey`; the key was thrown away)
 4. signed with the SSH test key (`G` → `good`, signer `author@example.invalid`)
-5. signed with the GPG test key (`G` → `good`, signer `strata test key`)
+5. signed with the GPG test key (`G` → `good`, signer `ratatosk test key`)
 6. unsigned (`N`)
 
 The repo sets `gpg.ssh.allowedSignersFile` to `.git/allowed_signers`. Test: the signature
-badge and detail in the commit view. To sign new commits from Strata, set
+badge and detail in the commit view. To sign new commits from Ratatosk, set
 `user.signingkey` (the GPG fingerprint from `README.txt`, or
-`~/.ssh/strata_test_signing_ed25519.pub` with `gpg.format=ssh`) in this repo's config.
+`~/.ssh/ratatosk_test_signing_ed25519.pub` with `gpg.format=ssh`) in this repo's config.
 
 ### `rebase-merges/`
 
@@ -151,8 +151,8 @@ reachable from outside this PC.
 - **Linux client tests:** WSL root's key (`/root/.ssh/id_ed25519`) is authorized for
   `dev`, so the Linux build can connect to `dev@localhost:2222` from inside WSL.
 - **Local Forgejo:** Forgejo 17.0.1 at `http://localhost:3000` (runs as user
-  `forgejo`, SQLite, no SSH, LFS on). Start it with `strata-forgejo-start` (as
+  `forgejo`, SQLite, no SSH, LFS on). Start it with `ratatosk-forgejo-start` (as
   root in WSL) after a WSL restart. Admin `tester`; password and an API token are
-  in `/root/strata-forgejo.txt` inside WSL. Repo `tester/shop` mirrors
+  in `/root/ratatosk-forgejo.txt` inside WSL. Repo `tester/shop` mirrors
   `/home/dev/repos/shop` (remote `forge`) and has an open demo pull request from
   `pr-demo`.

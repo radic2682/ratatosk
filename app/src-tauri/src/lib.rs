@@ -1,4 +1,4 @@
-//! Strata desktop backend: ssh sessions, askpass relay and the Tauri bridge.
+//! Ratatosk desktop backend: ssh sessions, askpass relay and the Tauri bridge.
 //!
 //! Bridge contract: see "Bridge" in docs/spec.md.
 
@@ -10,6 +10,7 @@ pub mod askpass;
 pub mod diagnostics;
 pub mod forge;
 pub mod hosts;
+pub mod legacy;
 pub mod locale;
 pub mod platform;
 pub mod session;
@@ -20,30 +21,30 @@ pub mod workspace;
 
 use askpass::Askpass;
 use hosts::HostEntry;
+use ratatosk_protocol::{ErrorCode, Event, Request, Response, RpcError, ServerMsg};
 use serde::Serialize;
 use session::{Attempt, ConnState, ConnectOptions, ConnectionEvent, Session, SessionSink};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use strata_protocol::{ErrorCode, Event, Request, Response, RpcError, ServerMsg};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-pub const EV_REPO: &str = "strata://repo-event";
-pub const EV_PROGRESS: &str = "strata://progress";
-pub const EV_PROMPT: &str = "strata://prompt";
-pub const EV_PROMPT_CLOSED: &str = "strata://prompt-closed";
-pub const EV_CONNECTION: &str = "strata://connection";
+pub const EV_REPO: &str = "ratatosk://repo-event";
+pub const EV_PROGRESS: &str = "ratatosk://progress";
+pub const EV_PROMPT: &str = "ratatosk://prompt";
+pub const EV_PROMPT_CLOSED: &str = "ratatosk://prompt-closed";
+pub const EV_CONNECTION: &str = "ratatosk://connection";
 
 /// Log file name (in the app log dir) without extension.
-pub const LOG_FILE: &str = "strata";
+pub const LOG_FILE: &str = "ratatosk";
 
 type SessionMap = Mutex<HashMap<String, Arc<Session>>>;
 
 /// Knobs for embedding the backend (tests use them to point at a fake server).
 #[derive(Debug, Clone, Default)]
 pub struct BackendOptions {
-    /// Searched before the bundled resources for `<arch>/strata`.
+    /// Searched before the bundled resources for `<arch>/ratatosk`.
     pub extra_server_dirs: Vec<PathBuf>,
     /// Overrides the server version directory (default: app version).
     pub server_version: Option<String>,
@@ -404,7 +405,7 @@ async fn check_update<R: Runtime>(
     update::check(&app).await
 }
 
-/// Downloads (progress on `strata://update-progress`), installs, closes all
+/// Downloads (progress on `ratatosk://update-progress`), installs, closes all
 /// sessions and relaunches. Resolves without restarting when there is nothing to install.
 #[tauri::command]
 async fn install_update<R: Runtime>(
@@ -496,7 +497,7 @@ pub fn is_app_url(url: &tauri::Url) -> bool {
 }
 
 fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("strata-navigation-guard")
+    tauri::plugin::Builder::new("ratatosk-navigation-guard")
         .on_navigation(|_webview, url| {
             let ok = is_app_url(url);
             if !ok {
@@ -510,7 +511,7 @@ fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         })
         .on_page_load(|webview, payload| {
             // A (re)loaded page knows no session ids, so sessions and connect attempts
-            // from the previous page would live on (and keep `strata serve` running on
+            // from the previous page would live on (and keep `ratatosk serve` running on
             // the server) until the app quits. Close them when the main page starts loading.
             if payload.event() == tauri::webview::PageLoadEvent::Started
                 && webview.label() == "main"
@@ -695,6 +696,25 @@ fn disable_browser_accelerators<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     }
 }
 
+/// Copies Strata's settings into Ratatosk's folders on the first start (see `legacy`).
+fn legacy_settings_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("ratatosk-legacy-settings")
+        .setup(|app, _api| {
+            let path = app.path();
+            if let (Ok(config), Ok(local)) = (path.app_config_dir(), path.app_local_data_dir()) {
+                match legacy::migrate(&config, &local, &app.config().identifier) {
+                    Ok(legacy::Outcome::Copied(n)) => {
+                        log::info!("copied {n} settings files from Strata")
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("could not copy settings from Strata: {e}"),
+                }
+            }
+            Ok(())
+        })
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
@@ -724,7 +744,7 @@ pub fn run() {
                 .targets(log_targets)
                 .level(log::LevelFilter::Info)
                 .level_for(
-                    "strata_app_lib",
+                    "ratatosk_app_lib",
                     if cfg!(debug_assertions) {
                         log::LevelFilter::Debug
                     } else {
@@ -736,6 +756,9 @@ pub fn run() {
                 .timezone_strategy(TimezoneStrategy::UseLocal)
                 .build(),
         )
+        // Before anything reads the config folder (window state) or the webview starts: carry
+        // settings over from the app's former name once (see legacy.rs).
+        .plugin(legacy_settings_plugin())
         // Registered before the window exists so its saved size/position apply at creation.
         // Close is not intercepted, so the plugin saves on CloseRequested by itself.
         .plugin(
@@ -752,9 +775,9 @@ pub fn run() {
         .manage(WindowStatePlugin)
         .setup(|app| {
             log::info!(
-                "Strata {} starting (protocol {})",
+                "Ratatosk {} starting (protocol {})",
                 env!("CARGO_PKG_VERSION"),
-                strata_protocol::PROTOCOL_VERSION
+                ratatosk_protocol::PROTOCOL_VERSION
             );
             // The main window is declared with `create: false` and built here,
             // so it can refuse popups (window.open, target=_blank).

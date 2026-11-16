@@ -53,8 +53,8 @@ export function serverUrl(kind: ForgeKind, input: string): string | null {
 export function tokenPageUrl(kind: ForgeKind, input: string): string | null {
   const base = serverUrl(kind, input);
   if (!base) return null;
-  if (kind === "github") return `${base.replace("://api.github.com", "://github.com")}/settings/tokens/new?description=Strata&scopes=repo`;
-  if (kind === "gitlab") return `${base}/-/user_settings/personal_access_tokens?name=Strata&scopes=api`;
+  if (kind === "github") return `${base.replace("://api.github.com", "://github.com")}/settings/tokens/new?description=Ratatosk&scopes=repo`;
+  if (kind === "gitlab") return `${base}/-/user_settings/personal_access_tokens?name=Ratatosk&scopes=api`;
   return `${base}/user/settings/applications`;
 }
 
@@ -111,7 +111,7 @@ export function errorLine(e: ForgeError): string {
 }
 
 // Repositories seen per account, for 설정 → 계정 ("covers"). Local only: names, no URLs.
-const SEEN_KEY = "strata.forge.seen";
+const SEEN_KEY = "ratatosk.forge.seen";
 export function rememberRepo(accountId: string, repo: string) {
   const all = readJson<Record<string, string[]>>(SEEN_KEY, {});
   const list = all[accountId] ?? [];

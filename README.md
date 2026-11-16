@@ -1,13 +1,15 @@
 <p align="center">
-  <img src="design/logo/strata-icon-a-layers.png" width="96" alt="Strata logo">
+  <img src="design/logo/ratatosk-icon-a-layers.png" width="96" alt="Ratatosk logo">
 </p>
 
-<h1 align="center">Strata</h1>
+<h1 align="center">Ratatosk</h1>
 
 <p align="center">
   A desktop Git client for repositories that live on SSH servers.<br>
   One small binary on the server. No ports, no forwarding, no Node, no outbound traffic.
 </p>
+
+<p align="center"><sub>Formerly Strata.</sub></p>
 
 <p align="center">
   <img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2563eb">
@@ -19,7 +21,7 @@
 <p align="center"><a href="README.ko.md">한국어</a></p>
 
 <p align="center">
-  <img src="design/screens/main-light.png" width="900" alt="Strata showing a repository on a remote server: branches on the left, the commit graph in the middle, working changes and the commit box on the right">
+  <img src="design/screens/main-light.png" width="900" alt="Ratatosk showing a repository on a remote server: branches on the left, the commit graph in the middle, working changes and the commit box on the right">
 </p>
 <p align="center">
   <img src="design/screens/main-photos-dark.png" width="900" alt="The same window in the dark theme, with profile photos turned on">
@@ -27,49 +29,49 @@
 
 > **Status:** alpha. Browsing, staging, committing and syncing work, but screens and behavior may still change between versions.
 
-## Why Strata
+## Why Ratatosk
 
 Your code lives on a build server, a lab machine or a cloud VM. Terminal git works there, but reading history and staging hunks is slow work. Desktop Git clients want the repository on your own disk, and remote editors install a large server and open forwarded ports.
 
 - **Fast on huge repositories.** History and the graph are read on the server, next to the data, and only the rows you look at travel over SSH. The graph lane layout is computed on the server too.
-- **Live.** The server watches the working tree. Edit a file over SSH, in a terminal or from a build script, and Strata updates the changes list and the graph on its own.
+- **Live.** The server watches the working tree. Edit a file over SSH, in a terminal or from a build script, and Ratatosk updates the changes list and the graph on its own.
 - **A real graph.** Branches, merges and tags drawn as lanes with ref chips, not a list of commits.
-- **Built for closed networks.** Strata uploads one static binary to your home folder on the server. It talks to the app over the SSH connection you already have. It opens no ports, needs no port forwarding, needs no Node or Python on the server, and makes no network connections of its own.
+- **Built for closed networks.** Ratatosk uploads one static binary to your home folder on the server. It talks to the app over the SSH connection you already have. It opens no ports, needs no port forwarding, needs no Node or Python on the server, and makes no network connections of its own.
 
 ## How it works
 
 ```
  Your PC (Windows)                                   SSH server (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
-| Strata app        | ---> | ssh.exe   | ==SSH==>  | sh (bootstrap, first time only)|
-| (Tauri + React)   | <--- | (OpenSSH) |           |   -> strata serve              |
+| Ratatosk app        | ---> | ssh.exe   | ==SSH==>  | sh (bootstrap, first time only)|
+| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve              |
 +-------------------+      +-----------+           |        reads the repo (gix)    |
     stdin/stdout of ssh carries length-prefixed     |        runs git for writes     |
     JSON frames                                     |        watches files (inotify) |
                                                     +--------------------------------+
 ```
 
-1. Strata starts the Windows OpenSSH client (`ssh.exe`) with your normal configuration, so `~/.ssh/config`, `ProxyJump`, keys and the agent work exactly as in a terminal. Password, OTP, passphrase and host-key prompts appear as dialogs in the app.
-2. Over that one connection it runs a short shell script. If `~/.strata/bin/<version>/strata` already exists and is executable, the script runs it. If not, the app sends the binary bundled with this version over the same connection, the script checks its SHA-256, makes it executable and moves it into place.
-3. `strata serve` then speaks Strata's protocol over the connection's stdin and stdout. It exits when the connection closes.
+1. Ratatosk starts the Windows OpenSSH client (`ssh.exe`) with your normal configuration, so `~/.ssh/config`, `ProxyJump`, keys and the agent work exactly as in a terminal. Password, OTP, passphrase and host-key prompts appear as dialogs in the app.
+2. Over that one connection it runs a short shell script. If `~/.ratatosk/bin/<version>/ratatosk` already exists and is executable, the script runs it. If not, the app sends the binary bundled with this version over the same connection, the script checks its SHA-256, makes it executable and moves it into place.
+3. `ratatosk serve` then speaks Ratatosk's protocol over the connection's stdin and stdout. It exits when the connection closes.
 
-**What is put on the server:** one file, `~/.strata/bin/<version>/strata`, in your own home folder. Nothing runs as root, nothing is installed system-wide, and nothing keeps running after you disconnect. A new Strata version adds a new version folder.
+**What is put on the server:** one file, `~/.ratatosk/bin/<version>/ratatosk`, in your own home folder. Nothing runs as root, nothing is installed system-wide, and nothing keeps running after you disconnect. A new Ratatosk version adds a new version folder.
 
 **Removing it:** delete the folder.
 
 ```sh
-rm -rf ~/.strata
+rm -rf ~/.ratatosk
 ```
 
-**Pre-installing (for administrators):** if users may not upload programs, place the binary for them ahead of time. Each release publishes `strata-<version>-x86_64-unknown-linux-musl` and `strata-<version>-aarch64-unknown-linux-musl` (pick the one matching `uname -m`), each with a `.sha256` file, next to the installers. Check the hash, then install it into each user's home folder:
+**Pre-installing (for administrators):** if users may not upload programs, place the binary for them ahead of time. Each release publishes `ratatosk-<version>-x86_64-unknown-linux-musl` and `ratatosk-<version>-aarch64-unknown-linux-musl` (pick the one matching `uname -m`), each with a `.sha256` file, next to the installers. Check the hash, then install it into each user's home folder:
 
 ```sh
 # x86_64 server; on ARM64 (uname -m: aarch64) use the aarch64-unknown-linux-musl files
-sha256sum -c strata-0.1.0-x86_64-unknown-linux-musl.sha256
-install -D -m 755 strata-0.1.0-x86_64-unknown-linux-musl ~/.strata/bin/0.1.0/strata
+sha256sum -c ratatosk-0.1.0-x86_64-unknown-linux-musl.sha256
+install -D -m 755 ratatosk-0.1.0-x86_64-unknown-linux-musl ~/.ratatosk/bin/0.1.0/ratatosk
 ```
 
-When the file is already there, Strata uses it and uploads nothing. See the [FAQ](docs/FAQ.md) for more.
+When the file is already there, Ratatosk uses it and uploads nothing. See the [FAQ](docs/FAQ.md) for more.
 
 ## Features
 
@@ -85,11 +87,11 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 - **Pull requests (opt-in):** connect a GitHub (or GitHub Enterprise), GitLab (or self-managed GitLab) or Gitea/Forgejo account in Settings, Accounts to list open pull or merge requests with their CI state, read one, check it out as a local branch, create one from a branch or right after Push, and see open issues. Nothing goes over the network until you connect an account; tokens stay in the system credential store.
 - **Launchpad:** one view across all connected accounts and open tabs: pull requests waiting for your review, your own open pull requests with CI and review state, issues assigned to you, and each open repository's branch, ahead/behind counts and uncommitted files. Filter, refresh, open a pull request or jump to the repository's tab.
 - **Workspaces:** save your open repositories as a named set, open them all at once (each reconnects when you click it), and share the set with your team as a JSON file that holds only server names and paths.
-- **Early conflict warning:** after each Fetch, Strata compares the files you changed with your teammates' remote branches that are not merged into yours (the 30 most recently updated) and shows a chip in the toolbar, a list of file, branch and author, and a tag on each file in the changes list.
+- **Early conflict warning:** after each Fetch, Ratatosk compares the files you changed with your teammates' remote branches that are not merged into yours (the 30 most recently updated) and shows a chip in the toolbar, a list of file, branch and author, and a tag on each file in the changes list.
 - **AI commit messages (opt-in):** "Write message" drafts a commit message from the staged changes in your repository's style, with Anthropic or any OpenAI-compatible server, including local ones such as Ollama, LM Studio or vLLM. Nothing is sent until you pick a provider in Settings, AI, press the button and confirm once what goes where; keys stay in the system credential store.
 - **Everywhere:** right-click menus, a command palette (`Ctrl+P`), keyboard shortcuts, "Open in VS Code" over Remote-SSH, copy the ssh command for a repository.
-- **First run:** a short tour of the screen, and a built-in example repository you can explore without a server (nothing goes over the network). Strata offers to reopen last session's tabs; each reconnects when you click it.
-- **Live updates:** changes made on the server outside Strata show up on their own, with a short notice of what changed.
+- **First run:** a short tour of the screen, and a built-in example repository you can explore without a server (nothing goes over the network). Ratatosk offers to reopen last session's tabs; each reconnects when you click it.
+- **Live updates:** changes made on the server outside Ratatosk show up on their own, with a short notice of what changed.
 - **Korean and English, light and dark:** the interface follows the system language and theme, or the ones you choose in Settings (`Ctrl+,`).
 
 <p align="center">
@@ -120,7 +122,7 @@ When the file is already there, Strata uses it and uploads nothing. See the [FAQ
 | `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+,` | Open settings |
 | `` Ctrl+` `` | Show or hide the terminal |
-| `Ctrl+Z` | Undo the last operation made in Strata (not inside text fields) |
+| `Ctrl+Z` | Undo the last operation made in Ratatosk (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |
 | `Ctrl+T` | New tab |
@@ -146,22 +148,22 @@ macOS and Linux desktops, 32-bit ARM and non-Linux servers are not supported yet
 
 ## Install
 
-Installers are published on the [Releases](https://github.com/radic2682/strata/releases) page.
+Installers are published on the [Releases](https://github.com/radic2682/ratatosk/releases) page.
 
-- `Strata_<version>_x64-setup.exe`: the Windows installer. Installs for the current user (no administrator rights), by default into `%LOCALAPPDATA%\Strata`. The setup window has one **Install** button, a **Change location** link and a language menu (Korean or English, following Windows at first). Strata starts in the language you picked there until you choose another one in Settings. It adds a Start menu entry, no Desktop shortcut.
+- `Ratatosk_<version>_x64-setup.exe`: the Windows installer. Installs for the current user (no administrator rights), by default into `%LOCALAPPDATA%\Ratatosk`. The setup window has one **Install** button, a **Change location** link and a language menu (Korean or English, following Windows at first). Ratatosk starts in the language you picked there until you choose another one in Settings. It adds a Start menu entry, no Desktop shortcut.
   - Updates from inside the app run the same setup and keep your settings.
-  - Uninstall from Windows Settings > Apps > Installed apps. Your settings and history (`%APPDATA%\dev.strata.app`, `%LOCALAPPDATA%\dev.strata.app`) stay; delete those folders yourself if you want them gone.
-  - Scripted installs: `Strata_<version>_x64-setup.exe /S` installs without a window (`/D=<folder>` last to pick the folder). `"%LOCALAPPDATA%\Strata\uninstall.exe" /S` uninstalls without a window.
-- `strata-<version>-x86_64-unknown-linux-musl`, `strata-<version>-aarch64-unknown-linux-musl` and their `.sha256` files: the server binaries, for administrators who pre-install them. The app already contains both.
-- The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC" on the first run. Click **More info**, then **Run anyway**. Updates are still checked against Strata's own signature before they install. See the [FAQ](docs/FAQ.md#windows-says-windows-protected-your-pc) and [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
+  - Uninstall from Windows Settings > Apps > Installed apps. Your settings and history (`%APPDATA%\dev.ratatosk.app`, `%LOCALAPPDATA%\dev.ratatosk.app`) stay; delete those folders yourself if you want them gone.
+  - Scripted installs: `Ratatosk_<version>_x64-setup.exe /S` installs without a window (`/D=<folder>` last to pick the folder). `"%LOCALAPPDATA%\Ratatosk\uninstall.exe" /S` uninstalls without a window.
+- `ratatosk-<version>-x86_64-unknown-linux-musl`, `ratatosk-<version>-aarch64-unknown-linux-musl` and their `.sha256` files: the server binaries, for administrators who pre-install them. The app already contains both.
+- The installer is not code-signed yet, so Windows SmartScreen may say "Windows protected your PC" on the first run. Click **More info**, then **Run anyway**. Updates are still checked against Ratatosk's own signature before they install. See the [FAQ](docs/FAQ.md#windows-says-windows-protected-your-pc) and [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md).
 
 ## Build from source
 
 You need Node.js 22 or newer, the Rust stable toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) (on Windows: Microsoft C++ Build Tools and WebView2). Building the Linux server binary needs WSL or a Linux machine with the `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` targets. [CONTRIBUTING.md](CONTRIBUTING.md) has the details and a local SSH test server recipe.
 
 ```bash
-git clone https://github.com/radic2682/strata.git
-cd strata/app
+git clone https://github.com/radic2682/ratatosk.git
+cd ratatosk/app
 npm ci
 npm run tauri dev
 ```
@@ -174,7 +176,7 @@ npm run tauri dev
 | `cd app && npm run build` | Type-check and build the frontend |
 | `cargo test --workspace` | Rust tests (protocol, server, app backend) |
 | `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings` | Formatting and lints |
-| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | Build the static Linux server binaries (musl, in WSL) into `app/src-tauri/resources/server/<arch>/strata` (default: both) |
+| `scripts/build-server.sh [--arch x86_64|aarch64|all]` | Build the static Linux server binaries (musl, in WSL) into `app/src-tauri/resources/server/<arch>/ratatosk` (default: both) |
 | `node --test scripts/` | Tests for the release scripts |
 | `node scripts/release-scan.mjs` | Check tracked files for personal paths, emails and denylisted words |
 | `node scripts/bump-version.mjs --check` | Show every place that carries the version; fail if they disagree |
@@ -186,14 +188,14 @@ npm run tauri dev
 Releases are built on a Windows PC and uploaded with the GitHub CLI. The release workflow in GitHub Actions runs only when started by hand.
 
 1. `node scripts/bump-version.mjs <version>` sets the version in every package file, `Cargo.lock` and the README badges, and creates `docs/releases/v<version>.md`. Fill in the notes (English only), commit, then tag and push the tag yourself: `git tag v<version>` and `git push origin v<version>`. The release script never creates or pushes tags.
-2. Provide the signing secrets in the environment or in an env file outside the repository (default `C:\Workspace\.strata-release\release.env`, or the path in `STRATA_RELEASE_ENV`), one `KEY=VALUE` per line: `TAURI_SIGNING_PRIVATE_KEY` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (may be empty) and `STRATA_UPDATER_PUBLIC_KEY`. Values already in the environment win. Secrets are never printed.
+2. Provide the signing secrets in the environment or in an env file outside the repository (default `C:\Workspace\.ratatosk-release\release.env`, or the path in `RATATOSK_RELEASE_ENV`), one `KEY=VALUE` per line: `TAURI_SIGNING_PRIVATE_KEY` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (may be empty) and `RATATOSK_UPDATER_PUBLIC_KEY`. Values already in the environment win. Secrets are never printed. Setups from before the rename keep working: when the new names are missing, `C:\Workspace\.strata-release\release.env`, `STRATA_RELEASE_ENV` and `STRATA_UPDATER_PUBLIC_KEY` are read. The GitHub Actions workflow still takes the public key from the repository secret `STRATA_UPDATER_PUBLIC_KEY`.
 3. `node scripts/release-local.mjs` (a dry run) prints the plan and what is missing.
 4. `node scripts/release-local.mjs --build` runs the tests, lints and release scan, builds both server binaries (`scripts/build-server.sh`, or `--server-bin <arch>=<file>`), checks the release configuration, builds the installers with the updater configuration and collects everything into `dist-release/v<version>/` with `latest.json`.
 5. `node scripts/release-local.mjs --build --publish` also creates the GitHub release with `gh release create --verify-tag`, using `docs/releases/v<version>.md` as the notes. Add `--draft` to review it first, or `--clobber` to replace the files of an existing release.
 
 ## Security and privacy
 
-Strata has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. Profile photos from Gravatar are off by default. Pull request integration is off until you connect an account, and its tokens are kept only in the system credential store. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
+Ratatosk has no account, no telemetry and no servers of its own. It uses your SSH client and your SSH configuration, never stores passwords or OTP codes, checks the uploaded server binary's hash before installing it, and the server part opens no ports and makes no network connections itself. Release updates are signed. Profile photos from Gravatar are off by default. Pull request integration is off until you connect an account, and its tokens are kept only in the system credential store. The full list of promises and how to report a vulnerability are in [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

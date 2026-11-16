@@ -61,7 +61,7 @@ function log(...a) {
 
 // ───────────── prerequisites ─────────────
 
-const env = { started: new Date().toISOString(), target: remote.TARGET, cdpPort: process.env.STRATA_CDP_PORT ?? "9223" };
+const env = { started: new Date().toISOString(), target: remote.TARGET, cdpPort: process.env.RATATOSK_CDP_PORT ?? "9223" };
 try {
   env.serverGit = remote.sh("git --version");
 } catch (e) {
@@ -85,14 +85,14 @@ if (!flag("no-reset") && chosen.some((s) => s.needs?.includes("fixtures"))) {
 remote.sandbox("reset", "");
 // A clean page: no tabs, prompts or dialogs left from manual use.
 await ui.reload();
-await ui.eval(`localStorage.setItem("strata.tour", JSON.stringify({ seen: [], dismissed: true }))`);
+await ui.eval(`localStorage.setItem("ratatosk.tour", JSON.stringify({ seen: [], dismissed: true }))`);
 
 // ───────────── run ─────────────
 
 const results = [];
 for (const s of chosen) {
   const r = { id: s.id, area: s.area, title: s.title, file: s.file, status: "pass", ms: 0, checks: [], notes: [], timings: {} };
-  const missing = (s.needs ?? []).filter((n) => (n === "forge" && !env.forge) || (n === "otp" && process.env.STRATA_E2E_NO_OTP));
+  const missing = (s.needs ?? []).filter((n) => (n === "forge" && !env.forge) || (n === "otp" && process.env.RATATOSK_E2E_NO_OTP));
   if (missing.length) {
     r.status = "skip";
     r.notes.push(`needs ${missing.join(", ")} (not available)`);

@@ -56,7 +56,7 @@ play() {
   g -C "$d" config user.email "author@example.invalid"
   g -C "$d" config commit.gpgsign false
   g -C "$d" config pull.rebase false
-  put "$d/README.md" $'# play\n\nA sandbox for the Strata real-app suite.\n'
+  put "$d/README.md" $'# play\n\nA sandbox for the Ratatosk real-app suite.\n'
   ci "$d" "Initial commit"
   app_py base >"$d/src/app.py"; ci "$d" "Add app"
   put "$d/notes.txt" $'one\ntwo\nthree\n'; ci "$d" "Add notes"
@@ -67,7 +67,7 @@ play() {
   put "$d/topic.txt" $'topic 1\n'; ci "$d" "Topic: first"
   put "$d/topic.txt" $'topic 1\ntopic 2\n'; ci "$d" "Topic: second"
   g -C "$d" checkout -q main
-  put "$d/README.md" $'# play\n\nA sandbox for the Strata real-app suite.\n\nMore text.\n'; ci "$d" "Update readme"
+  put "$d/README.md" $'# play\n\nA sandbox for the Ratatosk real-app suite.\n\nMore text.\n'; ci "$d" "Update readme"
   tick; g -C "$d" tag -a v1.1 -m "Release 1.1"
   g -C "$d" remote add origin "$o"
   g -C "$d" push -q -u origin main topic 2>/dev/null

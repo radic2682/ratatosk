@@ -43,7 +43,7 @@ test.describe("pull requests in the sidebar", () => {
     await pick(page, "원격 추가…");
     const d = dialog(page);
     await d.getByLabel("이름").fill("gh");
-    await d.getByLabel("주소").fill("git@github.com:team/strata.git");
+    await d.getByLabel("주소").fill("git@github.com:team/ratatosk.git");
     await d.getByRole("button", { name: "추가" }).click();
     const sec = forgeSec(page);
     // It starts collapsed until an account exists.
@@ -69,7 +69,7 @@ test.describe("pull requests in the sidebar", () => {
     await issues.first().click();
     const d = dialog(page);
     await expect(d).toContainText("브라우저에서 열기");
-    await expect(d).toContainText("https://git.example.com/team/strata/issues/44");
+    await expect(d).toContainText("https://git.example.com/team/ratatosk/issues/44");
     await d.getByRole("button", { name: "취소" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await grp.click();
@@ -85,7 +85,7 @@ test.describe("pull requests in the sidebar", () => {
     await forgeSec(page).getByRole("button", { name: /^이슈/ }).click();
     await forgeSec(page).locator(".issue-row").nth(1).click();
     await dialog(page).getByRole("button", { name: "열기" }).click();
-    expect(await page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened[0])).toEqual(["https://git.example.com/team/strata/issues/40", "_blank", "noopener,noreferrer"]);
+    expect(await page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened[0])).toEqual(["https://git.example.com/team/ratatosk/issues/40", "_blank", "noopener,noreferrer"]);
   });
 
   test("refresh reloads the list; the section collapses", async ({ page }) => {
@@ -103,7 +103,7 @@ test.describe("pull requests in the sidebar", () => {
     const m = menu(page);
     for (const name of ["자세히 보기", "로컬 브랜치로 받기", "브라우저에서 열기", "주소 복사"]) await expect(m.getByRole("menuitem", { name })).toBeEnabled();
     await pick(page, "브라우저에서 열기");
-    await expect(dialog(page)).toContainText("https://git.example.com/team/strata/pulls/42");
+    await expect(dialog(page)).toContainText("https://git.example.com/team/ratatosk/pulls/42");
     await dialog(page).getByRole("button", { name: "취소" }).click();
   });
 
@@ -169,7 +169,7 @@ test.describe("pull request detail", () => {
   test("a link in the body asks before opening", async ({ page }) => {
     await open(page, "forge-detail");
     await detail(page).getByRole("button", { name: "design note" }).click();
-    await expect(dialog(page)).toContainText("https://git.example.com/team/strata/wiki/lanes");
+    await expect(dialog(page)).toContainText("https://git.example.com/team/ratatosk/wiki/lanes");
     await dialog(page).getByRole("button", { name: "취소" }).click();
   });
 
@@ -368,7 +368,7 @@ test.describe("accounts settings", () => {
     await expect(alert).toContainText("HTTP 401: Bad credentials");
     await form.getByRole("textbox", { name: "토큰" }).fill("good-token");
     await connect.click();
-    await expect(toast(page).filter({ hasText: "계정을 연결했습니다" })).toContainText("dev@github.com");
+    await expect(toast(page).filter({ hasText: "계정을 연결했습니다" })).toContainText("dev@github.com"); // release-scan-allow
     await expect(settings(page).locator(".acct-row")).toHaveCount(2);
     await expect(settings(page).locator(".acct-row").nth(1)).toContainText("GitHub");
   });
@@ -399,7 +399,7 @@ test.describe("accounts settings", () => {
     await expect(form.locator(".field-hint.bad")).toBeVisible();
     await form.getByLabel("서버 주소").fill("http://192.168.1.5:3000");
     await expect(form.getByRole("note")).toContainText("http 주소라 토큰이 암호화되지 않은 채");
-    await form.getByLabel("서버 주소").fill("https://user:pw@git.internal");
+    await form.getByLabel("서버 주소").fill("https://user:pw@git.internal"); // release-scan-allow
     await expect(form.locator(".field-hint.bad")).toBeVisible();
   });
 
@@ -501,11 +501,11 @@ test.describe("Launchpad", () => {
 
   test("a repository that is open in a tab gets a jump button; others don't", async ({ page }) => {
     await open(page, "launchpad");
-    const strata = items(page).filter({ hasText: "Raise the watchdog timeout" });
-    await expect(strata.getByRole("button", { name: "탭으로" })).toHaveCount(0);
-    const mineStrata = items(page).filter({ hasText: "Keep the selected row" });
-    await expect(mineStrata.getByRole("button", { name: "탭으로" })).toBeVisible();
-    await mineStrata.getByRole("button", { name: "탭으로" }).click();
+    const ratatosk = items(page).filter({ hasText: "Raise the watchdog timeout" });
+    await expect(ratatosk.getByRole("button", { name: "탭으로" })).toHaveCount(0);
+    const mineRatatosk = items(page).filter({ hasText: "Keep the selected row" });
+    await expect(mineRatatosk.getByRole("button", { name: "탭으로" })).toBeVisible();
+    await mineRatatosk.getByRole("button", { name: "탭으로" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(view(page).locator(".graph-pane")).toBeVisible();
   });
@@ -540,10 +540,10 @@ test.describe("Launchpad", () => {
     const left = lp(page).locator(".lp-left");
     const openRepos = left.locator(".lp-repo").filter({ hasNot: page.locator(".lp-open") });
     await expect(openRepos).toHaveCount(3);
-    const strata = openRepos.filter({ hasText: "strata" });
-    await expect(strata.locator(".lp-branch")).toHaveText("feature/graph-canvas");
-    await expect(strata.locator(".up")).toHaveText("↑3");
-    await expect(strata.locator(".lp-changes")).toContainText("바뀐 파일");
+    const ratatosk = openRepos.filter({ hasText: "ratatosk" });
+    await expect(ratatosk.locator(".lp-branch")).toHaveText("feature/graph-canvas");
+    await expect(ratatosk.locator(".up")).toHaveText("↑3");
+    await expect(ratatosk.locator(".lp-changes")).toContainText("바뀐 파일");
     await openRepos.filter({ hasText: "firmware" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator(".titlebar [role=tab][aria-selected=true]").first()).toContainText("firmware");
@@ -552,9 +552,9 @@ test.describe("Launchpad", () => {
   test("recent repositories (not already open) can be reopened", async ({ page }) => {
     await open(page, "launchpad", {
       storage: {
-        "strata.recent": [
+        "ratatosk.recent": [
           { target: "dev-server", path: "~/projects/ml-pipeline", name: "ml-pipeline", branch: "main", at: Date.parse("2026-11-14T10:00:00Z") },
-          { target: "dev-server", path: "~/projects/strata", name: "strata", branch: "main", at: Date.parse("2026-11-14T09:00:00Z") },
+          { target: "dev-server", path: "~/projects/ratatosk", name: "ratatosk", branch: "main", at: Date.parse("2026-11-14T09:00:00Z") },
         ],
       },
     });

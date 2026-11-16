@@ -144,9 +144,9 @@ test.describe("worktrees", () => {
     const rows = sec.locator(".row-s");
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
-    await expect(rows.nth(0)).toContainText("strata");
+    await expect(rows.nth(0)).toContainText("ratatosk");
     await expect(rows.nth(0)).toContainText("feature/graph-canvas");
-    await expect(rows.nth(1)).toContainText("strata-hotfix");
+    await expect(rows.nth(1)).toContainText("ratatosk-hotfix");
     await expect(rows.nth(1)).toContainText("hotfix/1.2.1");
     await expect(rows.nth(2)).toHaveAttribute("data-tip", /폴더가 없어 정리할 수 있습니다/);
   });
@@ -164,7 +164,7 @@ test.describe("worktrees", () => {
 
   test("double-click opens another worktree in a new tab", async ({ page }) => {
     await open(page, "extras", { waitFor: "repo" });
-    await section(page, "작업 트리").locator(".row-s", { hasText: "strata-hotfix" }).dblclick();
+    await section(page, "작업 트리").locator(".row-s", { hasText: "ratatosk-hotfix" }).dblclick();
     await expect(tabs(page)).toHaveCount(2);
   });
 
@@ -173,9 +173,9 @@ test.describe("worktrees", () => {
     await section(page, "작업 트리").getByRole("button", { name: "작업 트리 추가" }).click();
     const d = dialog(page);
     await expect(d).toContainText("작업 트리 추가");
-    await expect(d.getByLabel("폴더")).toHaveAttribute("placeholder", "../strata-feature");
+    await expect(d.getByLabel("폴더")).toHaveAttribute("placeholder", "../ratatosk-feature");
     await expect(d.getByRole("button", { name: "추가" })).toBeDisabled();
-    await d.getByLabel("폴더").fill("../strata-login");
+    await d.getByLabel("폴더").fill("../ratatosk-login");
     await d.getByLabel("브랜치", { exact: true }).fill("bad name~");
     await expect(d.locator(".field-hint.bad")).toBeVisible();
     await expect(d.getByRole("button", { name: "추가" })).toBeDisabled();
@@ -185,19 +185,19 @@ test.describe("worktrees", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const sec = section(page, "작업 트리");
     await expect(sec.locator(".side-n")).toHaveText("4");
-    await expect(sec.locator(".row-s", { hasText: "strata-login" })).toContainText("feature/login");
+    await expect(sec.locator(".row-s", { hasText: "ratatosk-login" })).toContainText("feature/login");
   });
 
   test("remove: confirmation names the path and warns about changes", async ({ page }) => {
     await open(page, "extras", { waitFor: "repo" });
     const sec = section(page, "작업 트리");
-    await sec.locator(".row-s", { hasText: "strata-hotfix" }).click({ button: "right" });
+    await sec.locator(".row-s", { hasText: "ratatosk-hotfix" }).click({ button: "right" });
     await pick(page, /지우기/);
     const d = dialog(page);
-    await expect(d).toContainText("/home/dev/projects/strata-hotfix");
+    await expect(d).toContainText("/home/dev/projects/ratatosk-hotfix");
     await expect(d.getByRole("checkbox", { name: "바뀐 파일이 있어도 지우기" })).not.toBeChecked();
     await d.getByRole("button", { name: "지우기" }).click();
-    await expect(sec.locator(".row-s", { hasText: "strata-hotfix" })).toHaveCount(0);
+    await expect(sec.locator(".row-s", { hasText: "ratatosk-hotfix" })).toHaveCount(0);
     await expect(sec.locator(".side-n")).toHaveText("2");
   });
 
@@ -205,10 +205,10 @@ test.describe("worktrees", () => {
     await open(page, "extras", { waitFor: "repo" });
     const sec = section(page, "작업 트리");
     await sec.getByRole("button", { name: /지워진 작업 트리 정리/ }).click();
-    await expect(sec.locator(".row-s", { hasText: "strata-gone" })).toHaveCount(0);
+    await expect(sec.locator(".row-s", { hasText: "ratatosk-gone" })).toHaveCount(0);
     await expect(sec.locator(".side-n")).toHaveText("2");
     // Remove the last extra one: only the main is left, and a lone worktree is not worth a section.
-    await sec.locator(".row-s", { hasText: "strata-hotfix" }).click({ button: "right" });
+    await sec.locator(".row-s", { hasText: "ratatosk-hotfix" }).click({ button: "right" });
     await pick(page, /지우기/);
     await dialog(page).getByRole("button", { name: "지우기" }).click();
     await expect(side(page).locator(".sh", { hasText: "작업 트리" })).toHaveCount(0);

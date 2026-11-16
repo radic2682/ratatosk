@@ -1,4 +1,4 @@
-//! Wire contract between the desktop app and `strata serve` on the remote host.
+//! Wire contract between the desktop app and `ratatosk serve` on the remote host.
 //!
 //! Transport: the server's stdin/stdout, carried by one `ssh` process. No ports.
 //! Framing: 4-byte little-endian length, then that many bytes of UTF-8 JSON.
@@ -456,7 +456,7 @@ pub enum Request {
     /// The entries `Undo` and `Redo` would act on next (answered with
     /// `Response::Undo`). Ask again after every mutation and `RefsChanged`.
     UndoInfo,
-    /// Reverses the newest undoable operation made through Strata. `id` must
+    /// Reverses the newest undoable operation made through Ratatosk. `id` must
     /// be the current undo entry's id, else Conflict. Refused with Conflict
     /// when the repository moved on in a way undoing would clobber (HEAD or
     /// the ref changed since, a dirty work tree for history-moving undos, an
@@ -538,12 +538,12 @@ pub enum Request {
         #[serde(default)]
         stage: bool,
     },
-    /// The gitflow setup (answered with `Response::FlowConfig`): Strata's
-    /// own `strata.flow.*` config, else an existing git-flow (`gitflow.*`)
+    /// The gitflow setup (answered with `Response::FlowConfig`): Ratatosk's
+    /// own `ratatosk.flow.*` config, else an existing git-flow (`gitflow.*`)
     /// setup, else none.
     FlowConfig,
     /// Sets up gitflow without the git-flow tool: stores the branch names
-    /// and prefixes in `strata.flow.*` (local git config) and creates
+    /// and prefixes in `ratatosk.flow.*` (local git config) and creates
     /// `develop` from `main` when it does not exist (`main` must).
     FlowInit {
         main: String,
@@ -620,7 +620,7 @@ pub struct FlowConfig {
     pub main: String,
     pub develop: String,
     pub prefixes: FlowPrefixes,
-    /// "strata" (`strata.flow.*`) or "gitflow" (read from git-flow's config).
+    /// "ratatosk" (`ratatosk.flow.*`) or "gitflow" (read from git-flow's config).
     pub source: String,
 }
 
@@ -1548,7 +1548,7 @@ pub const FETCH_SRC_PREFIXES: &[&str] = &[
 ];
 
 /// Local namespaces an explicit fetch refspec may write.
-pub const FETCH_DST_PREFIXES: &[&str] = &["refs/remotes/", "refs/heads/", "refs/strata/"];
+pub const FETCH_DST_PREFIXES: &[&str] = &["refs/remotes/", "refs/heads/", "refs/ratatosk/"];
 
 /// Checks one explicit fetch refspec: `[+]<src>:<dst>`, full ref names only
 /// (no globs, no negative or deleting refspecs), `src` under
@@ -2010,8 +2010,8 @@ mod tests {
             "+refs/merge-requests/12/head:refs/remotes/up/pr/12",
             "refs/heads/main:refs/remotes/fork/main",
             "refs/heads/feature/x:refs/heads/feature/x",
-            "refs/tags/v1.0:refs/strata/tags/v1.0",
-            "refs/remotes/a/b:refs/strata/x",
+            "refs/tags/v1.0:refs/ratatosk/tags/v1.0",
+            "refs/remotes/a/b:refs/ratatosk/x",
         ] {
             assert_eq!(check_fetch_refspec(ok), Ok(()), "{ok}");
         }

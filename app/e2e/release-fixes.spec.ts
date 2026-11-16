@@ -3,7 +3,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, open, view, menu, rows } from "./fixtures";
 
-const addCommits = (page: Page, n: number) => page.evaluate((k) => (window as unknown as { __strataMock: { addCommits(n: number): void } }).__strataMock.addCommits(k), n);
+const addCommits = (page: Page, n: number) => page.evaluate((k) => (window as unknown as { __ratatoskMock: { addCommits(n: number): void } }).__ratatoskMock.addCommits(k), n);
 const scroller = (page: Page) => view(page).locator(".grows");
 const setScroll = (page: Page, y: number) => scroller(page).evaluate((el, v) => ((el as HTMLElement).scrollTop = v), y);
 const getScroll = (page: Page) => scroller(page).evaluate((el) => (el as HTMLElement).scrollTop);
@@ -80,7 +80,7 @@ test.describe("terminal follows the theme", () => {
   const tokens = (page: Page) =>
     page.evaluate(() => {
       const cs = getComputedStyle(document.documentElement);
-      const t = (window as unknown as { __strataTerms: T[] }).__strataTerms[0];
+      const t = (window as unknown as { __ratatoskTerms: T[] }).__ratatoskTerms[0];
       return {
         bg: cs.getPropertyValue("--term-bg").trim(),
         fg: cs.getPropertyValue("--term-fg").trim(),
@@ -235,7 +235,7 @@ test.describe("toolbar at every zoom and width", () => {
   for (const { zoom, width } of cases) {
     test(`zoom ${zoom * 100}% at ${width}px: nothing overflows, every action is reachable`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
-      await open(page, "main", { storage: { "strata.zoom": zoom } });
+      await open(page, "main", { storage: { "ratatosk.zoom": zoom } });
       await expect(tb(page)).toBeVisible();
       await expect.poll(async () => (await overflow(page)).out, { timeout: 5000 }).toEqual([]);
       const o = await overflow(page);
@@ -283,7 +283,7 @@ test.describe("toolbar at every zoom and width", () => {
 
   test("ctrl+K opens the search at the narrowest toolbar", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 900 });
-    await open(page, "main", { storage: { "strata.zoom": 1.5 } });
+    await open(page, "main", { storage: { "ratatosk.zoom": 1.5 } });
     await page.keyboard.press("Control+k");
     await expect(tb(page).getByRole("textbox", { name: "커밋 검색" })).toBeFocused();
   });

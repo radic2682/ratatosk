@@ -1,4 +1,4 @@
-//! Strata setup: a small Tauri window around Tauri's NSIS installer, which it runs silently.
+//! Ratatosk setup: a small Tauri window around Tauri's NSIS installer, which it runs silently.
 //!
 //! The release script appends the NSIS setup and a file list to this exe (see `payload`). Without
 //! that payload the same exe is `uninstall-ui.exe`, the window "Installed apps" opens.
@@ -11,6 +11,8 @@ mod progress;
 
 #[cfg(windows)]
 mod flow;
+#[cfg(windows)]
+mod legacy;
 #[cfg(windows)]
 mod ui;
 #[cfg(windows)]
@@ -25,6 +27,6 @@ fn main() {
 #[cfg(not(windows))]
 fn main() {
     let _ = args::parse(std::env::args().skip(1));
-    eprintln!("Strata setup only runs on Windows.");
+    eprintln!("Ratatosk setup only runs on Windows.");
     std::process::exit(1);
 }

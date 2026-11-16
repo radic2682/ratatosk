@@ -1,7 +1,7 @@
-# Test double for `strata serve`, used only to exercise the app's session code
+# Test double for `ratatosk serve`, used only to exercise the app's session code
 # end to end before/without the real server. Not part of the workspace.
 [package]
-name = "strata-fake-server"
+name = "ratatosk-fake-server"
 version = "0.0.0"
 edition = "2021"
 publish = false
@@ -9,9 +9,9 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "strata"
+name = "ratatosk"
 path = "src/main.rs"
 
 [dependencies]
-strata-protocol = { path = "../../../../crates/protocol" }
+ratatosk-protocol = { path = "../../../../crates/protocol" }
 serde_json = "1"

@@ -4,23 +4,23 @@ import test from 'node:test'
 import { MAGIC, assembleSetup, buildManifest, footer, parseArgs, parseNsiFiles, readLayout, setupName } from './build-setup.mjs'
 
 const NSI = String.raw`
-!define MAINBINARYNAME "strata-app"
-!define MAINBINARYSRCPATH "C:\work\target\release\strata-app.exe"
+!define MAINBINARYNAME "ratatosk-app"
+!define MAINBINARYSRCPATH "C:\work\target\release\ratatosk-app.exe"
 Section Install
   File "${'$'}{MAINBINARYSRCPATH}"
     CreateDirectory "$INSTDIR\server\x86_64"
     File /a "/oname=server\README.txt" "C:\work\app\src-tauri\resources\server\README.txt"
-    File /a "/oname=server\x86_64\strata" "\\?\C:\work\app\src-tauri\resources\server\x86_64\strata"
+    File /a "/oname=server\x86_64\ratatosk" "\\?\C:\work\app\src-tauri\resources\server\x86_64\ratatosk"
 SectionEnd
 `
 
 test('reads the files Tauri NSIS installs from installer.nsi', () => {
   const { mainBinary, files } = parseNsiFiles(NSI)
-  assert.equal(mainBinary, 'strata-app.exe')
+  assert.equal(mainBinary, 'ratatosk-app.exe')
   assert.deepEqual(files, [
-    { path: 'strata-app.exe', source: 'C:\\work\\target\\release\\strata-app.exe' },
+    { path: 'ratatosk-app.exe', source: 'C:\\work\\target\\release\\ratatosk-app.exe' },
     { path: 'server\\README.txt', source: 'C:\\work\\app\\src-tauri\\resources\\server\\README.txt' },
-    { path: 'server\\x86_64\\strata', source: 'C:\\work\\app\\src-tauri\\resources\\server\\x86_64\\strata' },
+    { path: 'server\\x86_64\\ratatosk', source: 'C:\\work\\app\\src-tauri\\resources\\server\\x86_64\\ratatosk' },
   ])
   assert.throws(() => parseNsiFiles('nothing'), /MAINBINARYNAME/u)
 })
@@ -51,7 +51,7 @@ test('setup layout matches installer/src/payload.rs', () => {
 })
 
 test('file name stays what latest.json and the updater expect', () => {
-  assert.equal(setupName('0.2.1'), 'Strata_0.2.1_x64-setup.exe')
+  assert.equal(setupName('0.2.1'), 'Ratatosk_0.2.1_x64-setup.exe')
   assert.ok(setupName('0.2.1').endsWith('-setup.exe'))
 })
 

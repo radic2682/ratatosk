@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const EV_TERMINAL: &str = "strata://terminal";
+pub const EV_TERMINAL: &str = "ratatosk://terminal";
 
 /// Output is collected this long before it is sent.
 const BATCH: Duration = Duration::from_millis(8);
@@ -457,7 +457,7 @@ impl Terminals {
     }
 }
 
-/// Payload of `strata://terminal`: `data` (base64 output) or `exit`.
+/// Payload of `ratatosk://terminal`: `data` (base64 output) or `exit`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalEvent {
@@ -660,7 +660,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn remote_command_enters_the_folder_in_sh() {
-        let base = std::env::temp_dir().join(format!("strata-term-{}", uuid::Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("ratatosk-term-{}", uuid::Uuid::new_v4()));
         for name in [
             "plain",
             "with space",
@@ -777,12 +777,12 @@ mod tests {
     #[test]
     fn write_echo_resize_and_exit() {
         let (t, sink, ended) = start(shell());
-        t.write(b"echo strata-$((40+2))\r".to_vec()).unwrap();
+        t.write(b"echo ratatosk-$((40+2))\r".to_vec()).unwrap();
         if cfg!(windows) {
             // cmd has no $((…)); it echoes the text as is.
-            assert!(sink.wait_for("strata-$((40+2))", Duration::from_secs(10)));
+            assert!(sink.wait_for("ratatosk-$((40+2))", Duration::from_secs(10)));
         } else {
-            assert!(sink.wait_for("strata-42", Duration::from_secs(10)));
+            assert!(sink.wait_for("ratatosk-42", Duration::from_secs(10)));
         }
         t.resize(120, 40).unwrap();
         t.write(b"exit 3\r".to_vec()).unwrap();

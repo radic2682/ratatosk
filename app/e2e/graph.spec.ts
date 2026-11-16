@@ -524,7 +524,7 @@ test.describe("graph: column widths", () => {
     await page.mouse.up();
     const w1 = await widthOf(graphHead(page));
     expect(w1).toBeGreaterThan(w0 + 40);
-    await expect.poll(() => page.evaluate(() => localStorage.getItem("strata.graphW"))).toBe(String(w1));
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("ratatosk.graphW"))).toBe(String(w1));
     // The rows' message column moved with it.
     await page.reload();
     await expect(rows(page).nth(1)).toBeVisible();
@@ -545,11 +545,11 @@ test.describe("graph: column widths", () => {
     expect(w1).toBe(48);
     await colResize(page).dblclick();
     await expect.poll(() => widthOf(graphHead(page))).toBe(w0);
-    await expect.poll(() => page.evaluate(() => localStorage.getItem("strata.graphW"))).toBe("null");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("ratatosk.graphW"))).toBe("null");
   });
 
   test("a narrower graph column leaves wide lanes cut off but keeps every commit's dot pinned inside", async ({ page }) => {
-    await open(page, "wide", { storage: { "strata.graphW": 120 } });
+    await open(page, "wide", { storage: { "ratatosk.graphW": 120 } });
     await expect(rows(page).nth(1)).toBeVisible();
     expect(await widthOf(graphHead(page))).toBe(120);
     const canvas = view(page).locator("canvas.gcanvas");

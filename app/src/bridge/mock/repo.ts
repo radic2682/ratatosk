@@ -328,7 +328,7 @@ export class MockRepo {
 
   // ───────────── v0.2: worktrees, merge editor, gitflow ─────────────
 
-  extraWorktrees: { path: string; branch: string; prunable?: boolean }[] = [{ path: "/home/dev/projects/strata-hotfix", branch: "hotfix/1.2.1" }];
+  extraWorktrees: { path: string; branch: string; prunable?: boolean }[] = [{ path: "/home/dev/projects/ratatosk-hotfix", branch: "hotfix/1.2.1" }];
   flow: FlowConfig | null = null;
 
   /** "#demo=extras": the big repo also has submodules, LFS files with locks and a prunable worktree. */
@@ -365,7 +365,7 @@ export class MockRepo {
       { path: "vendor/codec", oldPath: null, kind: "modified", submodule: "outOfDate", parts: [{ hunk: null, staged: false }] },
     );
     this.locks = [{ id: "7", path: "design/other-people.psd", owner: "mina", lockedAt: "2026-11-14T09:00:00Z", ours: false }];
-    this.extraWorktrees.push({ path: "/home/dev/projects/strata-gone", branch: "spike/old", prunable: true });
+    this.extraWorktrees.push({ path: "/home/dev/projects/ratatosk-gone", branch: "spike/old", prunable: true });
   }
 
   lfsLock(path: string): Event[] {
@@ -429,7 +429,7 @@ export class MockRepo {
   }
 
   flowInit(main: string, develop: string, prefixes: FlowPrefixes): Event[] {
-    this.flow = { main, develop, prefixes, source: "strata" };
+    this.flow = { main, develop, prefixes, source: "ratatosk" };
     if (!this.branches.has(develop) && this.branches.get(main)) this.branches.set(develop, this.branches.get(main)!);
     this.rows = null;
     return [{ type: "refsChanged", total: this.commits.length }];
@@ -1064,7 +1064,7 @@ export class MockRepo {
 
   template(): string | null {
     if (hashHas("tpl")) return "Add feature\n\n# Describe what and why.\nWhy this change";
-    return this.name === "strata" ? "\n\n# 무엇을 왜 바꿨는지 적으세요.\n# Co-authored-by: 이름 <메일>" : null;
+    return this.name === "ratatosk" ? "\n\n# 무엇을 왜 바꿨는지 적으세요.\n# Co-authored-by: 이름 <메일>" : null;
   }
 
   compareFiles(key: string): FileChange[] {

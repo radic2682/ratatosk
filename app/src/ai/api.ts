@@ -68,7 +68,7 @@ async function tauriApi(): Promise<AiApi> {
     acknowledge: () => invoke("ai_acknowledge"),
     test: () => invoke("ai_test"),
     async generate(requestId, system, prompt, onDelta) {
-      const un = await listen<{ requestId: string; delta: string }>("strata://ai", (e) => {
+      const un = await listen<{ requestId: string; delta: string }>("ratatosk://ai", (e) => {
         if (e.payload.requestId === requestId) onDelta(e.payload.delta);
       });
       try {

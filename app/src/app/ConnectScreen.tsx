@@ -119,7 +119,7 @@ export function ConnectScreen({
               <div className="connecting-text">
                 <b>
                   {tab.conn === "uploading"
-                    ? t("서버에 strata를 올리는 중")
+                    ? t("서버에 ratatosk를 올리는 중")
                     : tab.conn === "ready"
                       ? t("저장소 여는 중")
                       : t("{host}에 연결하는 중", { host: tab.hostLabel ?? tab.target ?? "" })}

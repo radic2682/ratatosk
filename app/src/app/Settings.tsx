@@ -131,7 +131,7 @@ export function SettingsDialog({
               const m = Number(v);
               setAutoMin(m);
               writeJson(AUTO_FETCH_KEY, m);
-              window.dispatchEvent(new Event("strata-settings"));
+              window.dispatchEvent(new Event("ratatosk-settings"));
             }}
           />
         </Row>

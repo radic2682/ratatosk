@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use strata_protocol::{ErrorCode, FileChange, Hunk, LfsBlob, LfsInfo, LfsLockInfo, RpcError};
+use ratatosk_protocol::{ErrorCode, FileChange, Hunk, LfsBlob, LfsInfo, LfsLockInfo, RpcError};
 
 use crate::diff::check_rel_path;
 use crate::git;

@@ -1,6 +1,6 @@
 // localStorage that never throws (private windows, blocked storage).
 /** Auto-fetch interval in minutes; 0 = off (default). */
-export const AUTO_FETCH_KEY = "strata.autoFetchMin";
+export const AUTO_FETCH_KEY = "ratatosk.autoFetchMin";
 
 export function readJson<T>(key: string, fallback: T): T {
   try {
@@ -28,7 +28,7 @@ export interface RecentRepo {
   branch?: string | null;
 }
 
-const RECENT_KEY = "strata.recent";
+const RECENT_KEY = "ratatosk.recent";
 
 export function recentRepos(target?: string): RecentRepo[] {
   const all = readJson<RecentRepo[]>(RECENT_KEY, []);
@@ -61,7 +61,7 @@ export function updateRecentBranch(target: string, path: string, branch: string 
 /** Per-tab drafts (commit message) that survive remounts and reconnects. */
 export function readDraft<T>(key: string, fallback: T): T {
   try {
-    const raw = sessionStorage.getItem("strata.draft:" + key);
+    const raw = sessionStorage.getItem("ratatosk.draft:" + key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -70,8 +70,8 @@ export function readDraft<T>(key: string, fallback: T): T {
 
 export function writeDraft(key: string, value: unknown) {
   try {
-    if (value === null) sessionStorage.removeItem("strata.draft:" + key);
-    else sessionStorage.setItem("strata.draft:" + key, JSON.stringify(value));
+    if (value === null) sessionStorage.removeItem("ratatosk.draft:" + key);
+    else sessionStorage.setItem("ratatosk.draft:" + key, JSON.stringify(value));
   } catch {
     /* storage blocked */
   }

@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use strata_protocol::*;
+use ratatosk_protocol::*;
 
 struct Bench {
     stdin: std::io::BufWriter<std::process::ChildStdin>,
@@ -230,7 +230,7 @@ fn git(repo: &str, args: &[&str]) {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut exec = "strata serve".to_string();
+    let mut exec = "ratatosk serve".to_string();
     if args.first().map(String::as_str) == Some("--exec") {
         args.remove(0);
         exec = args.remove(0);

@@ -550,7 +550,7 @@ fn keys_and_consent_are_bound_to_the_endpoint() {
 
 #[test]
 fn settings_file_holds_no_key() {
-    let dir = std::env::temp_dir().join(format!("strata-ai-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("ratatosk-ai-test-{}", uuid::Uuid::new_v4()));
     let path = dir.join(CONFIG_FILE);
     let secrets = Arc::new(MemoryStore::default());
     let c = AiCore::new(Some(path.clone()), secrets.clone());

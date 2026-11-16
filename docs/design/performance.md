@@ -24,12 +24,12 @@ medians of runs made back to back, before and after, in quiet periods.
   commit every 5 s, answering events like the app; RSS every 10 s). `xN` repeats a request.
 
   ```sh
-  cargo build --release --example bench -p strata-server --target x86_64-unknown-linux-musl
-  bench --exec "strata serve" open:/path/to/git mem clog:0x5 clog:40000x5 log:40000x3 codec \
+  cargo build --release --example bench -p ratatosk-server --target x86_64-unknown-linux-musl
+  bench --exec "ratatosk serve" open:/path/to/git mem clog:0x5 clog:40000x5 log:40000x3 codec \
         refsx5 search:zzqqx5 statusx3 commit:/path/to/copy idle:10 \
         storm:/path/to/wide/node_modules:50000 storm:/path/to/wide/stormdir:50000
   ```
-  `STRATA_LOG=1` adds the server's own timings (`open:`, `prefetch:`, `graph:` lines).
+  `RATATOSK_LOG=1` adds the server's own timings (`open:`, `prefetch:`, `graph:` lines).
 - `app/src-tauri/examples/smoke.rs --scenario perf [--mode agent|agentless]` times the app's
   own session code: OpenRepo, pages, Refs, Status, Search, disconnect and reconnect.
 - Network: a second sshd on 127.0.0.1:2223 (own host key, `AuthorizedKeysFile` in a temp dir)
@@ -177,7 +177,7 @@ Compression stays on: free on loopback, 25-45% on a slow link.
 
 Through `localhost:2222` some answers just over 69 KB (a compact page deep in git.git, Refs,
 the first Status) took 40-50 ms extra; through the WSL VM's own address the same requests take
-3-15 ms. That is WSL's localhost relay, not Strata: measure through the VM address.
+3-15 ms. That is WSL's localhost relay, not Ratatosk: measure through the VM address.
 
 ## Agentless
 
@@ -218,7 +218,7 @@ instead of ending the session). aarch64: 3.38 MB.
 
 - **Commit-graph files**: used when present (git and gix both), never written: that would
   change the user's repository.
-- **fsmonitor / untracked cache for Status**: both need git to write the index, which Strata's
+- **fsmonitor / untracked cache for Status**: both need git to write the index, which Ratatosk's
   reads avoid (`GIT_OPTIONAL_LOCKS=0`) so that its own reads never look like index changes.
 - **Incremental lane layout** (see above). **Lazy author/summary**: the columnar store made
   them cheap enough (summaries are 4 MB of git.git's 20 MB).
