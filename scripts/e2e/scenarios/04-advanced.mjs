@@ -220,13 +220,16 @@ export default [
       }
       c.remote.forge("POST", "/user/repos", { name, private: false, auto_init: false });
       const repo = `${c.E}/${name}`;
-      c.sh(`rm -rf ${repo} && git init -q -b main ${repo} && cd ${repo} && git config user.name 'E2E Author' && git config user.email author@example.invalid && git config credential.helper store && git lfs install --local >/dev/null && git lfs track '*.bin' >/dev/null && head -c 4096 /dev/urandom > blob.bin && git add -A && git commit -qm 'LFS file' && git remote add origin http://localhost:3000/tester/${name}.git && git config lfs.locksverify false && git push -q -u origin main 2>&1 | tail -2`);
+      c.sh(`rm -rf ${repo} && git init -q -b main ${repo}`);
+      // Repo-local credentials: the push, and the app's git lfs lock/unlock, authenticate as tester.
+      c.remote.forgeCredentials(`${repo}/.git/e2e-credentials`);
+      c.sh(`cd ${repo} && git config user.name 'E2E Author' && git config user.email author@example.invalid && git config credential.helper "store --file=$PWD/.git/e2e-credentials" && git lfs install --local >/dev/null && git lfs track '*.bin' >/dev/null && head -c 4096 /dev/urandom > blob.bin && git add -A && git commit -qm 'LFS file' && git remote add origin http://localhost:3000/tester/${name}.git && git config lfs.locksverify false && GIT_TERMINAL_PROMPT=0 git push -q -u origin main`);
       c.sh(`cd ${repo} && head -c 4096 /dev/urandom > blob.bin`);
       await openRepo(c.ui, repo);
       await c.ui.menu(fileRow("blob.bin"), "LFS 잠그기");
       await serverUntil(() => c.remote.forgeLfsLocks(`tester/${name}`).some((l) => l.path === "blob.bin"), "Forgejo lists the lock");
       await c.ui.menu(fileRow("blob.bin"), "LFS 잠금 풀기");
-      await confirmIf(c.ui, "풀기");
+      await c.ui.dialogButton("풀기"); // uncommitted changes: the app asks before unlocking with --force
       await serverUntil(() => c.remote.forgeLfsLocks(`tester/${name}`).length === 0, "Forgejo lock gone");
     },
     cleanup: async (c) => {
@@ -323,12 +326,15 @@ export default [
       const repo = `${c.E}/shop-pr`;
       c.remote.sandbox("shop", "shop-pr");
       const branch = `e2e-pr-${Date.now().toString(36)}`;
-      c.sh(`cd ${repo} && git config credential.helper store && git checkout -q -b ${branch} && echo e2e > e2e.txt && git add e2e.txt && git commit -qm 'E2E pull request' && git push -q -u forge ${branch} 2>&1 | tail -1`);
+      c.remote.forgeCredentials(`${repo}/.git/e2e-credentials`);
+      c.sh(`cd ${repo} && git config credential.helper "store --file=$PWD/.git/e2e-credentials" && git checkout -q -b ${branch} && echo e2e > e2e.txt && git add e2e.txt && git commit -qm 'E2E pull request' && GIT_TERMINAL_PROMPT=0 git push -q -u forge ${branch}`);
       c.ctxBranch = branch;
       await openRepo(c.ui, repo);
       await addForgeAccount(c);
       await c.ui.click({ role: "button", name: "PR 만들기", within: `${SIDE} .forge-sec` });
-      await c.ui.waitFor({ role: "dialog", text: "E2E pull request" });
+      await c.ui.waitFor({ role: "dialog", text: { re: `^PR 만들기 forge/${branch}(을|를) 대상 브랜치에 Merge` } });
+      // The title field is prefilled from the last commit (an input's value is not in innerText).
+      c.eq(await c.ui.lib("value", { role: "textbox", name: "제목", within: DIALOG, withinLast: true }), "E2E pull request", "title prefilled from the last commit");
       await c.ui.dialogButton("만들기");
       const found = await serverUntil(() => c.remote.forge("GET", "/repos/tester/shop/pulls?state=open").find((p) => p.head.ref === branch), "PR exists on Forgejo", 20_000);
       c.eq(found.title, "E2E pull request", "PR title from the last commit");
@@ -385,10 +391,17 @@ export default [
       await c.ui.waitFor({ role: "dialog" });
       const themeBefore = await c.ui.eval("document.documentElement.dataset.theme");
       const flip = themeBefore === "dark" ? "밝게" : "어둡게";
-      await c.ui.click({ role: "button", name: { re: `^${flip}` }, within: DIALOG }).catch(() => c.ui.click({ role: "menuitemcheckbox", name: { re: `^${flip}` } }));
+      // 테마 is our own select: a button named "테마: <current>" that opens a menu of the options.
+      const theme = { role: "button", name: { re: "^테마: " }, within: DIALOG };
+      await c.ui.waitFor(theme);
+      const setting = (await c.ui.eval(`window.__e2e.accName(window.__e2e.one(${JSON.stringify(theme)}))`)).replace(/^테마: /, "");
+      await c.ui.click(theme);
+      await c.ui.pick(flip);
       await c.ui.until(`document.documentElement.dataset.theme && document.documentElement.dataset.theme !== ${JSON.stringify(themeBefore)}`, { what: "data-theme changed" });
       c.check(true, `data-theme ${themeBefore} → ${await c.ui.eval("document.documentElement.dataset.theme")}`);
-      await c.ui.click({ role: "button", name: { re: `^${themeBefore === "dark" ? "어둡게" : "밝게"}` }, within: DIALOG }).catch(() => {});
+      await c.ui.click(theme); // put the owner's setting back (it may be 시스템 설정)
+      await c.ui.pick(setting);
+      await c.ui.until(`document.documentElement.dataset.theme === ${JSON.stringify(themeBefore)}`, { what: "theme restored" });
       await c.ui.key("Escape");
       await c.ui.key("Control+=");
       const z = await c.ui.eval(`localStorage.getItem("ratatosk.zoom")`);
@@ -419,7 +432,8 @@ export default [
     title: "Reload offers the last tabs; 다시 열기 reconnects the selected one",
     run: async (c) => {
       const repo = await openSandbox(c, "play", "restore");
-      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("ratatosk.prefs") || "{}"); p.restoreSession = true; localStorage.setItem("ratatosk.prefs", JSON.stringify(p)); })()`);
+      // Turn the setting on in Settings, as a user would: the app saves the open tabs from then on.
+      c.ctxRestoreWas = await setRestoreSession(c, true);
       await sleep(500);
       await c.ui.reload();
       await c.ui.waitFor({ role: "button", name: "다시 열기", within: A }, { timeout: 15_000 });
@@ -429,7 +443,7 @@ export default [
       c.note(`restored ${repo}`);
     },
     cleanup: async (c) => {
-      await c.ui.eval(`(() => { const p = JSON.parse(localStorage.getItem("ratatosk.prefs") || "{}"); p.restoreSession = false; localStorage.setItem("ratatosk.prefs", JSON.stringify(p)); localStorage.removeItem("ratatosk.session"); })()`);
+      if (c.ctxRestoreWas === false) await setRestoreSession(c, false).catch(() => {});
     },
   },
   {
@@ -445,6 +459,20 @@ export default [
     },
   },
 ];
+
+// ───────────── settings helpers ─────────────
+
+/** Sets 지난 탭 다시 열기 in Settings; returns what it was before. */
+async function setRestoreSession(c, on) {
+  await c.ui.key("Control+,");
+  const sw = { role: "button", sel: '[role="switch"]', name: "지난 탭 다시 열기", within: DIALOG };
+  await c.ui.waitFor(sw);
+  const was = (await c.ui.lib("attr", sw, "aria-checked")) === "true";
+  if (was !== on) await c.ui.click(sw);
+  await c.ui.until(`window.__e2e.attr(${JSON.stringify(sw)}, "aria-checked") === ${JSON.stringify(String(on))}`, { what: "switch flipped" });
+  await c.ui.key("Escape");
+  return was;
+}
 
 // ───────────── forge account helpers ─────────────
 

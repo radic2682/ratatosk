@@ -459,7 +459,7 @@ hint: its remote counterpart. Pull first, then push again.`);
       case "lfsUnlock":
         if (!repo().extras || location.hash.includes("nolfsserver")) throw err("notFound", "no LFS server for this repository");
         if (req.type === "lfsLocks") return { type: "lfsLocks", locks: repo().locks };
-        return done(req.type === "lfsLock" ? repo().lfsLock(req.path) : repo().lfsUnlock(req.path));
+        return done(req.type === "lfsLock" ? repo().lfsLock(req.path) : repo().lfsUnlock(req.path, req.force));
       case "writeFile":
         return done(repo().writeFile(req.path, req.stage));
       case "flowConfig":

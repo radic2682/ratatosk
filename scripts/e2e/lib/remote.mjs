@@ -19,9 +19,11 @@ export const WSL_REPO = "/mnt/" + repoRoot.replace(/\\/g, "/").replace(/^([A-Za-
 
 export const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
+// `--exec` hands the command to bash untouched; with `--` wsl.exe runs it through the login shell
+// first, which expands `$10`, `$x` and the like before bash ever sees them.
 export function sh(cmd, { user = "dev", allowFail = false, timeout = 120_000 } = {}) {
   try {
-    return execFileSync("wsl", ["-d", DISTRO, "-u", user, "--", "bash", "-c", cmd], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).replace(/\r/g, "").trimEnd();
+    return execFileSync("wsl", ["-d", DISTRO, "-u", user, "--exec", "bash", "-c", cmd], { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).replace(/\r/g, "").trimEnd();
   } catch (e) {
     if (allowFail) return null;
     const err = (e.stderr ?? "").toString().trim().split("\n").slice(-6).join("\n");
@@ -54,9 +56,16 @@ export function forge(method, apiPath, body) {
   return text ? JSON.parse(text) : null;
 }
 
-/** LFS lock list of a Forgejo repo straight from its LFS API (owner/repo). */
+/** Writes a git credential-store file (owned by dev) with the Forgejo test token for user `tester`,
+ * so git and git-lfs in a test repo can push without asking. The token stays inside WSL. */
+export function forgeCredentials(file) {
+  sh(`umask 077 && printf 'http://tester:%s@localhost:3000\\n' ${TOKEN} > ${q(file)} && chown dev:dev ${q(file)}`, { user: "root" });
+}
+
+/** LFS lock list of a Forgejo repo straight from its LFS API (owner/repo). The LFS endpoints refuse
+ * `Authorization: token`; they take the token as the password of HTTP basic auth. */
 export function forgeLfsLocks(repo) {
-  const out = sh(`curl -s -m 15 -H "Authorization: token ${TOKEN}" -H 'Accept: application/vnd.git-lfs+json' ${q(`${FORGE}/${repo}.git/info/lfs/locks`)}`, { user: "root" });
+  const out = sh(`curl -s -m 15 -u "${repo.split("/")[0]}:${TOKEN.slice(1, -1)}" -H 'Accept: application/vnd.git-lfs+json' ${q(`${FORGE}/${repo}.git/info/lfs/locks`)}`, { user: "root" });
   return JSON.parse(out).locks ?? [];
 }
 
@@ -73,4 +82,4 @@ export function forgeUp() {
 }
 
 /** Number of `ratatosk serve` processes of user dev. */
-export const serveCount = () => Number(sh(`pgrep -u dev -fc '[s]trata serve' || true`) || 0);
+export const serveCount = () => Number(sh(`pgrep -u dev -fc '[r]atatosk serve' || true`) || 0);

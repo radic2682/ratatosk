@@ -45,8 +45,8 @@ export default [
       c.git(repo, "branch -D topic");
       await c.ui.click({ role: "button", name: "Fetch", within: TOOLBAR }).catch(() => c.ui.click(tbText("Fetch")));
       await settle(c.ui);
-      await c.ui.menu({ sel: `${SIDE} .row-s.sub`, text: "topic" }, "로컬 브랜치로 받기");
-      await confirmIf(c.ui, "받기");
+      await c.ui.menu({ sel: `${SIDE} .row-s.sub`, text: "topic" }, "topic으로 받아서 전환");
+      await c.ui.dialogButton("전환");
       await serverUntil(() => head(c, repo) === "topic", "HEAD on topic");
       c.eq(c.git(repo, "rev-parse --abbrev-ref topic@{upstream}"), "origin/topic", "tracks origin/topic");
     },
@@ -223,8 +223,11 @@ export default [
       const repo = await openSandbox(c, "play", "undo-redo");
       await c.ui.menu(graphRow("Add logo"), "여기서 브랜치 만들기…");
       await fillField(c.ui, "", "undo-me");
+      // The play sandbox has uncommitted changes that a switch to "Add logo" would overwrite: create only.
+      await c.ui.click({ role: "checkbox", name: "만들고 바로 전환", within: DIALOG, withinLast: true });
       await c.ui.dialogButton("만들기");
       await serverUntil(() => c.git(repo, "branch --list undo-me") !== "", "branch created");
+      c.eq(c.git(repo, "rev-parse --abbrev-ref HEAD"), "main", "still on main");
       await c.ui.click({ role: "button", name: { re: "되돌리기: undo-me$" }, within: TOOLBAR });
       await serverUntil(() => c.git(repo, "branch --list undo-me") === "", "undo deleted it");
       await c.ui.click({ role: "button", name: { re: "다시 실행: undo-me$" }, within: TOOLBAR });
@@ -251,19 +254,28 @@ export default [
   {
     id: "stash.partial-drop",
     area: "Stash, tags, remotes",
-    title: "Stash from a file's menu, apply keeps the stash, drop removes it",
+    title: "Stash one file from the work-in-progress row, apply keeps the stash, drop removes it",
     run: async (c) => {
       const repo = await openSandbox(c, "play", "stash2");
-      await c.ui.menu({ sel: `${PANEL} .f`, text: "notes.txt" }, "Stash…").catch(async () => {
-        await c.ui.click({ role: "button", name: { re: "^Stash:" }, within: TOOLBAR });
-      });
-      if (await c.ui.exists({ role: "button", name: "모두 Stash", within: DIALOG })) await c.ui.dialogButton("모두 Stash");
-      else await c.ui.click({ role: "button", name: { re: "Stash$" }, within: DIALOG, withinLast: true });
+      const status = () => c.git(repo, "status --porcelain").split("\n").filter(Boolean);
+      const others = status().filter((l) => !l.endsWith(" notes.txt"));
+      c.check(others.length > 0 && status().some((l) => l.endsWith(" notes.txt")), "notes.txt and other files are changed", status().join(" | "));
+      await c.ui.menu(graphRow("작업 중"), "Stash…");
+      // Clear every file with the header box, then pick notes.txt alone.
+      await c.ui.click({ role: "checkbox", name: { re: "^파일 \\d+개$" }, within: DIALOG, withinLast: true });
+      await c.ui.click({ role: "checkbox", name: "notes.txt", within: DIALOG, withinLast: true });
+      await c.ui.dialogButton("파일 1개 Stash");
       await serverUntil(() => c.git(repo, "stash list") !== "", "stash saved");
-      await c.ui.click({ role: "button", name: "적용하고 Stash는 남기기", within: SIDE });
-      await serverUntil(() => c.git(repo, "status --porcelain") !== "", "applied");
+      c.eq(c.git(repo, "stash show --name-only stash@{0}"), "notes.txt", "only notes.txt went into the stash");
+      c.eq(status().join(" | "), others.join(" | "), "the other changes stay in the work tree");
+      // The row's buttons show on hover, as for a mouse user.
+      const row = `${SIDE} .row-s.stash`;
+      await c.ui.hover({ sel: row });
+      await c.ui.click({ role: "button", name: "적용하고 Stash는 남기기", within: row });
+      await serverUntil(() => status().some((l) => l.endsWith(" notes.txt")), "applied");
       c.check(c.git(repo, "stash list") !== "", "the stash is kept after apply");
-      await c.ui.click({ role: "button", name: "지우기", within: `${SIDE} .row-s.stash` });
+      await c.ui.hover({ sel: row });
+      await c.ui.click({ role: "button", name: "지우기", within: row });
       await c.ui.dialogButton("지우기");
       await serverUntil(() => c.git(repo, "stash list") === "", "dropped");
     },
@@ -320,6 +332,9 @@ export default [
     title: "Hide a branch, solo a branch, show all",
     run: async (c) => {
       const repo = await openSandbox(c, "play", "hide");
+      // The graph filter is remembered per repo path: clear what an earlier run left behind.
+      await c.ui.waitFor(graphRow("Update readme"));
+      if (await c.ui.exists({ role: "button", name: "모두 보이기", within: SIDE })) await c.ui.click({ role: "button", name: "모두 보이기", within: SIDE });
       await c.ui.waitFor(graphRow("Topic: second"));
       // origin/topic points at the same commits: hide both so the commits leave the graph.
       await c.ui.menu(sideRow("topic"), "그래프에서 숨기기");
@@ -333,6 +348,9 @@ export default [
       const n = await c.ui.count({ sel: `${GRAPH} [role="row"]` });
       const expected = Number(c.git(repo, "rev-list --count feature HEAD")) + 1; // + work-in-progress row
       c.check(n <= expected + 1, "solo shows only feature + HEAD history", `${n} rows, ${expected} expected`);
+      c.check(!(await c.ui.exists(graphRow("Topic: second"))), "topic's commits are out of the solo view");
+      await c.ui.click({ role: "button", name: "모두 보이기", within: SIDE });
+      await c.ui.waitFor(graphRow("Topic: second"));
     },
   },
   {

@@ -58,7 +58,7 @@ play() {
   g -C "$d" config pull.rebase false
   put "$d/README.md" $'# play\n\nA sandbox for the Ratatosk real-app suite.\n'
   ci "$d" "Initial commit"
-  app_py base >"$d/src/app.py"; ci "$d" "Add app"
+  mkdir -p "$d/src"; app_py base >"$d/src/app.py"; ci "$d" "Add app"
   put "$d/notes.txt" $'one\ntwo\nthree\n'; ci "$d" "Add notes"
   g -C "$d" tag v1.0
   mkdir -p "$d/img"; png "$d/img/logo.png" 200 30 30; ci "$d" "Add logo"

@@ -649,6 +649,9 @@ export const en: Record<string, string> = {
   "LFS 잠금 풀기": "Unlock (LFS)",
   "잠금을 풀지 못했습니다": "Couldn't unlock the file",
   "{owner}의 잠금 강제로 풀기": "Force unlock ({owner})",
+  "풀기": "Unlock",
+  "{name}에 아직 커밋하지 않은 변경이 있습니다. 잠금을 풀면 다른 사람이 이 파일을 먼저 Push할 수 있습니다.":
+    "{name} has changes that aren't committed yet. Once unlocked, someone else can push this file first.",
   "다른 사람": "someone else",
   "관리자만 할 수 있습니다": "Admins only",
   "서명": "Signature",

@@ -1,0 +1,1261 @@
+{
+  "suite": "ratatosk-real-app",
+  "version": 1,
+  "env": {
+    "started": "2026-11-16T03:36:29.737Z",
+    "target": "dev@localhost:2222",
+    "cdpPort": "9223",
+    "serverGit": "git version 2.43.0",
+    "appUrl": "http://localhost:1420/",
+    "forge": true,
+    "finished": "2026-11-16T03:41:25.237Z"
+  },
+  "summary": {
+    "total": 64,
+    "pass": 64,
+    "fail": 0,
+    "skip": 0,
+    "ms": 222580
+  },
+  "results": [
+    {
+      "id": "connect.freeform",
+      "area": "Connect",
+      "title": "Free-form user@host:port opens the picker at the home folder",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 1198,
+      "checks": [
+        {
+          "ok": true,
+          "what": "picker lists the server's home folder",
+          "detail": "e2e,fixtures,qa"
+        }
+      ],
+      "notes": [],
+      "timings": {
+        "connect → picker": 929
+      }
+    },
+    {
+      "id": "connect.otp",
+      "area": "Connect",
+      "title": "Key + one-time code (keyboard-interactive) through the OTP dialog",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 1581,
+      "checks": [
+        {
+          "ok": true,
+          "what": "the dialog is the OTP question",
+          "detail": "인증 코드 otp@localhost:2222 (otp@localhost) Verification code: 인증 앱에 뜬 코드를 입력하세요. 취"
+        },
+        {
+          "ok": true,
+          "what": "an OTP question was asked"
+        },
+        {
+          "ok": true,
+          "what": "the picker opened in /home/otp",
+          "detail": "/ home otp"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "connect.cancel",
+      "area": "Connect",
+      "title": "Cancel while connecting to an unroutable address",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 714,
+      "checks": [
+        {
+          "ok": true,
+          "what": "no error after a cancel"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "connect.badhost",
+      "area": "Connect",
+      "title": "Unknown host name: short message, ssh output under 자세히",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 698,
+      "checks": [
+        {
+          "ok": true,
+          "what": "an error is shown"
+        },
+        {
+          "ok": true,
+          "what": "the headline names the problem",
+          "detail": "서버 주소를 찾지 못했습니다. 주소를 확인하세요. 자세히 진단 정보 복사 다시 시도"
+        },
+        {
+          "ok": true,
+          "what": "details carry ssh's own words"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "connect.reconnect",
+      "area": "Connect",
+      "title": "Server process killed: offline banner, 다시 연결 restores the repo",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 2514,
+      "checks": [
+        {
+          "ok": true,
+          "what": "exactly one new ratatosk serve for this tab",
+          "detail": "55619"
+        },
+        {
+          "ok": true,
+          "what": "the changes list is back"
+        }
+      ],
+      "notes": [],
+      "timings": {
+        "reconnect": 472
+      }
+    },
+    {
+      "id": "picker.scan",
+      "area": "Repo picker",
+      "title": "Browse, path field and 저장소 찾기",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 2171,
+      "checks": [
+        {
+          "ok": true,
+          "what": "both sandboxes listed",
+          "detail": "저장소 5개를 찾았습니다 ~/e2e reconnect scan-a scan-b _remotes/reconnect.git _remotes/scan-a.git"
+        }
+      ],
+      "notes": [
+        "server has 3 work trees under /home/dev/e2e"
+      ],
+      "timings": {
+        "scan": 169
+      }
+    },
+    {
+      "id": "picker.init",
+      "area": "Repo picker",
+      "title": "새 저장소 creates an empty repository on the server",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 1990,
+      "checks": [
+        {
+          "ok": true,
+          "what": "git sees a work tree = \"true\"",
+          "detail": "true"
+        },
+        {
+          "ok": true,
+          "what": "no commits yet = \"0\"",
+          "detail": "0"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "picker.clone",
+      "area": "Repo picker",
+      "title": "Clone with progress lines; the clone opens and matches its source",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 2927,
+      "checks": [
+        {
+          "ok": true,
+          "what": "cloned HEAD equals the source's main = \"680b2b24574a9d6e605154be989b24017a1ad42d\"",
+          "detail": "680b2b24574a9d6e605154be989b24017a1ad42d"
+        },
+        {
+          "ok": true,
+          "what": "origin points at the source"
+        }
+      ],
+      "notes": [],
+      "timings": {
+        "clone → repo view": 155
+      }
+    },
+    {
+      "id": "picker.leave",
+      "area": "Repo picker",
+      "title": "다른 서버 disconnects and returns to the connect screen",
+      "file": "01-connect.mjs",
+      "status": "pass",
+      "ms": 1738,
+      "checks": [
+        {
+          "ok": true,
+          "what": "connect screen shown"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.stage-unstage",
+      "area": "Working changes",
+      "title": "Stage and unstage a file with the row buttons; 모두 스테이징 / 모두 빼기",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 3376,
+      "checks": [
+        {
+          "ok": true,
+          "what": "only notes.txt is staged",
+          "detail": "notes.txt"
+        },
+        {
+          "ok": true,
+          "what": "five staged entries in git status = \"5\"",
+          "detail": "5"
+        },
+        {
+          "ok": true,
+          "what": "모두 빼기 left the index clean"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.hunk",
+      "area": "Working changes",
+      "title": "Stage one hunk of a two-hunk file",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 2365,
+      "checks": [
+        {
+          "ok": true,
+          "what": "staged diff has the first hunk"
+        },
+        {
+          "ok": true,
+          "what": "staged diff leaves the second hunk out"
+        },
+        {
+          "ok": true,
+          "what": "second hunk still unstaged"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.lines",
+      "area": "Working changes",
+      "title": "Stage a single added line (line selection)",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 2434,
+      "checks": [
+        {
+          "ok": true,
+          "what": "the added line is staged"
+        },
+        {
+          "ok": true,
+          "what": "the removed line is not"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.discard",
+      "area": "Working changes",
+      "title": "Discard a modified file and an untracked file with a space in its name",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 2974,
+      "checks": [
+        {
+          "ok": true,
+          "what": "both discards landed on the server"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.ignore",
+      "area": "Working changes",
+      "title": "Ignore an untracked file from its context menu",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 2245,
+      "checks": [
+        {
+          "ok": true,
+          "what": "git now ignores new.txt"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.image-diff",
+      "area": "Working changes",
+      "title": "Binary PNG shows before/after images decoded from the server",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 1845,
+      "checks": [
+        {
+          "ok": true,
+          "what": "both sides are the 8×8 sandbox PNGs",
+          "detail": "8,8"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "changes.live",
+      "area": "Working changes",
+      "title": "A change made on the server shows up live with a toast",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 2512,
+      "checks": [
+        {
+          "ok": true,
+          "what": "seen within 5 s",
+          "detail": "358"
+        },
+        {
+          "ok": true,
+          "what": "toast 서버에서 바뀜"
+        }
+      ],
+      "notes": [
+        "server edit → row visible in 358 ms"
+      ],
+      "timings": {}
+    },
+    {
+      "id": "commit.basic",
+      "area": "Commit",
+      "title": "Commit summary + description; Ctrl+Enter; graph and server agree",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 3925,
+      "checks": [
+        {
+          "ok": true,
+          "what": "commit body = \"Body line one.\\n\\nBody line two.\"",
+          "detail": "Body line one.\n\nBody line two."
+        }
+      ],
+      "notes": [],
+      "timings": {
+        "commit": 679
+      }
+    },
+    {
+      "id": "commit.amend",
+      "area": "Commit",
+      "title": "Amend prefills the last message and replaces the commit",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 4291,
+      "checks": [
+        {
+          "ok": true,
+          "what": "HEAD is a new commit"
+        },
+        {
+          "ok": true,
+          "what": "same parent = \"0534c91c7c4904224702ff3745d355879b91e9c6\"",
+          "detail": "0534c91c7c4904224702ff3745d355879b91e9c6"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "commit.trailers",
+      "area": "Commit",
+      "title": "Sign-off and co-author trailers",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 3428,
+      "checks": [
+        {
+          "ok": true,
+          "what": "Signed-off-by trailer",
+          "detail": "With trailers\n\nCo-authored-by: E2E Author <author@example.invalid>\nSigned-off-by: E2E Author <author@example.invalid>"
+        },
+        {
+          "ok": true,
+          "what": "Co-authored-by trailer",
+          "detail": "With trailers\n\nCo-authored-by: E2E Author <author@example.invalid>\nSigned-off-by: E2E Author <author@example.invalid>"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "commit.sign",
+      "area": "Commit",
+      "title": "Signed commit with the throwaway GPG test key (서명: 켜기)",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 3681,
+      "checks": [
+        {
+          "ok": true,
+          "what": "the fixture GPG key exists (make-fixtures.sh)",
+          "detail": "6369C5ED6032C7F00D28974CBD520DE38C072F23"
+        },
+        {
+          "ok": true,
+          "what": "git verifies a good signature = \"G\"",
+          "detail": "G"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "commit.template",
+      "area": "Commit",
+      "title": "commit.template prefills the box",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 1876,
+      "checks": [
+        {
+          "ok": true,
+          "what": "summary prefilled from commit.template"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "commit.undo",
+      "area": "Commit",
+      "title": "Undo the last commit: branch moves back, changes stay staged, message comes back",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 4624,
+      "checks": [
+        {
+          "ok": true,
+          "what": "changes are still staged"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "commit.hook-fail",
+      "area": "Commit",
+      "title": "A failing pre-commit hook shows its output; 훅 건너뛰기 commits",
+      "file": "02-changes.mjs",
+      "status": "pass",
+      "ms": 3936,
+      "checks": [
+        {
+          "ok": true,
+          "what": "the hook's output is shown"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.create",
+      "area": "Branches",
+      "title": "Create a branch from the toolbar (create + switch)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2664,
+      "checks": [
+        {
+          "ok": true,
+          "what": "starts at main = \"680b2b24574a9d6e605154be989b24017a1ad42d\"",
+          "detail": "680b2b24574a9d6e605154be989b24017a1ad42d"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.checkout",
+      "area": "Branches",
+      "title": "Switch branch from the sidebar (double-click, confirm)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2226,
+      "checks": [
+        {
+          "ok": true,
+          "what": "toolbar shows topic"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.remote-checkout",
+      "area": "Branches",
+      "title": "Remote-only branch → local tracking branch",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 13315,
+      "checks": [
+        {
+          "ok": true,
+          "what": "tracks origin/topic = \"origin/topic\"",
+          "detail": "origin/topic"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.rename-delete",
+      "area": "Branches",
+      "title": "Rename and delete (merged) branches",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3554,
+      "checks": [
+        {
+          "ok": true,
+          "what": "old name gone = \"\"",
+          "detail": ""
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.force-delete",
+      "area": "Branches",
+      "title": "Unmerged branch: 그래도 지우기 force-deletes",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2454,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.merge",
+      "area": "Branches",
+      "title": "Merge topic into main from the branch menu",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2946,
+      "checks": [
+        {
+          "ok": true,
+          "what": "topic is merged"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "branch.rebase",
+      "area": "Branches",
+      "title": "Rebase the current branch onto another (plain)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2631,
+      "checks": [
+        {
+          "ok": true,
+          "what": "three topic commits on top = \"3\"",
+          "detail": "3"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "sync.push",
+      "area": "Sync",
+      "title": "Push the current branch; push a non-current branch with upstream",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 4033,
+      "checks": [
+        {
+          "ok": true,
+          "what": "feature tracks origin/feature = \"origin/feature\"",
+          "detail": "origin/feature"
+        }
+      ],
+      "notes": [],
+      "timings": {
+        "push": 575
+      }
+    },
+    {
+      "id": "sync.fetch-pull",
+      "area": "Sync",
+      "title": "Fetch sees a commit pushed elsewhere; Pull fast-forwards",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3312,
+      "checks": [],
+      "notes": [],
+      "timings": {
+        "fetch": 586,
+        "pull": 608
+      }
+    },
+    {
+      "id": "sync.force-push",
+      "area": "Sync",
+      "title": "Rejected push offers 강제 Push (force-with-lease)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3500,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "history.checkout-commit",
+      "area": "History",
+      "title": "Check out a commit and a tag (detached HEAD)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2657,
+      "checks": [
+        {
+          "ok": true,
+          "what": "HEAD is detached"
+        },
+        {
+          "ok": true,
+          "what": "toolbar says 분리된 HEAD"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "history.cherry-revert",
+      "area": "History",
+      "title": "Cherry-pick a topic commit, then revert it",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 4389,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "history.reset",
+      "area": "History",
+      "title": "Reset soft and hard",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3449,
+      "checks": [
+        {
+          "ok": true,
+          "what": "soft keeps the change staged"
+        },
+        {
+          "ok": true,
+          "what": "work tree clean after hard = \"\"",
+          "detail": ""
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "history.undo-redo",
+      "area": "History",
+      "title": "Toolbar undo/redo of a branch creation (server journal)",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3396,
+      "checks": [
+        {
+          "ok": true,
+          "what": "still on main = \"main\"",
+          "detail": "main"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "stash.save-pop",
+      "area": "Stash, tags, remotes",
+      "title": "Stash with a message, view it, pop it back",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3147,
+      "checks": [
+        {
+          "ok": true,
+          "what": "work tree clean (untracked included) = \"\"",
+          "detail": ""
+        },
+        {
+          "ok": true,
+          "what": "untracked files went into the stash"
+        },
+        {
+          "ok": true,
+          "what": "changes are back"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "stash.partial-drop",
+      "area": "Stash, tags, remotes",
+      "title": "Stash one file from the work-in-progress row, apply keeps the stash, drop removes it",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 4378,
+      "checks": [
+        {
+          "ok": true,
+          "what": "notes.txt and other files are changed",
+          "detail": " M img/logo.png |  M notes.txt |  M src/app.py | ?? new.txt | ?? \"space name.txt\""
+        },
+        {
+          "ok": true,
+          "what": "only notes.txt went into the stash = \"notes.txt\"",
+          "detail": "notes.txt"
+        },
+        {
+          "ok": true,
+          "what": "the other changes stay in the work tree = \" M img/logo.png |  M src/app.py | ?? new.txt | ?? \\\"space name.txt\\\"\"",
+          "detail": " M img/logo.png |  M src/app.py | ?? new.txt | ?? \"space name.txt\""
+        },
+        {
+          "ok": true,
+          "what": "the stash is kept after apply"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "tags.create-push-delete",
+      "area": "Stash, tags, remotes",
+      "title": "Annotated tag on a commit, push it, delete it on the remote",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 5156,
+      "checks": [
+        {
+          "ok": true,
+          "what": "annotated tag object = \"tag\"",
+          "detail": "tag"
+        },
+        {
+          "ok": true,
+          "what": "tag on Add logo = \"bdc53db98e0991c0eb85f87bc37860497080564d\"",
+          "detail": "bdc53db98e0991c0eb85f87bc37860497080564d"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "remotes.add-rename-remove",
+      "area": "Stash, tags, remotes",
+      "title": "Add, fetch, rename and remove a remote",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 5018,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "graph.hide-solo",
+      "area": "Graph",
+      "title": "Hide a branch, solo a branch, show all",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 3347,
+      "checks": [
+        {
+          "ok": true,
+          "what": "solo shows only feature + HEAD history",
+          "detail": "8 rows, 8 expected"
+        },
+        {
+          "ok": true,
+          "what": "topic's commits are out of the solo view"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "graph.order",
+      "area": "Graph",
+      "title": "Graph order 커밋 날짜순 matches git log --date-order",
+      "file": "03-branches.mjs",
+      "status": "pass",
+      "ms": 2940,
+      "checks": [
+        {
+          "ok": true,
+          "what": "first six rows equal git log --all --date-order",
+          "detail": "Feature work | Update readme | Topic: second | Topic: first | Extend notes | Add logo vs Feature work | Update readme | Topic: second | Topic: first | Extend notes | Add logo"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "conflict.merge-editor",
+      "area": "Conflicts",
+      "title": "Banner, merge editor (ours for every hunk), save and continue",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 4571,
+      "checks": [
+        {
+          "ok": true,
+          "what": "file has our side, no markers"
+        },
+        {
+          "ok": true,
+          "what": "merge commit has two parents = 3",
+          "detail": "3"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "conflict.abort",
+      "area": "Conflicts",
+      "title": "중단 aborts the merge",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2340,
+      "checks": [
+        {
+          "ok": true,
+          "what": "HEAD unchanged = \"22cb6e0e3b5476aecf00b10c21393fa248475945\"",
+          "detail": "22cb6e0e3b5476aecf00b10c21393fa248475945"
+        },
+        {
+          "ok": true,
+          "what": "work tree clean = \"\"",
+          "detail": ""
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "conflict.binary-theirs",
+      "area": "Conflicts",
+      "title": "Binary conflict: take theirs from the file menu",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2368,
+      "checks": [
+        {
+          "ok": true,
+          "what": "index has theirs' blob = \"07e3cb68bf3ce7bb66d2ee8e3634df6efeb44ddd\"",
+          "detail": "07e3cb68bf3ce7bb66d2ee8e3634df6efeb44ddd"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "conflict.delete-modify",
+      "area": "Conflicts",
+      "title": "Delete/modify conflicts: keep one, delete the other",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2420,
+      "checks": [
+        {
+          "ok": true,
+          "what": "removed-by-us.txt kept = \"kept\"",
+          "detail": "kept"
+        },
+        {
+          "ok": true,
+          "what": "removed-by-them.txt deleted = \"gone\"",
+          "detail": "gone"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "rebase.interactive-drop-reword",
+      "area": "Interactive rebase",
+      "title": "Plan from a base commit: drop one, reword one",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3894,
+      "checks": [
+        {
+          "ok": true,
+          "what": "Topic 2 dropped",
+          "detail": "Topic 3, reworded | Topic 1"
+        },
+        {
+          "ok": true,
+          "what": "Topic 1 kept"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "rebase.keep-merges",
+      "area": "Interactive rebase",
+      "title": "Rebase onto main keeping both merges (rebase-merges fixture)",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2985,
+      "checks": [
+        {
+          "ok": true,
+          "what": "merge count kept = 2",
+          "detail": "2"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.submodule-init",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "Initialize an uninitialized submodule (docs)",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2241,
+      "checks": [
+        {
+          "ok": true,
+          "what": "git submodule status no longer marks docs as uninitialized"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.worktree-add-prune",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "Add a worktree with a new branch; prune the deleted one",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 4645,
+      "checks": [
+        {
+          "ok": true,
+          "what": "on the new branch = \"e2e-wt\"",
+          "detail": "e2e-wt"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.gitflow-finish",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "Gitflow: finish feature/login into develop",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2748,
+      "checks": [
+        {
+          "ok": true,
+          "what": "develop contains feature/login"
+        },
+        {
+          "ok": true,
+          "what": "feature branch deleted = \"\"",
+          "detail": ""
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.lfs-image",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "LFS-tracked PNG changed in the work tree shows an image diff",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 1550,
+      "checks": [
+        {
+          "ok": true,
+          "what": "before and after decoded (real LFS objects smudged by the server)"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.signatures",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "Signature badges match git's %G? for the signed fixture",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2990,
+      "checks": [
+        {
+          "ok": true,
+          "what": "git %G? for \"Signed with the GPG test key (good)\" = \"G\"",
+          "detail": "G"
+        },
+        {
+          "ok": true,
+          "what": "git %G? for \"Signed with the SSH test key (good)\" = \"G\"",
+          "detail": "G"
+        },
+        {
+          "ok": true,
+          "what": "git %G? for \"Signed by a GPG key nobody here knows\" = \"E\"",
+          "detail": "E"
+        },
+        {
+          "ok": true,
+          "what": "git %G? for \"Signed by an SSH key not in allowed_signers\" = \"U\"",
+          "detail": "U"
+        },
+        {
+          "ok": true,
+          "what": "every badge shown"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "extras.lfs-locks-forgejo",
+      "area": "Submodules, worktrees, gitflow, LFS",
+      "title": "LFS lock and unlock against the local Forgejo's LFS server",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3592,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "terminal.shell",
+      "area": "Terminal",
+      "title": "Built-in terminal runs a command in the repo folder on the server",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 5561,
+      "checks": [
+        {
+          "ok": true,
+          "what": "shell started in the repo folder = \"/home/dev/e2e/term\"",
+          "detail": "/home/dev/e2e/term"
+        },
+        {
+          "ok": true,
+          "what": "shell evaluated the command = \"RATATOSK_42\"",
+          "detail": "RATATOSK_42"
+        },
+        {
+          "ok": true,
+          "what": "tab still open after Ctrl+W in the terminal"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "agentless.commit",
+      "area": "Agentless mode",
+      "title": "Agentless connection: open, stage, commit, live update",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 6731,
+      "checks": [
+        {
+          "ok": true,
+          "what": "no ratatosk serve started for this tab = 0",
+          "detail": "0"
+        },
+        {
+          "ok": true,
+          "what": "the UI says it runs agentless"
+        }
+      ],
+      "notes": [
+        "agentless poll noticed a server edit in 2989 ms"
+      ],
+      "timings": {
+        "agentless open": 1391
+      }
+    },
+    {
+      "id": "forge.account-pr-checkout",
+      "area": "PR / issues (Forgejo)",
+      "title": "Connect a Forgejo account, list PRs, check out PR #1",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3807,
+      "checks": [
+        {
+          "ok": true,
+          "what": "Forgejo has an open PR",
+          "detail": "2"
+        },
+        {
+          "ok": true,
+          "what": "PR rows = open PRs on Forgejo = 2",
+          "detail": "2"
+        },
+        {
+          "ok": true,
+          "what": "switched to it = \"pr/1\"",
+          "detail": "pr/1"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "forge.create-pr",
+      "area": "PR / issues (Forgejo)",
+      "title": "Push a branch and create a PR from the sidebar",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3032,
+      "checks": [
+        {
+          "ok": true,
+          "what": "title prefilled from the last commit = \"E2E pull request\"",
+          "detail": "E2E pull request"
+        },
+        {
+          "ok": true,
+          "what": "PR title from the last commit = \"E2E pull request\"",
+          "detail": "E2E pull request"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "graph.big-history",
+      "area": "Graph",
+      "title": "git.git: open, End to the root commit, search and jump",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 17725,
+      "checks": [],
+      "notes": [],
+      "timings": {
+        "open git.git (first rows)": 745,
+        "End → root commit row": 141,
+        "search → first hit": 15164
+      }
+    },
+    {
+      "id": "app.theme-language-zoom",
+      "area": "App",
+      "title": "Theme switch from settings, zoom keys",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 2867,
+      "checks": [
+        {
+          "ok": true,
+          "what": "data-theme light → dark"
+        },
+        {
+          "ok": true,
+          "what": "zoom stepped up",
+          "detail": "1.1"
+        },
+        {
+          "ok": true,
+          "what": "zoom back to 100%"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "app.palette-fetch",
+      "area": "App",
+      "title": "Command palette runs Fetch (FETCH_HEAD touched on the server)",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3968,
+      "checks": [],
+      "notes": [],
+      "timings": {}
+    },
+    {
+      "id": "app.session-restore",
+      "area": "App",
+      "title": "Reload offers the last tabs; 다시 열기 reconnects the selected one",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 3937,
+      "checks": [
+        {
+          "ok": true,
+          "what": "the restored tab is the sandbox repo"
+        }
+      ],
+      "notes": [
+        "restored /home/dev/e2e/restore"
+      ],
+      "timings": {}
+    },
+    {
+      "id": "app.example-repo",
+      "area": "App",
+      "title": "Example repo opens with no server traffic",
+      "file": "04-advanced.mjs",
+      "status": "pass",
+      "ms": 1053,
+      "checks": [
+        {
+          "ok": true,
+          "what": "no server process started = 0",
+          "detail": "0"
+        }
+      ],
+      "notes": [],
+      "timings": {}
+    }
+  ]
+}

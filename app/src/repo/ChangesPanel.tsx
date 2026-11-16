@@ -96,6 +96,7 @@ export function ChangesPanel({
   const [showOpts, setShowOpts] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [discard, setDiscard] = useState<string[] | null>(null);
+  const [unlockPath, setUnlockPath] = useState<string | null>(null);
   const [confirmHunk, setConfirmHunk] = useState<{ index: number; hunk: Hunk; lines: number[] | null } | null>(null);
   const [bigNonce, setBigNonce] = useState(0);
   const demoDone = useRef(false);
@@ -400,7 +401,9 @@ export function ChangesPanel({
       const lock = locks.find((l) => l.path === f.path);
       items.push({ kind: "sep" });
       if (!lock) items.push({ label: t("LFS 잠그기"), icon: <Lock size={13} />, tip: t("다른 사람이 이 파일을 Push하지 못하게 잠급니다"), onSelect: () => void lfsRun({ type: "lfsLock", path: f.path }, t("잠그지 못했습니다")) });
-      else if (lock.ours !== false) items.push({ label: t("LFS 잠금 풀기"), icon: <LockOpen size={13} />, onSelect: () => void lfsRun({ type: "lfsUnlock", path: f.path, force: false }, t("잠금을 풀지 못했습니다")) });
+      // Every file listed here has changes, and git lfs unlocks a changed file only with --force.
+      // For our own lock that is safe; ask first, since the changes are not pushed yet.
+      else if (lock.ours !== false) items.push({ label: t("LFS 잠금 풀기"), icon: <LockOpen size={13} />, onSelect: () => setUnlockPath(f.path) });
       else
         items.push({
           label: t("{owner}의 잠금 강제로 풀기", { owner: lock.owner ?? t("다른 사람") }),
@@ -694,6 +697,15 @@ export function ChangesPanel({
             )
           }
           onClose={() => setConfirmHunk(null)}
+        />
+      )}
+      {unlockPath && (
+        <ConfirmDialog
+          title={t("LFS 잠금 풀기")}
+          confirmLabel={t("풀기")}
+          message={t("{name}에 아직 커밋하지 않은 변경이 있습니다. 잠금을 풀면 다른 사람이 이 파일을 먼저 Push할 수 있습니다.", { name: splitPath(unlockPath).name })}
+          onConfirm={() => void lfsRun({ type: "lfsUnlock", path: unlockPath, force: true }, t("잠금을 풀지 못했습니다"))}
+          onClose={() => setUnlockPath(null)}
         />
       )}
       {mergePath && (

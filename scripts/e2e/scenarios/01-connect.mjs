@@ -75,9 +75,9 @@ export default [
     area: "Connect",
     title: "Server process killed: offline banner, 다시 연결 restores the repo",
     run: async (c) => {
-      const before = new Set(c.sh(`pgrep -u dev -f '[s]trata serve' || true`).split("\n").filter(Boolean));
+      const before = new Set(c.sh(`pgrep -u dev -f '[r]atatosk serve' || true`).split("\n").filter(Boolean));
       await openSandbox(c, "play", "reconnect");
-      const now = c.sh(`pgrep -u dev -f '[s]trata serve' || true`).split("\n").filter(Boolean);
+      const now = c.sh(`pgrep -u dev -f '[r]atatosk serve' || true`).split("\n").filter(Boolean);
       const mine = now.filter((p) => !before.has(p));
       c.check(mine.length === 1, "exactly one new ratatosk serve for this tab", now.join(","));
       c.sh(`kill ${mine[0]}`);

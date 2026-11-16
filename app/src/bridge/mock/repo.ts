@@ -376,7 +376,9 @@ export class MockRepo {
     return [{ type: "workTreeChanged", paths: [path] }];
   }
 
-  lfsUnlock(path: string): Event[] {
+  lfsUnlock(path: string, force: boolean): Event[] {
+    // Like git lfs: a file with uncommitted changes unlocks only with --force.
+    if (!force && this.files.some((f) => f.path === path)) fail("gitFailed", "Cannot unlock file with uncommitted changes");
     this.locks = this.locks.filter((l) => l.path !== path);
     return [{ type: "workTreeChanged", paths: [path] }];
   }

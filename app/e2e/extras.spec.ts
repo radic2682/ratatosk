@@ -103,6 +103,13 @@ test.describe("LFS", () => {
     await fileRow(page, "mockup.psd").click({ button: "right" });
     await expect(menu(page).getByRole("menuitem", { name: "LFS 잠그기" })).toHaveCount(0);
     await pick(page, "LFS 잠금 풀기");
+    // The file has uncommitted changes, which git lfs unlocks only with --force: ask first.
+    const d = dialog(page);
+    await expect(d).toContainText("mockup.psd에 아직 커밋하지 않은 변경이 있습니다");
+    await d.getByRole("button", { name: "풀기" }).click();
+    await expect(d).toHaveCount(0);
+    const unlock = await page.evaluate(() => (window as unknown as { __ratatoskMock: { requests: { type: string; force?: boolean }[] } }).__ratatoskMock.requests.filter((r) => r.type === "lfsUnlock"));
+    expect(unlock).toEqual([expect.objectContaining({ path: "design/mockup.psd", force: true })]);
     await fileRow(page, "mockup.psd").click({ button: "right" });
     await expect(menu(page).getByRole("menuitem", { name: "LFS 잠그기" })).toBeVisible();
   });
