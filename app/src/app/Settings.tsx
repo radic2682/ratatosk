@@ -14,6 +14,7 @@ import type { ThemePref } from "../ui/theme";
 import { cx } from "../ui/util";
 import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { AccountsSettings } from "../forge/AccountsSettings";
+import { forge, onAccountsChanged } from "../forge/api";
 import { AiSettingsSection } from "../ai/AiSettingsSection";
 import { AboutBody } from "./About";
 import type { SettingsSection } from "./appEvents";
@@ -22,7 +23,21 @@ import type { ConnectMode } from "../bridge";
 
 
 
-function Row({ label, desc, htmlFor, children }: { label: string; desc?: string; htmlFor?: string; children: ReactNode }) {
+/** What the profile photo source sends where (shown under the setting). */
+function avatarDesc(p: AvatarPref): string {
+  switch (p) {
+    case "gravatar":
+      return t("작성자 이메일의 MD5 해시를 gravatar.com에 보내 사진을 받아 옵니다.");
+    case "forge":
+      return t("저장소 원격이 있는 서버에 연결한 계정으로 작성자 이메일과 커밋 SHA를 보내 사진을 받아 옵니다. 다른 서버로는 보내지 않습니다.");
+    case "forgeGravatar":
+      return t("먼저 저장소 원격이 있는 서버에 연결한 계정으로 사진을 찾습니다. 없으면 작성자 이메일의 MD5 해시를 gravatar.com에 보냅니다.");
+    default:
+      return t("그래프와 커밋 정보에 작성자 사진을 보입니다. 끄면 아무 요청도 보내지 않습니다.");
+  }
+}
+
+function Row({ label, desc, htmlFor, children }: { label: string; desc?: ReactNode; htmlFor?: string; children: ReactNode }) {
   return (
     <div className="set-row">
       <div className="set-text">
@@ -33,7 +48,7 @@ function Row({ label, desc, htmlFor, children }: { label: string; desc?: string;
         ) : (
           <span className="set-label">{label}</span>
         )}
-        {desc && <span className="set-desc">{desc}</span>}
+        {typeof desc === "string" ? <span className="set-desc">{desc}</span> : desc}
       </div>
       <div className="set-ctl">{children}</div>
     </div>
@@ -58,6 +73,17 @@ export function SettingsDialog({
   const zoom = useZoom();
   const [lang, setLang] = useState<LangPref>(getLangPref);
   const [avatar, setAvatar] = useState<AvatarPref>(getAvatarPref);
+  // For the "no account connected" note under 프로필 사진 (a local file read, no network).
+  const [accountCount, setAccountCount] = useState<number | null>(null);
+  useEffect(() => {
+    const read = () =>
+      void forge
+        .accounts()
+        .then((a) => setAccountCount(a.length))
+        .catch(() => setAccountCount(null));
+    read();
+    return onAccountsChanged(read);
+  }, []);
   const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
   const navRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -122,11 +148,11 @@ export function SettingsDialog({
         <Row label={t("지난 탭 다시 열기")} desc={t("앱을 열 때 지난번에 열어 둔 탭을 다시 열지 묻습니다. 서버 주소와 저장소 경로만 기억합니다.")} htmlFor="set-restore">
           <Switch id="set-restore" label={t("지난 탭 다시 열기")} checked={prefs.restoreSession} onChange={(v) => setPref("restoreSession", v)} />
         </Row>
-        <Row label={t("자동 Fetch")} desc={t("열린 저장소마다 정해진 간격으로 Fetch합니다.")}>
+        <Row label={t("자동 Fetch")} desc={t("열린 저장소마다 정해진 간격으로, 그리고 앱 창으로 돌아올 때 Fetch합니다.")}>
           <Select
             label={t("자동 Fetch")}
             value={String(autoMin)}
-            options={[0, 5, 15, 30].map((m) => ({ value: String(m), label: m ? t("{n}분마다", { n: m }) : t("끄기") }))}
+            options={[0, 1, 5, 15, 30].map((m) => ({ value: String(m), label: m ? t("{n}분마다", { n: m }) : t("끄기") }))}
             onChange={(v) => {
               const m = Number(v);
               setAutoMin(m);
@@ -164,13 +190,30 @@ export function SettingsDialog({
             onChange={(o) => setPref("graphOrder", o)}
           />
         </Row>
-        <Row label={t("프로필 사진")} desc={t("켜면 작성자 이메일로 Gravatar에서 사진을 받아 옵니다. 그때마다 gravatar.com에 요청을 보냅니다.")}>
+        <Row
+          label={t("프로필 사진")}
+          desc={
+            <>
+              <span className="set-desc">{avatarDesc(avatar)}</span>
+              {(avatar === "forge" || avatar === "forgeGravatar") && accountCount === 0 && (
+                <span className="set-desc">
+                  {t("연결한 계정이 없습니다.")}{" "}
+                  <button type="button" className="link-btn inline" onClick={() => setSection("accounts")}>
+                    {t("계정 설정 열기")}
+                  </button>
+                </span>
+              )}
+            </>
+          }
+        >
           <Select<AvatarPref>
             label={t("프로필 사진")}
             value={avatar}
             options={[
               { value: "off", label: t("끄기") },
               { value: "gravatar", label: "Gravatar" },
+              { value: "forge", label: t("연결한 계정") },
+              { value: "forgeGravatar", label: t("연결한 계정, 없으면 Gravatar") },
             ]}
             onChange={(p) => {
               setAvatar(p);

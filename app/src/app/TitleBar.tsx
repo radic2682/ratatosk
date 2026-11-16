@@ -17,6 +17,7 @@ export function tabTitle(tab: Tab): { name: string; host?: string } {
   if (tab.phase === "repo" && tab.info) return { name: tab.info.name, host: tab.demo ? undefined : tab.hostLabel };
   if (tab.restore && tab.target) return { name: tab.restorePath ? repoName(tab.restorePath) : tab.hostLabel ?? tab.target, host: tab.restorePath ? tab.hostLabel : undefined };
   if (tab.phase === "picker") return { name: t("저장소 고르기"), host: tab.hostLabel };
+  if (tab.pendingRepo && (tab.conn === "connecting" || tab.conn === "uploading" || tab.conn === "ready")) return { name: repoName(tab.pendingRepo), host: tab.demo ? undefined : tab.hostLabel };
   if (tab.conn === "connecting" || tab.conn === "uploading") return { name: t("연결 중"), host: tab.hostLabel };
   return { name: t("새 연결") };
 }
@@ -43,6 +44,9 @@ export function WindowButtons() {
     </div>
   );
 }
+
+/** How long a new tab takes to slide into the strip (matches .tab.tab-in in styles.css). */
+const TAB_IN_MS = 180;
 
 export function TitleBar({
   tabs,
@@ -94,13 +98,18 @@ export function TitleBar({
                   : tab.conn === "closed"
                     ? t("연결 끊김")
                     : t("연결 안 됨");
+          // Every tab view draws its own title bar, so one mounting mid-slide continues the slide
+          // (negative delay) instead of starting it again.
+          const age = tab.born ? Date.now() - tab.born : Infinity;
+          const entering = age < TAB_IN_MS;
           return (
             <div
               key={tab.id}
               role="tab"
               tabIndex={0}
               aria-selected={tab.id === active}
-              className={cx("tab", tab.id === active && "on")}
+              className={cx("tab", tab.id === active && "on", entering && "tab-in")}
+              style={entering ? { animationDelay: `-${Math.max(0, age)}ms` } : undefined}
               data-tauri-drag-region="false"
               onMouseDown={(e) => {
                 if (e.button === 1) {

@@ -9,7 +9,8 @@ import { dialog, expect, menu, mock, open, pick, test, view } from "./fixtures";
 const unstagedList = (page: Page) => view(page).getByRole("listbox", { name: "스테이징 안 됨" });
 const stagedList = (page: Page) => view(page).getByRole("listbox", { name: "스테이징됨" });
 const file = (list: Locator, name: string) => list.getByRole("option").filter({ has: list.page().locator(".n", { hasText: new RegExp(`^${name.replace(/\./g, "\\.")}$`) }) });
-const diff = (page: Page) => view(page).locator(".diff");
+/** The picked file's diff, over the graph pane. */
+const diff = (page: Page) => view(page).locator(".diff-pane");
 const hunks = (page: Page) => diff(page).locator(".hunk");
 const blockHead = (page: Page, which: "unstaged" | "staged") => view(page).locator(".blk .bh").nth(which === "unstaged" ? 0 : 1);
 
@@ -20,8 +21,11 @@ async function sent(page: Page, type: string): Promise<Record<string, unknown>[]
 
 async function select(page: Page, list: Locator, name: string) {
   await file(list, name).click();
-  await expect(diff(page).locator(".diff-name")).toContainText(name);
+  await expect(diff(page).locator(".dov-path")).toContainText(name);
 }
+
+/** Line tests click lines in the inline (one column) view, where they read top to bottom. */
+const INLINE = { storage: { "ratatosk.diffMode": '"inline"' } };
 
 test.describe("staging files", () => {
   test("hover buttons stage and unstage one file", async ({ page }) => {
@@ -84,7 +88,8 @@ test.describe("staging files", () => {
     const items = menu(page).getByRole("menuitem");
     await expect(items.filter({ hasText: /^스테이징$/ })).toHaveCount(1);
     await expect(items.filter({ hasText: "변경 버리기" })).toHaveCount(1);
-    await expect(items.filter({ hasText: "크게 보기" })).toHaveCount(1);
+    // A click on the row already opens its diff over the graph: no separate 크게 보기.
+    await expect(items.filter({ hasText: "크게 보기" })).toHaveCount(0);
     await expect(items.filter({ hasText: "파일 기록" })).toHaveCount(1);
     // Not an untracked file: no ignore entries.
     await expect(items.filter({ hasText: "무시" })).toHaveCount(0);
@@ -110,7 +115,7 @@ test.describe("staging files", () => {
     await expect(renamed.locator(".fp")).toContainText("render.ts →");
     await expect(renamed.getByLabel("이름 바뀜")).toHaveCount(1);
     await renamed.click();
-    await expect(diff(page).locator(".diff-name")).toHaveText("render.ts → draw.ts");
+    await expect(diff(page).locator(".dov-path")).toHaveText("src/graph/render.ts → src/graph/draw.ts");
     await renamed.hover();
     await renamed.getByRole("button", { name: "빼기" }).click();
     await expect(file(st, "draw.ts")).toHaveCount(0);
@@ -138,6 +143,7 @@ test.describe("hunks and lines", () => {
     await open(page, "main");
     const un = unstagedList(page);
     const st = stagedList(page);
+    await select(page, un, "lanes.ts");
     await expect(file(un, "lanes.ts")).toHaveClass(/cur/);
     await expect(hunks(page)).toHaveCount(2);
     const stagedBefore = await file(st, "lanes.ts").locator(".pm").innerText();
@@ -157,7 +163,8 @@ test.describe("hunks and lines", () => {
   });
 
   test("selecting lines stages only those lines", async ({ page }) => {
-    await open(page, "main");
+    await open(page, "main", INLINE);
+    await select(page, unstagedList(page), "lanes.ts");
     const st = stagedList(page);
     const lines = diff(page).locator(".dl.pickable");
     await expect(lines.first()).toHaveAttribute("aria-checked", "false");
@@ -191,7 +198,8 @@ test.describe("hunks and lines", () => {
   });
 
   test("selecting every changed line of a hunk stages the whole hunk", async ({ page }) => {
-    await open(page, "main");
+    await open(page, "main", INLINE);
+    await select(page, unstagedList(page), "lanes.ts");
     const lines = diff(page).locator(".hunk").first().locator(".dl.pickable");
     const n = await lines.count();
     for (let i = 0; i < n; i++) await lines.nth(i).click();
@@ -202,7 +210,7 @@ test.describe("hunks and lines", () => {
   });
 
   test("unstage chosen lines from the staged side", async ({ page }) => {
-    await open(page, "main", { flags: ["rename"] });
+    await open(page, "main", { flags: ["rename"], ...INLINE });
     await select(page, stagedList(page), "virtual-scroll.ts");
     const lines = diff(page).locator(".dl.pickable");
     await lines.first().click();
@@ -253,6 +261,7 @@ test.describe("discarding", () => {
 
   test("discard one hunk asks first, then drops it", async ({ page }) => {
     await open(page, "main");
+    await select(page, unstagedList(page), "lanes.ts");
     await expect(hunks(page)).toHaveCount(2);
     await hunks(page).first().getByRole("button", { name: "이 부분 버리기" }).click();
     await expect(dialog(page)).toContainText("이 부분 버리기");
@@ -267,7 +276,8 @@ test.describe("discarding", () => {
   });
 
   test("discard chosen lines asks with the count and sends their indexes", async ({ page }) => {
-    await open(page, "main");
+    await open(page, "main", INLINE);
+    await select(page, unstagedList(page), "lanes.ts");
     const lines = diff(page).locator(".dl.add.pickable");
     await lines.first().click();
     await hunks(page).first().getByRole("button", { name: "선택한 줄 버리기" }).click();
@@ -320,7 +330,8 @@ test.describe("diff views", () => {
     await expect(diff(page)).toContainText("바이너리 파일이라 바뀐 내용을 보여 줄 수 없습니다.");
     await expect(hunks(page)).toHaveCount(0);
     await expect(file(unstagedList(page), "data.bin").locator(".bin")).toHaveText("바이너리");
-    // No wrap button without lines; 크게 보기 stays for binary files.
+    // No view options without lines.
+    await expect(diff(page).getByRole("radiogroup", { name: "보기 방식" })).toHaveCount(0);
     await expect(diff(page).getByRole("button", { name: "줄 바꿈" })).toHaveCount(0);
   });
 
@@ -369,6 +380,7 @@ test.describe("diff views", () => {
 
   test("syntax highlighting and word marks", async ({ page }) => {
     await open(page, "main", { flags: ["worddiff"] });
+    await select(page, unstagedList(page), "lanes.ts");
     await expect(diff(page).locator(".cd [class*=hljs-]").first()).toBeVisible();
     await select(page, unstagedList(page), "colors.ts");
     const marks = diff(page).locator(".dl .wd");
@@ -382,7 +394,8 @@ test.describe("diff views", () => {
   });
 
   test("wrap toggle is remembered", async ({ page }) => {
-    await open(page, "main");
+    await open(page, "main", INLINE);
+    await select(page, unstagedList(page), "lanes.ts");
     const btn = diff(page).getByRole("button", { name: "줄 바꿈", exact: true });
     await expect(btn).toHaveAttribute("aria-pressed", "false");
     await expect(diff(page).locator(".diff-body")).not.toHaveClass(/wrap/);
@@ -396,6 +409,7 @@ test.describe("diff views", () => {
 
   test("ignore whitespace hides the staging buttons and refetches", async ({ page }) => {
     await open(page, "main");
+    await select(page, unstagedList(page), "lanes.ts");
     await expect(diff(page).locator(".hunk-btn")).not.toHaveCount(0);
     await expect(diff(page).locator(".dl.pickable")).not.toHaveCount(0);
     const ws = diff(page).getByRole("button", { name: "공백 무시" });
@@ -409,19 +423,26 @@ test.describe("diff views", () => {
     await expect(ws).toHaveAttribute("aria-pressed", "false");
   });
 
-  test("diff header names the file and its first line", async ({ page }) => {
+  test("diff header names the file, its state and its line counts", async ({ page }) => {
     await open(page, "main");
-    await expect(diff(page).locator(".diff-name")).toHaveText("lanes.ts");
-    await expect(diff(page).locator(".diff-meta")).toHaveText(/· \d+번째 줄/);
+    await select(page, unstagedList(page), "lanes.ts");
+    const head = diff(page).locator(".dov-head");
+    await expect(head.locator(".dov-path")).toHaveText("src/graph/lanes.ts");
+    await expect(head.locator(".dov-dir")).toHaveText("src/graph/");
+    await expect(head.locator(".dov-state")).toHaveText("스테이징 안 됨");
+    const counts = await file(unstagedList(page), "lanes.ts").locator(".pm").innerText();
+    expect((await head.locator(".pm").innerText()).replace(/\s+/g, "")).toBe(counts.replace(/\s+/g, ""));
+    await select(page, stagedList(page), "lanes.ts");
+    await expect(head.locator(".dov-state")).toHaveText("스테이징됨");
   });
 });
 
-test.describe("big diff", () => {
-  test("bigdiff preset opens 크게 보기: split by default, switch to inline, Esc closes", async ({ page }) => {
+test.describe("diff pane over the graph", () => {
+  test("bigdiff preset opens the pane: split by default, switch to inline, Esc closes", async ({ page }) => {
     await open(page, "bigdiff");
-    const ov = page.locator(".diff-overlay");
+    const ov = diff(page);
     await expect(ov).toBeVisible();
-    await expect(ov).toHaveAttribute("role", "dialog");
+    await expect(ov).toHaveAttribute("role", "region");
     await expect(ov.locator(".dov-path")).toHaveText("src/graph/lanes.ts");
     const mode = ov.getByRole("radiogroup", { name: "보기 방식" });
     await expect(mode.getByRole("radio", { name: "나란히" })).toHaveAttribute("aria-checked", "true");
@@ -443,36 +464,141 @@ test.describe("big diff", () => {
 
     await page.keyboard.press("Escape");
     await expect(ov).toHaveCount(0);
+    await expect(file(unstagedList(page), "lanes.ts")).not.toHaveClass(/cur/);
   });
 
   test("the chosen mode is remembered and the close button works", async ({ page }) => {
     await open(page, "bigdiff", { storage: { "ratatosk.diffMode": '"inline"' } });
-    const ov = page.locator(".diff-overlay");
+    const ov = diff(page);
     await expect(ov.locator(".diff-body.inline")).toBeVisible();
     await expect(ov.getByRole("radio", { name: "한 줄로" })).toHaveAttribute("aria-checked", "true");
     await ov.getByRole("button", { name: "닫기" }).click();
     await expect(ov).toHaveCount(0);
-    // Reopen from the diff header.
-    await diff(page).getByRole("button", { name: "크게 보기" }).click();
-    await expect(page.locator(".diff-overlay")).toBeVisible();
+    // Focus goes back to the file's row; a click opens the diff again.
+    await expect(file(unstagedList(page), "lanes.ts")).toBeFocused();
+    await select(page, unstagedList(page), "lanes.ts");
+    await expect(diff(page).locator(".diff-body.inline")).toBeVisible();
   });
 
-  test("opens from the file menu and keeps staging reachable when closed", async ({ page }) => {
+  test("covers the graph pane and leaves the graph as it was", async ({ page }) => {
     await open(page, "main");
-    await file(unstagedList(page), "canvas.ts").click({ button: "right" });
-    await pick(page, "크게 보기");
-    const ov = page.locator(".diff-overlay");
-    await expect(ov.locator(".dov-path")).toHaveText("src/graph/canvas.ts");
-    await expect(ov.locator(".dov-head .pm")).toContainText("+5");
-    await expect(ov.locator(".dov-head .pm")).toContainText("-2");
-    // 공백 무시 is on the overlay too.
-    await ov.getByRole("button", { name: "공백 무시" }).click();
-    await expect(ov.getByRole("button", { name: "공백 무시" })).toHaveAttribute("aria-pressed", "true");
+    const graph = view(page).locator(".graph-pane");
+    const scroller = graph.locator(".grows");
+    await scroller.evaluate((el) => (el.scrollTop = 300));
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(300);
+    await select(page, unstagedList(page), "canvas.ts");
+    expect(await diff(page).boundingBox()).toEqual(await graph.boundingBox());
     await page.keyboard.press("Escape");
-    await expect(ov).toHaveCount(0);
+    await expect(diff(page)).toHaveCount(0);
+    expect(await scroller.evaluate((el) => el.scrollTop)).toBe(300);
   });
 
-  test("huge file: truncated note inline, header counts are the whole file", async ({ page }) => {
+  test("Enter on a row moves focus into the diff; Esc gives it back to the row", async ({ page }) => {
+    await open(page, "main");
+    const row = file(unstagedList(page), "canvas.ts");
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(diff(page).locator(".dov-path")).toHaveText("src/graph/canvas.ts");
+    await expect(diff(page).locator(".diff-body")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(diff(page)).toHaveCount(0);
+    await expect(row).toBeFocused();
+    // A click opens it again without taking focus from the list.
+    await row.click();
+    await expect(diff(page).locator(".diff-body")).toBeVisible();
+    await expect(row).toBeFocused();
+  });
+
+  test("↑/↓ in the list keeps focus there and the diff follows", async ({ page }) => {
+    await open(page, "main");
+    await select(page, unstagedList(page), "lanes.ts");
+    await expect(file(unstagedList(page), "lanes.ts")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(diff(page).locator(".dov-path")).toHaveText("src/graph/canvas.ts");
+    await expect(file(unstagedList(page), "canvas.ts")).toBeFocused();
+  });
+
+  test("previous and next file: buttons, Alt+↑/↓ and the counter run across both lists", async ({ page }) => {
+    await open(page, "main");
+    const un = unstagedList(page);
+    const total = (await un.getByRole("option").count()) + (await stagedList(page).getByRole("option").count());
+    await select(page, un, "lanes.ts");
+    const nav = diff(page).getByRole("group", { name: "파일 이동" });
+    await expect(nav.locator(".dov-count")).toHaveText(`1/${total}`);
+    await expect(nav.getByRole("button", { name: "이전 파일" })).toBeDisabled();
+    await nav.getByRole("button", { name: "다음 파일" }).click();
+    await expect(diff(page).locator(".dov-path")).toHaveText("src/graph/canvas.ts");
+    await expect(file(un, "canvas.ts")).toHaveClass(/cur/);
+    await expect(nav.locator(".dov-count")).toHaveText(`2/${total}`);
+    // Alt+↓ from inside the diff, through the end of the unstaged list into the staged one.
+    await diff(page).locator(".diff-body").focus();
+    for (let i = 2; i < total; i++) {
+      await page.keyboard.press("Alt+ArrowDown");
+      await expect(nav.locator(".dov-count")).toHaveText(`${i + 1}/${total}`);
+    }
+    await expect(stagedList(page).locator(".f.cur")).toHaveCount(1);
+    await expect(nav.getByRole("button", { name: "다음 파일" })).toBeDisabled();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(nav.locator(".dov-count")).toHaveText(`${total - 1}/${total}`);
+  });
+
+  test("file buttons in the header: stage, then unstage from the same place", async ({ page }) => {
+    await open(page, "main");
+    await select(page, unstagedList(page), "canvas.ts");
+    const head = diff(page).locator(".dov-head");
+    await expect(head.getByRole("button", { name: "변경 버리기" })).toBeVisible();
+    await head.getByRole("button", { name: "파일 스테이징" }).click();
+    // The diff follows the file into the staged list.
+    await expect(head.locator(".dov-state")).toHaveText("스테이징됨");
+    expect(await sent(page, "stage")).toEqual([expect.objectContaining({ paths: ["src/graph/canvas.ts"] })]);
+    await expect(file(stagedList(page), "canvas.ts")).toHaveClass(/cur/);
+    await head.getByRole("button", { name: "파일 빼기" }).click();
+    await expect(head.locator(".dov-state")).toHaveText("스테이징 안 됨");
+    expect(await sent(page, "unstage")).toHaveLength(1);
+    // Discarding asks first.
+    await head.getByRole("button", { name: "변경 버리기" }).click();
+    await expect(dialog(page)).toContainText("canvas.ts의 스테이징 안 된 변경을 버립니다");
+    await dialog(page).getByRole("button", { name: "취소" }).click();
+    await expect(diff(page)).toBeVisible();
+  });
+
+  test("side by side: lines are picked on either side and staged", async ({ page }) => {
+    await open(page, "main");
+    await select(page, unstagedList(page), "lanes.ts");
+    await expect(diff(page).locator(".diff-body.split")).toBeVisible();
+    const added = hunks(page).first().locator(".scell.add.pickable");
+    await added.first().click();
+    await expect(added.first()).toHaveAttribute("aria-checked", "true");
+    await expect(hunks(page).first().locator(".hunk-title")).toHaveText("줄 1개 선택함");
+    // Context cells on both sides are not pickable.
+    await expect(diff(page).locator(".scell:not(.add):not(.del).pickable")).toHaveCount(0);
+    await hunks(page).first().getByRole("button", { name: "선택한 줄 스테이징" }).click();
+    await expect.poll(async () => (await sent(page, "stageLines")).length + (await sent(page, "stageHunk")).length).toBe(1);
+  });
+
+  test("history from the file menu covers the pane; Esc closes it first, then the diff", async ({ page }) => {
+    await open(page, "main");
+    await select(page, unstagedList(page), "canvas.ts");
+    await file(unstagedList(page), "canvas.ts").click({ button: "right" });
+    await pick(page, "파일 기록");
+    const hist = page.getByRole("region", { name: "파일 기록" });
+    await expect(hist).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(hist).toHaveCount(0);
+    await expect(diff(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(diff(page)).toHaveCount(0);
+  });
+
+  test("Esc in the commit message box leaves the diff open", async ({ page }) => {
+    await open(page, "main");
+    await select(page, unstagedList(page), "canvas.ts");
+    await view(page).getByRole("textbox", { name: "커밋 메시지" }).click();
+    await page.keyboard.press("Escape");
+    await expect(diff(page)).toBeVisible();
+  });
+
+  test("huge file: truncated note, header counts are the whole file", async ({ page }) => {
     await open(page, "huge");
     const row = file(unstagedList(page), "huge-log.json");
     await expect(row).toHaveClass(/cur/);
@@ -481,13 +607,33 @@ test.describe("big diff", () => {
     await expect(diff(page).locator(".hunk-btn")).toHaveCount(0);
     await expect(diff(page).locator(".dl.pickable")).toHaveCount(0);
     const counts = await row.locator(".pm").innerText();
-    await diff(page).getByRole("button", { name: "크게 보기" }).click();
-    const head = page.locator(".diff-overlay .dov-head .pm");
+    const head = diff(page).locator(".dov-head .pm");
     await expect(head).toContainText("+4");
     await expect(head).toContainText("-327");
     expect(counts.replace(/\s/g, "")).toBe((await head.innerText()).replace(/\s/g, ""));
-    await expect(page.locator(".diff-overlay .diff-msg.trunc")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.locator(".diff-overlay")).toHaveCount(0);
+    // The note spans the visible width, not the scrollbar.
+    const note = await diff(page).locator(".diff-msg.trunc").boundingBox();
+    expect(Math.round(note!.width)).toBe(await diff(page).locator(".diff-body").evaluate((el) => el.clientWidth));
+  });
+
+  test("commit files open in the pane with the commit's SHA; a second click closes it", async ({ page }) => {
+    await open(page, "commit");
+    const files = view(page).getByRole("listbox", { name: "바뀐 파일" }).getByRole("option");
+    await files.first().click();
+    const pane = diff(page);
+    await expect(pane).toBeVisible();
+    await expect(pane.locator(".dov-state")).toHaveText(/^[0-9a-f]{7}$/);
+    await expect(pane.locator(".hunk-btn")).toHaveCount(0);
+    await expect(pane.locator(".dov-acts")).toHaveCount(0);
+    const n = await files.count();
+    await expect(pane.locator(".dov-count")).toHaveText(`1/${n}`);
+    let open1 = files.first();
+    if (n > 1) {
+      await pane.getByRole("button", { name: "다음 파일" }).click();
+      await expect(files.nth(1)).toHaveClass(/cur/);
+      open1 = files.nth(1);
+    }
+    await open1.click();
+    await expect(pane).toHaveCount(0);
   });
 });

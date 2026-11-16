@@ -16,6 +16,16 @@ const search = (page: Page) => view(page).getByRole("textbox", { name: "커밋 �
 const hits = (page: Page) => page.locator(".search-menu [role=option]");
 const filterBar = (page: Page) => side(page).locator(".filter-bar");
 const widthOf = async (loc: ReturnType<typeof graphHead>) => Math.round((await loc.boundingBox())!.width);
+/** Width once the column has stopped easing (column widths ease over ~180 ms, core/graphColumns.ts). */
+const settledWidth = async (loc: ReturnType<typeof graphHead>) => {
+  let last = -1;
+  for (;;) {
+    const w = await widthOf(loc);
+    if (w === last) return w;
+    last = w;
+    await loc.page().waitForTimeout(250);
+  }
+};
 
 /** The row a tree item in the sidebar refers to (local branch). */
 const branchItem = (page: Page, name: string) => side(page).getByRole("treeitem").filter({ has: page.locator(".row-t", { hasText: new RegExp(`^${name}$`) }) }).first();
@@ -513,7 +523,7 @@ test.describe("graph: order menu", () => {
 test.describe("graph: column widths", () => {
   test("dragging the graph column edge resizes it and the width is remembered", async ({ page }) => {
     await open(page, "main");
-    const w0 = await widthOf(graphHead(page));
+    const w0 = await settledWidth(graphHead(page));
     const box = (await colResize(page).boundingBox())!;
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;
@@ -533,7 +543,7 @@ test.describe("graph: column widths", () => {
 
   test("dragging is limited to a minimum width; double-click goes back to automatic", async ({ page }) => {
     await open(page, "main");
-    const w0 = await widthOf(graphHead(page));
+    const w0 = await settledWidth(graphHead(page));
     const box = (await colResize(page).boundingBox())!;
     const x = box.x + box.width / 2;
     const y = box.y + box.height / 2;

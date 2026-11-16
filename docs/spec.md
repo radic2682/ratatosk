@@ -425,6 +425,7 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 | `forge_pr_detail` | `{ remoteUrl, number }` | `PrDetail`: summary + `body` (markdown source), `review`, `checkList`, `commentCount`, sizes, `mergeable`, `headRepo` |
 | `forge_create_pr` | `{ remoteUrl, headRemoteUrl?, head, base, title, body, draft }` | `PrSummary` (GitLab drafts: `Draft:` title; Gitea: `WIP:`; forks: `owner:branch` / `target_project_id`) |
 | `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
+| `forge_avatar` | `{ email, sha?, remoteUrls, size }` | `string \| null`: a `data:` URL, null for no photo or any failure (see Profile photos) |
 | `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, fetchRefspecs, remoteBranch, branch, fallback?: { remote, addRemote?, remoteBranch } }` |
 
 Checkout: `Fetch { remote: <base remote>, refspecs: ["+refs/pull/N/head:refs/remotes/<base>/pr/N"] }`
@@ -443,6 +444,30 @@ basic formatting, never HTML; links open after a confirm); "PR 만들기" from t
 branch's menu and the toast after Push (title and body from the branch's last commit). The
 example repo never uses it. The browser/test mock is `app/src/bridge/mock/forge.ts`
 (`#demo=forge`, `#demo=forge-detail`, `#demo=accounts`).
+
+### Profile photos (설정 → 그래프 → 프로필 사진)
+
+`끄기` (default, no requests) / `Gravatar` / `연결한 계정` / `연결한 계정, 없으면 Gravatar`
+(`ratatosk.avatars` in local storage: `off`, `gravatar`, `forge`, `forgeGravatar`). UI:
+`app/src/ui/avatars.ts`; backend: `app/src-tauri/src/forge/avatar.rs` (`forge_avatar`).
+
+- Context: `useRepo` notes each graph page's authors per tab (email → one commit SHA, the oldest
+  loaded); `useForge` sets the tab's remotes that `forge_detect` mapped to an account. An address
+  is sent only with the remotes of the tabs it appears in; the backend checks each remote again
+  with `find_account`, so an address never reaches a server the repository doesn't use.
+- Lookups: GitLab `GET /avatar?email&size`; GitHub `GET /repos/{repo}/commits?sha=<sha>&per_page=1`
+  (author email must match), then `?author=<email>&per_page=1`; Gitea/Forgejo
+  `GET /repos/{repo}/git/commits/<sha>` (email must match), then `GET /users/search?q=<email>` <!-- release-scan-allow -->
+  kept only on an exact (public) email match. Gitea has no other email lookup.
+- The photo is downloaded only from the account's origin (with the token), an https subdomain of
+  its host, or `avatars.githubusercontent.com` for github.com (both without the token); other
+  hosts (GitLab's Gravatar fallback) count as no photo. PNG/JPEG/GIF/WebP by magic bytes, ≤ 1 MB,
+  ≤ 2048 px a side; returned as a `data:` URL (CSP unchanged).
+- Cache per account + email + size: memory, and `<app data>/avatar-cache/<sha256>.json` (hits
+  7 days, misses 1 day, ≤ 2000 files); network errors, bad tokens and rate limits only in memory
+  for 10 minutes. A rate-limited account gets no lookups until its reset (at least 60 s). At most
+  4 lookups at a time in the backend; the UI starts at most 6 loads and drops queued ones for rows
+  that scrolled away. Disconnecting an account deletes its cached photos.
 
 ### Launchpad (forge aggregate)
 

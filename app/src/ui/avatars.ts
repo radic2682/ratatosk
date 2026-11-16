@@ -1,17 +1,27 @@
 // Optional profile photos (settings menu: 프로필 사진). Off by default: Ratatosk makes no network
-// requests besides update checks unless the user turns this on. When on, photos come from
-// Gravatar (md5 of the address, d=404 so a missing photo is a clean miss). Loaded images are
-// kept in memory for the session; misses are remembered so nothing is fetched twice.
+// requests besides update checks unless the user turns this on. Sources:
+// - Gravatar: md5 of the address, d=404 so a missing photo is a clean miss.
+// - 연결한 계정 (forge): the Rust backend asks the connected GitHub / GitLab / Gitea account whose
+//   server serves the repository's remote (forge_avatar; the token never reaches the web view)
+//   and answers with a data: URL. An address is only ever sent for a repository it appears in.
+// - 연결한 계정, 없으면 Gravatar: the account first, Gravatar when it has no photo.
+// Loaded images are kept in memory for the session; misses are remembered so nothing is fetched
+// twice (the backend also keeps a small on-disk cache for the forge source).
 import { useSyncExternalStore } from "react";
 import { isTauri } from "../bridge";
 import { mockAvatarUrl } from "../bridge/mock/avatars";
 import { gravatarHash } from "../core/md5";
 import { readJson, writeJson } from "../core/storage";
+import { forge } from "../forge/api";
 
-export type AvatarPref = "off" | "gravatar";
+export type AvatarPref = "off" | "gravatar" | "forge" | "forgeGravatar";
 export const AVATAR_KEY = "ratatosk.avatars";
+const PREFS: AvatarPref[] = ["off", "gravatar", "forge", "forgeGravatar"];
 
-export const getAvatarPref = (): AvatarPref => (readJson<AvatarPref>(AVATAR_KEY, "off") === "gravatar" ? "gravatar" : "off");
+export const getAvatarPref = (): AvatarPref => {
+  const v = readJson<AvatarPref>(AVATAR_KEY, "off");
+  return PREFS.includes(v) ? v : "off";
+};
 
 /** Photo size to ask for: 2x the 21px node (and 32px header) is crisp; 3x screens get 96. */
 export const avatarSize = (dpr: number) => (dpr > 2 ? 96 : 64);
@@ -27,12 +37,16 @@ const normalize = (email: string) => email.trim().toLowerCase();
 export class AvatarStore {
   private entries = new Map<string, AvatarEntry>();
   /** Waiting loads, newest first; `screen` ones are dropped when they scroll away. */
-  private queue: { key: string; url: string; screen: boolean }[] = [];
+  private queue: { key: string; screen: boolean }[] = [];
   private active = 0;
   private listeners = new Set<() => void>();
   private pending = false;
   version = 0;
 
+  /**
+   * `urlFor` runs when a load starts (so an async source, the forge lookup, is limited to `max`
+   * at a time and skipped for rows that scrolled away first); null means no photo.
+   */
   constructor(
     private loader: Loader,
     private urlFor: (email: string) => string | null | Promise<string | null>,
@@ -89,28 +103,8 @@ export class AvatarStore {
     }
     for (const key of keys) {
       if (this.entries.has(key)) continue;
-      const url = this.urlFor(key);
-      if (url instanceof Promise) {
-        // Async source (the dev mock): queue once the URL is known.
-        this.entries.set(key, { state: "loading" });
-        void url.then((u) => {
-          if (this.entries.get(key)?.state !== "loading") return;
-          if (!u) {
-            this.entries.set(key, { state: "miss" });
-            this.changed();
-          } else {
-            this.queue.unshift({ key, url: u, screen: false });
-            this.pump();
-          }
-        });
-        continue;
-      }
-      if (!url) {
-        this.entries.set(key, { state: "miss" });
-        continue;
-      }
       this.entries.set(key, { state: "loading" });
-      this.queue.unshift({ key, url, screen });
+      this.queue.unshift({ key, screen });
     }
     this.pump();
   }
@@ -119,9 +113,21 @@ export class AvatarStore {
     while (this.active < this.max && this.queue.length) {
       const job = this.queue.shift()!;
       this.active++;
-      this.loader(job.url)
-        .then((bitmap) => this.entries.set(job.key, { state: "ok", bitmap, url: job.url }))
-        .catch(() => this.entries.set(job.key, { state: "miss" }))
+      let url = "";
+      Promise.resolve()
+        .then(() => this.urlFor(job.key))
+        .then((u) => {
+          if (!u) return null;
+          url = u;
+          return this.loader(u);
+        })
+        .then((bitmap) => {
+          if (this.entries.get(job.key)?.state !== "loading") return; // reset meanwhile
+          this.entries.set(job.key, bitmap ? { state: "ok", bitmap, url } : { state: "miss" });
+        })
+        .catch(() => {
+          if (this.entries.get(job.key)?.state === "loading") this.entries.set(job.key, { state: "miss" });
+        })
         .finally(() => {
           this.active--;
           this.changed();
@@ -136,6 +142,18 @@ export class AvatarStore {
     this.entries.clear();
     this.changed();
   }
+
+  /** Ask again for photos that weren't found (a repository's forge account became known). */
+  forgetMisses() {
+    let any = false;
+    for (const [k, e] of this.entries) {
+      if (e.state === "miss") {
+        this.entries.delete(k);
+        any = true;
+      }
+    }
+    if (any) this.changed();
+  }
 }
 
 function loadImage(url: string): Promise<ImageBitmap> {
@@ -148,8 +166,9 @@ function loadImage(url: string): Promise<ImageBitmap> {
 }
 
 let size = avatarSize(typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
-// Mock screenshots can force photos on with "&photos" in the URL hash (dev only).
-let on = typeof window === "undefined" ? false : getAvatarPref() === "gravatar" || (!isTauri && /[#&]photos\b/.test(location.hash));
+let pref: AvatarPref = typeof window === "undefined" ? "off" : getAvatarPref();
+// Mock screenshots can force Gravatar-style photos on with "&photos" in the URL hash (dev only).
+if (typeof window !== "undefined" && pref === "off" && !isTauri && /[#&]photos\b/.test(location.hash)) pref = "gravatar";
 
 /**
  * Documentation-only domains (RFC 2606 / 6761) can't be real addresses, so there is no photo
@@ -160,15 +179,93 @@ export function reservedEmail(email: string): boolean {
   return /(^|\.)example\.(com|net|org)$/.test(domain) || /\.(example|invalid|test|localhost)$/.test(domain) || domain === "localhost";
 }
 
+// ───────────── forge context ─────────────
+// Which repositories (open tabs, by session id) an address appears in, and which of their remotes
+// are on a connected account's server. The forge source asks only those servers, so a company
+// address never goes to a server the repository doesn't use. Filled by useRepo (graph pages) and
+// useForge (remote detection); the graph itself needs no change.
+
+const tabAuthors = new Map<string, Map<string, string>>(); // session -> email -> a commit SHA
+const tabRemotes = new Map<string, string[]>(); // session -> remotes on a connected account
+
+const usesForge = () => pref === "forge" || pref === "forgeGravatar";
+
+/** Graph rows loaded for a tab: remembers each author's address with one of their commits. */
+export function noteAvatarAuthors(sessionId: string, rows: Iterable<{ email?: string | null; sha: string }>) {
+  let m = tabAuthors.get(sessionId);
+  if (!m) tabAuthors.set(sessionId, (m = new Map()));
+  // Later pages overwrite: an older commit is more likely to be on the server already.
+  for (const r of rows) if (r.email && r.email.includes("@")) m.set(normalize(r.email), r.sha);
+}
+
+/** A tab's remotes on a connected account (empty when none); set once detection finished. */
+export function setAvatarRemotes(sessionId: string, urls: string[]) {
+  const old = tabRemotes.get(sessionId);
+  const next = [...new Set(urls)].sort();
+  tabRemotes.set(sessionId, next);
+  if (old && old.length === next.length && old.every((u, i) => u === next[i])) return;
+  if (!usesForge()) return;
+  // A remote or account gone: drop photos that may have come from it. New ones: retry misses.
+  if (old?.some((u) => !next.includes(u))) avatars.reset();
+  else avatars.forgetMisses();
+}
+
+/** The tab closed. */
+export function dropAvatarTab(sessionId: string) {
+  tabAuthors.delete(sessionId);
+  const had = tabRemotes.get(sessionId)?.length;
+  tabRemotes.delete(sessionId);
+  if (had && usesForge()) avatars.reset();
+}
+
+/** Remotes and a commit SHA for an address; `pending` while a tab's detection hasn't finished. */
+export function forgeContext(email: string): { remoteUrls: string[]; sha: string | null; pending: boolean } {
+  const key = normalize(email);
+  const urls = new Set<string>();
+  let sha: string | null = null;
+  let pending = false;
+  for (const [id, authors] of tabAuthors) {
+    const s = authors.get(key);
+    if (!s) continue;
+    const remotes = tabRemotes.get(id);
+    if (!remotes) {
+      pending = true;
+      continue;
+    }
+    if (remotes.length && !sha) sha = s;
+    for (const u of remotes) urls.add(u);
+  }
+  return { remoteUrls: [...urls], sha, pending };
+}
+
+async function resolveUrl(email: string): Promise<string | null> {
+  const p = pref;
+  if (p === "forge" || p === "forgeGravatar") {
+    const ctx = forgeContext(email);
+    if (ctx.remoteUrls.length) {
+      try {
+        const u = await forge.avatar({ email, sha: ctx.sha, remoteUrls: ctx.remoteUrls, size });
+        if (u) return u;
+      } catch {
+        /* initials */
+      }
+    }
+    // Still detecting a tab's remotes: a miss for now; setAvatarRemotes asks again.
+    if (p === "forge" || ctx.pending) return null;
+  }
+  if (!isTauri) return mockAvatarUrl(email);
+  return reservedEmail(email) ? null : gravatarUrl(email, size);
+}
+
 export const avatars = new AvatarStore(
   loadImage,
-  (email) => (isTauri ? (reservedEmail(email) ? null : gravatarUrl(email, size)) : mockAvatarUrl(email)),
-  () => on,
+  (email) => (pref === "gravatar" ? (isTauri ? (reservedEmail(email) ? null : gravatarUrl(email, size)) : mockAvatarUrl(email)) : resolveUrl(email)),
+  () => pref !== "off",
 );
 
 export function setAvatarPref(p: AvatarPref) {
   writeJson(AVATAR_KEY, p);
-  on = p === "gravatar";
+  pref = p;
   avatars.reset();
   window.dispatchEvent(new Event("ratatosk-settings"));
 }

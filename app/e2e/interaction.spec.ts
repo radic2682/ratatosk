@@ -40,7 +40,7 @@ const screens: Screen[] = [
     preset: "main",
     setup: async (page) => {
       await view(page).locator(".f").nth(1).click();
-      await expect(view(page).locator(".diff")).toBeVisible();
+      await expect(view(page).locator(".diff-pane .diff-body")).toBeVisible();
     },
   },
   { name: "commit info", preset: "commit", setup: (page) => expect(view(page).getByRole("tab", { name: "커밋 정보" })).toHaveAttribute("aria-selected", "true") },
@@ -79,11 +79,11 @@ const screens: Screen[] = [
   { name: "branch dialog", preset: "branch", setup: (page) => expect(dialog(page)).toBeVisible() },
   { name: "discard confirm", preset: "discard", setup: (page) => expect(dialog(page)).toBeVisible() },
   {
-    name: "diff overlay",
-    preset: "main",
+    name: "diff pane (commit file)",
+    preset: "commit",
     setup: async (page) => {
-      await view(page).getByRole("button", { name: "크게 보기" }).click();
-      await expect(page.locator(".diff-overlay")).toBeVisible();
+      await view(page).getByRole("listbox", { name: "바뀐 파일" }).getByRole("option").first().click();
+      await expect(view(page).locator(".diff-pane .diff-body")).toBeVisible();
     },
   },
   { name: "file history", preset: "history", setup: (page) => expect(page.getByRole("region", { name: "파일 기록" })).toBeVisible() },

@@ -151,6 +151,30 @@ export default [
     },
   },
   {
+    id: "sync.auto-fetch",
+    area: "Sync",
+    title: "Auto fetch on: coming back to the window shows a commit pushed elsewhere",
+    run: async (c) => {
+      const repo = await openSandbox(c, "play", "autofetch");
+      cleanTree(c, repo);
+      const before = await c.ui.eval(`localStorage.getItem("ratatosk.autoFetchMin")`);
+      await c.ui.eval(`(localStorage.setItem("ratatosk.autoFetchMin", "1"), window.dispatchEvent(new Event("ratatosk-settings")), true)`);
+      try {
+        c.sh(`rm -rf ${c.E}/autofetch-other && git clone -q ${c.E}/_remotes/autofetch.git ${c.E}/autofetch-other && cd ${c.E}/autofetch-other && git -c user.name=Other -c user.email=other@example.invalid commit -q --allow-empty -m "Pushed while away" && git push -q origin main`);
+        // No click: the window coming back into focus starts the fetch.
+        await c.ui.eval(`(window.dispatchEvent(new Event("focus")), true)`);
+        await serverUntil(() => subj(c, repo, "origin/main") === "Pushed while away", "origin/main fetched by auto fetch");
+        await c.ui.waitFor(graphRow("Pushed while away"), { timeout: 15_000 });
+      } finally {
+        await c.ui.eval(
+          before === null
+            ? `(localStorage.removeItem("ratatosk.autoFetchMin"), window.dispatchEvent(new Event("ratatosk-settings")), true)`
+            : `(localStorage.setItem("ratatosk.autoFetchMin", ${JSON.stringify(before)}), window.dispatchEvent(new Event("ratatosk-settings")), true)`,
+        );
+      }
+    },
+  },
+  {
     id: "sync.force-push",
     area: "Sync",
     title: "Rejected push offers 강제 Push (force-with-lease)",

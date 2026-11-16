@@ -29,6 +29,10 @@ export interface Tab {
   restore?: boolean;
   /** Repo a restored tab reopens once it reconnects. */
   restorePath?: string;
+  /** When the tab was added (not set for the first tab): its chip slides into the tab strip. */
+  born?: number;
+  /** Opened from another repo tab (submodule, worktree): shows the repo frame while opening, and closing it goes back there. */
+  openedFrom?: string;
 }
 
 let n = 0;

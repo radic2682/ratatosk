@@ -1,42 +1,103 @@
-// "크게 보기": the diff over the graph pane, with side-by-side and inline modes (lazy chunk).
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Columns2, FileDiff as FileDiffIcon, Rows2, Space, WrapText, X } from "lucide-react";
+// The diff of the file picked in the right panel (work-tree changes or a commit's files), over the
+// graph pane, with side-by-side and inline modes (lazy chunk). Not modal: the panel stays usable
+// beside it, and the history/blame/compare views open on top of it.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, Columns2, FileDiff as FileDiffIcon, Rows2, Space, WrapText, X } from "lucide-react";
 import { readJson, writeJson } from "../core/storage";
+import { splitPath } from "../core/text";
 import { t } from "../i18n";
 import { IconButton } from "../ui/primitives";
 import { cx } from "../ui/util";
 import { DiffBody, MODE_KEY, WRAP_KEY, type DiffProps } from "./DiffView";
 
+export interface DiffPaneExtras {
+  onClose: () => void;
+  title?: string;
+  /** Where the file stands, as a chip after the path. */
+  state?: { label: string; tone: "unstaged" | "staged" | "conflict" | "commit"; tip?: string };
+  /** File-level buttons (stage, discard, merge editor); `compact` asks for icons only. */
+  actions?: (compact: boolean) => ReactNode;
+  /** Previous / next file of the list the file came from. */
+  nav?: { index: number; total: number; go: (step: -1 | 1) => void };
+  /** Bumping this moves focus into the diff (opened from the keyboard). */
+  focusNonce?: number;
+}
+
+const editable = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches("input, textarea, select"));
+
 /** Same diff over the graph pane, with side-by-side and inline modes. */
-export function DiffOverlay(p: DiffProps & { onClose: () => void; title?: string }) {
+export function DiffOverlay(p: DiffProps & DiffPaneExtras) {
   const [mode, setMode] = useState<"split" | "inline">(() => readJson<"split" | "inline">(MODE_KEY, "split"));
   const [wrap, setWrap] = useState(() => readJson<boolean>(WRAP_KEY, false));
   const ref = useRef<HTMLDivElement>(null);
-  const { onClose } = p;
+  const { onClose, nav } = p;
+  // The header gives way as the pane narrows, the path keeping its file name the longest:
+  // under 860px the view names go to tooltips, under 680 the file buttons' names, under 600 the
+  // state chip, under 480 the line counts and the file counter.
+  const [width, setWidth] = useState(1000);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const narrow = width < 860;
+  const compact = width < 680;
+  const noChip = width < 600;
+  const tiny = width < 480;
+
+  /** Focus the code (or the pane while it loads; the code takes it over once it is there). */
+  const focusBody = useCallback(() => {
+    const root = ref.current;
+    if (!root) return;
+    (root.querySelector<HTMLElement>(".diff-body") ?? root).focus({ preventScroll: true });
+  }, []);
+
+  const go = useCallback(
+    (step: -1 | 1) => {
+      if (!nav) return;
+      const to = nav.index + step;
+      if (to < 0 || to >= nav.total) return;
+      // The code box is replaced with the next file's: keep focus in the pane meanwhile.
+      if (document.activeElement?.classList.contains("diff-body")) ref.current?.focus({ preventScroll: true });
+      nav.go(step);
+    },
+    [nav],
+  );
+
+  // Esc closes and Alt+↑/↓ steps through the files. Bubble phase, so menus, dialogs and the side
+  // views (which cover this pane) handle their own keys first.
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>(".dov-close")?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || document.querySelector(".scrim")) return;
-      if (e.key === "Escape") {
+      const el = ref.current;
+      // A background tab keeps its pane mounted but hidden: only the shown one answers.
+      if (e.isComposing || e.defaultPrevented || !el || el.closest("[hidden]")) return;
+      if (document.querySelector(".scrim, .ctx-menu") || el.parentElement?.querySelector(".sideview")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest(".term-panel")) return;
+      if (e.key === "Escape" && !editable(target)) {
         e.preventDefault();
-        e.stopPropagation();
         onClose();
-      } else if (e.key === "Tab" && ref.current) {
-        // Keep focus inside the overlay.
-        const items = [...ref.current.querySelectorAll<HTMLElement>("button:not(:disabled),[tabindex='0']")];
-        if (!items.length) return;
-        const i = items.indexOf(document.activeElement as HTMLElement);
-        if (e.shiftKey && i <= 0) (e.preventDefault(), items[items.length - 1].focus());
-        else if (!e.shiftKey && (i === items.length - 1 || i < 0)) (e.preventDefault(), items[0].focus());
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        if (target !== document.body && !ref.current?.contains(target)) return;
+        e.preventDefault();
+        go(e.key === "ArrowUp" ? -1 : 1);
       }
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      if (prev?.isConnected) prev.focus();
-    };
-  }, [onClose]);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, go]);
+
+  useEffect(() => {
+    if (p.focusNonce) focusBody();
+  }, [p.focusNonce, focusBody]);
+  // The code arrived while the pane held focus: hand it to the code.
+  useEffect(() => {
+    if (document.activeElement === ref.current) focusBody();
+  }, [p.diff, focusBody]);
+
   const pick = (m: "split" | "inline") => {
     setMode(m);
     writeJson(MODE_KEY, m);
@@ -47,34 +108,50 @@ export function DiffOverlay(p: DiffProps & { onClose: () => void; title?: string
     for (const h of p.diff?.hunks ?? []) for (const l of h.lines) l.kind === "add" ? a.add++ : l.kind === "remove" ? a.del++ : 0;
     return a;
   }, [p.diff, p.counts]);
+  const { dir, name } = splitPath(p.path);
+  const oldPath = p.diff?.oldPath;
+  /** Images, binaries, LFS pointers and empty diffs have no lines to lay out: no view options. */
+  const noLines = !!p.diff && (p.diff.binary || !!p.diff.lfs || p.diff.hunks.length === 0);
+
   return (
-    <div className="diff-overlay" role="dialog" aria-modal="true" aria-label={p.title ?? t("바뀐 내용")} ref={ref}>
+    <div className="diff-pane" role="region" aria-label={p.title ?? t("바뀐 내용")} tabIndex={-1} ref={ref}>
       <div className="dov-head">
         <FileDiffIcon size={15} />
-        <span className="dov-path selectable" data-tip={p.path}>
-          {p.diff?.oldPath ? `${p.diff.oldPath} → ${p.path}` : p.path}
+        {/* The folder part gives way first, so the file name stays readable. */}
+        <span className="dov-path selectable" data-tip={oldPath ? `${oldPath} → ${p.path}` : p.path}>
+          {oldPath ? (
+            <span className="dov-name">{`${oldPath} → ${p.path}`}</span>
+          ) : (
+            <>
+              {dir && <span className="dov-dir">{dir}</span>}
+              <span className="dov-name">{name}</span>
+            </>
+          )}
         </span>
-        <span className="pm mono">
-          {total.add > 0 && <span className="plus">+{total.add}</span>}
-          {total.del > 0 && <span className="minus">-{total.del}</span>}
-        </span>
+        {p.state && !noChip && (
+          <span className={cx("chip dov-state", p.state.tone)} data-tip={p.state.tip}>
+            {p.state.label}
+          </span>
+        )}
+        {!tiny && (
+          <span className="pm mono">
+            {total.add > 0 && <span className="plus">+{total.add}</span>}
+            {total.del > 0 && <span className="minus">-{total.del}</span>}
+          </span>
+        )}
         <span className="flex1" />
+        {p.actions && (
+          <>
+            <span className="dov-acts">{p.actions(compact)}</span>
+            {(p.onToggleWs || !noLines) && !compact && <span className="dov-sep" aria-hidden="true" />}
+          </>
+        )}
         {p.onToggleWs && (
           <IconButton tip={t("공백 무시")} active={p.ignoreWs} aria-pressed={!!p.ignoreWs} onClick={p.onToggleWs}>
             <Space size={15} />
           </IconButton>
         )}
-        <div className="seg" role="radiogroup" aria-label={t("보기 방식")}>
-          <button type="button" role="radio" aria-checked={mode === "split"} className={cx("seg-b", mode === "split" && "on")} onClick={() => pick("split")}>
-            <Columns2 size={13} />
-            {t("나란히")}
-          </button>
-          <button type="button" role="radio" aria-checked={mode === "inline"} className={cx("seg-b", mode === "inline" && "on")} onClick={() => pick("inline")}>
-            <Rows2 size={13} />
-            {t("한 줄로")}
-          </button>
-        </div>
-        {mode === "inline" && (
+        {mode === "inline" && !noLines && (
           <IconButton
             tip={wrap ? t("줄 바꿈 끄기") : t("줄 바꿈")}
             active={wrap}
@@ -87,6 +164,53 @@ export function DiffOverlay(p: DiffProps & { onClose: () => void; title?: string
             <WrapText size={15} />
           </IconButton>
         )}
+        {!noLines && (
+          <div className="seg" role="radiogroup" aria-label={t("보기 방식")}>
+            {/* A narrow pane keeps only the icons; the names move to tooltips. */}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "split"}
+              aria-label={t("나란히")}
+              data-tip={narrow ? t("나란히") : undefined}
+              className={cx("seg-b", mode === "split" && "on", narrow && "icon")}
+              onClick={() => pick("split")}
+            >
+              <Columns2 size={13} />
+              {!narrow && t("나란히")}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === "inline"}
+              aria-label={t("한 줄로")}
+              data-tip={narrow ? t("한 줄로") : undefined}
+              className={cx("seg-b", mode === "inline" && "on", narrow && "icon")}
+              onClick={() => pick("inline")}
+            >
+              <Rows2 size={13} />
+              {!narrow && t("한 줄로")}
+            </button>
+          </div>
+        )}
+        {nav && (
+          <>
+            {(p.actions || p.onToggleWs || !noLines) && !compact && <span className="dov-sep" aria-hidden="true" />}
+            <div className="dov-nav" role="group" aria-label={t("파일 이동")}>
+              <IconButton tip={t("이전 파일")} kbd="Alt ↑" disabled={nav.index <= 0} onClick={() => go(-1)}>
+                <ChevronUp size={16} />
+              </IconButton>
+              {!tiny && (
+                <span className="dov-count mono" aria-live="polite">
+                  {nav.index + 1}/{nav.total}
+                </span>
+              )}
+              <IconButton tip={t("다음 파일")} kbd="Alt ↓" disabled={nav.index >= nav.total - 1} onClick={() => go(1)}>
+                <ChevronDown size={16} />
+              </IconButton>
+            </div>
+          </>
+        )}
         <IconButton tip={t("닫기")} kbd="Esc" onClick={onClose} className="dov-close">
           <X size={16} />
         </IconButton>
@@ -95,4 +219,3 @@ export function DiffOverlay(p: DiffProps & { onClose: () => void; title?: string
     </div>
   );
 }
-

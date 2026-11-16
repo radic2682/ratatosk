@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useScrollFade } from "../ui/useScrollFade";
 
 const MergeEditor = lazy(() => import("./MergeEditor").then((m) => ({ default: m.MergeEditor })));
-import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, History, Lock, LockOpen, Maximize2, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
+import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, History, Lock, LockOpen, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import type { FileChange, FileDiff, Hunk, LfsLockInfo, Request, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
@@ -17,7 +18,7 @@ import { t } from "../i18n";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { Button, Checkbox, ConfirmDialog, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
-import { DiffView, type HunkAction } from "./DiffView";
+import { DiffHost, DiffOverlay, type HunkAction } from "./DiffView";
 import { FileRow } from "./FileRow";
 import type { RepoApi } from "./useRepo";
 import { AiMessageButton } from "../ai/AiMessageButton";
@@ -29,7 +30,7 @@ type Sel = { path: string; staged: boolean } | null;
 function demoSel(unstaged: FileChange[]): Sel {
   if (isDemo("binary")) return { path: "assets/logo.png", staged: false };
   if (isDemo("huge")) return { path: "data/fixtures/huge-log.json", staged: false };
-  if (isDemo("main", "discard", "bigdiff", "lines")) return unstaged[0] ? { path: unstaged[0].path, staged: false } : null;
+  if (isDemo("discard", "bigdiff", "lines")) return unstaged[0] ? { path: unstaged[0].path, staged: false } : null;
   return null;
 }
 
@@ -98,7 +99,10 @@ export function ChangesPanel({
   const [discard, setDiscard] = useState<string[] | null>(null);
   const [unlockPath, setUnlockPath] = useState<string | null>(null);
   const [confirmHunk, setConfirmHunk] = useState<{ index: number; hunk: Hunk; lines: number[] | null } | null>(null);
-  const [bigNonce, setBigNonce] = useState(0);
+  /** Bumped when a file is opened from the keyboard: focus goes into its diff. */
+  const [focusNonce, setFocusNonce] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const host = useContext(DiffHost);
   const demoDone = useRef(false);
   const diffSeq = useRef(0);
   const menu = useMenu();
@@ -383,14 +387,6 @@ export function ChangesPanel({
       items.push({ label: t("상대 것으로 해결"), onSelect: () => void resolve(f.path, "theirs") });
     }
     items.push({ kind: "sep" });
-    items.push({
-      label: t("크게 보기"),
-      icon: <Maximize2 size={13} />,
-      onSelect: () => {
-        setSel({ path: f.path, staged: isStaged });
-        setBigNonce((x) => x + 1);
-      },
-    });
     items.push({ label: t("파일 기록"), icon: <History size={13} />, onSelect: () => onHistory(f.path) });
     items.push({ label: t("줄별 작성자 보기"), icon: <FileClock size={13} />, disabled: f.kind === "untracked" || f.kind === "added", onSelect: () => onBlame(f.path) });
     if (f.kind === "untracked") {
@@ -441,7 +437,12 @@ export function ChangesPanel({
           selected={isSel}
           flash={flashing}
           flashKey={flash.nonce}
-          onClick={() => setSel({ path: f.path, staged: isStaged })}
+          onClick={(via) => {
+            setSel({ path: f.path, staged: isStaged });
+            // Enter asks the diff for focus; a click or ↑/↓ clears the request so a pane opened
+            // later doesn't take focus from the list.
+            setFocusNonce((x) => (via === "key" ? x + 1 : 0));
+          }}
           onDoubleClick={() => (isStaged ? unstage([f.path]) : stage([f.path]))}
           onContextMenu={(e) => fileMenu(e, f, isStaged)}
           marker={overlaps?.get(f.path) ? <OverlapTag touches={overlaps.get(f.path)!} /> : undefined}
@@ -487,29 +488,105 @@ export function ChangesPanel({
     });
 
   const fade = useScrollFade<HTMLDivElement>();
-  const diffBlock = (forStaged: boolean) =>
-    sel && sel.staged === forStaged ? (
-      <DiffView
-        diff={diff}
-        loading={diffLoading}
-        error={diffErr}
-        path={sel.path}
-        side={forStaged ? "staged" : "unstaged"}
-        kind={selChange?.kind}
-        counts={selChange ? { added: selChange.added, removed: selChange.removed } : undefined}
-        busy={busy}
-        onHunk={onHunk}
-        onLines={onLines}
-        ignoreWs={ignoreWs}
-        onToggleWs={() => setIgnoreWs(!ignoreWs)}
-        sessionId={sessionId}
-        revs={forStaged ? { before: selChange?.kind === "added" ? undefined : "HEAD", after: ":" } : { before: selChange?.kind === "untracked" ? undefined : ":", after: selChange?.kind === "deleted" ? undefined : null }}
-        bigNonce={bigNonce}
-      />
-    ) : null;
+
+  // The picked file's diff takes over the graph pane. Its list order (unstaged, then staged)
+  // drives the previous/next buttons.
+  const order = useMemo(() => [...unstaged.map((f) => ({ path: f.path, staged: false })), ...staged.map((f) => ({ path: f.path, staged: true }))], [unstaged, staged]);
+  const selIndex = sel ? order.findIndex((o) => o.path === sel.path && o.staged === sel.staged) : -1;
+  const closeDiff = useCallback(() => {
+    // Focus goes back to the file's row.
+    const row = rootRef.current?.querySelector<HTMLElement>(".f.cur");
+    setSel(null);
+    row?.focus();
+  }, []);
+  const stepFile = useCallback(
+    (step: -1 | 1) => {
+      const next = order[selIndex + step];
+      if (next) setSel(next);
+    },
+    [order, selIndex],
+  );
+  // Keep the picked row in sight when the diff pane steps through the files.
+  useEffect(() => {
+    rootRef.current?.querySelector(".f.cur")?.scrollIntoView({ block: "nearest" });
+  }, [sel?.path, sel?.staged]);
+
+  const selBusy = offline || (!!sel && busyPaths.has(sel.path));
+  /** A file button in the diff header; a narrow header keeps only its icon. */
+  const fileBtn = (compact: boolean, label: string, icon: React.ReactNode, onClick: () => void, primary = false) => (
+    <Button
+      variant={primary ? "primary" : "default"}
+      className={cx("dov-btn", compact && "icon")}
+      tip={compact ? label : undefined}
+      aria-label={compact ? label : undefined}
+      disabled={selBusy}
+      onClick={onClick}
+    >
+      {icon}
+      {!compact && label}
+    </Button>
+  );
+  const fileActions =
+    !sel || !selChange
+      ? undefined
+      : (compact: boolean) =>
+          sel.staged ? (
+            fileBtn(compact, t("파일 빼기"), <Minus size={14} />, () => void unstage([sel.path]))
+          ) : selChange.kind === "conflicted" ? (
+            <>
+              {selChange.added !== null && !agentless && (
+                <IconButton tip={t("병합 편집기에서 풀기")} disabled={selBusy} onClick={() => setMergePath(sel.path)}>
+                  <GitMerge size={15} />
+                </IconButton>
+              )}
+              {fileBtn(compact, t("해결한 것으로 스테이징"), <Check size={14} />, () => void stage([sel.path]))}
+            </>
+          ) : (
+            <>
+              <IconButton tip={t("변경 버리기")} className="danger" disabled={selBusy} onClick={() => setDiscard([sel.path])}>
+                <Undo2 size={15} />
+              </IconButton>
+              {fileBtn(compact, t("파일 스테이징"), <Plus size={14} />, () => void stage([sel.path]), true)}
+            </>
+          );
+  const diffPane =
+    sel && host
+      ? createPortal(
+          <Suspense fallback={null}>
+            <DiffOverlay
+              diff={diff}
+              loading={diffLoading}
+              error={diffErr}
+              path={sel.path}
+              side={sel.staged ? "staged" : "unstaged"}
+              kind={selChange?.kind}
+              counts={selChange ? { added: selChange.added, removed: selChange.removed } : undefined}
+              busy={busy}
+              onHunk={onHunk}
+              onLines={onLines}
+              ignoreWs={ignoreWs}
+              onToggleWs={() => setIgnoreWs(!ignoreWs)}
+              sessionId={sessionId}
+              revs={sel.staged ? { before: selChange?.kind === "added" ? undefined : "HEAD", after: ":" } : { before: selChange?.kind === "untracked" ? undefined : ":", after: selChange?.kind === "deleted" ? undefined : null }}
+              state={
+                selChange?.kind === "conflicted"
+                  ? { label: t("충돌"), tone: "conflict" }
+                  : sel.staged
+                    ? { label: t("스테이징됨"), tone: "staged" }
+                    : { label: t("스테이징 안 됨"), tone: "unstaged" }
+              }
+              actions={fileActions}
+              nav={selIndex >= 0 ? { index: selIndex, total: order.length, go: stepFile } : undefined}
+              focusNonce={focusNonce}
+              onClose={closeDiff}
+            />
+          </Suspense>,
+          host,
+        )
+      : null;
 
   return (
-    <div className="panel-body">
+    <div className="panel-body" ref={rootRef}>
       <div className="phead">
         <GitBranch size={14} />
         <b className="ellipsis" data-tip={branchLabel.length > 28 ? branchLabel : undefined}>
@@ -550,7 +627,6 @@ export function ChangesPanel({
               </div>
               {unstaged.length === 0 && <div className="blk-empty">{t("없음")}</div>}
             </div>
-            {diffBlock(false)}
             <div className="blk">
               <div className="bh">
                 {t("스테이징됨")} {staged.length}
@@ -565,7 +641,6 @@ export function ChangesPanel({
               </div>
               {staged.length === 0 && <div className="blk-empty">{t("위에서 파일을 골라 스테이징하세요.")}</div>}
             </div>
-            {diffBlock(true)}
           </>
         )}
       </div>
@@ -714,6 +789,7 @@ export function ChangesPanel({
         </Suspense>
       )}
       {menu.node}
+      {diffPane}
     </div>
   );
 }

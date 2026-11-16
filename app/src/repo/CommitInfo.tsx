@@ -1,16 +1,16 @@
 import { Avatar } from "../ui/Avatar";
-import { useEffect, useRef, useState } from "react";
-import { Check, Copy, FileClock, History, Maximize2, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, Copy, FileClock, History, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
 import type { CommitDetail, DiffTarget, FileChange, FileDiff, GraphRow, SignatureInfo } from "../protocol";
 import { reflow } from "../core/text";
 import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
-import { isDemo } from "../demo";
 import { t } from "../i18n";
 import { Details, IconButton, Spinner } from "../ui/primitives";
-import { DiffView } from "./DiffView";
+import { DiffHost, DiffOverlay } from "./DiffView";
 import { FileRow } from "./FileRow";
 import { RefChip } from "./Graph";
 
@@ -58,7 +58,10 @@ export function CommitInfo({
   stash?: { index: number; message: string };
 }) {
   const menu = useMenu();
-  const [bigNonce, setBigNonce] = useState(0);
+  /** Bumped when a file is opened from the keyboard: focus goes into its diff. */
+  const [focusNonce, setFocusNonce] = useState(0);
+  const host = useContext(DiffHost);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<CommitDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [file, setFile] = useState<string | null>(null);
@@ -87,7 +90,6 @@ export function CommitInfo({
           call(sessionId, { type: "compare", from: EMPTY_TREE, to: `${sha}^3` }, "compare")
             .then((c) => alive && setUntracked(c.files.map((f) => ({ ...f, kind: "untracked" as const }))))
             .catch(() => {});
-        if (isDemo("commit") && r.detail.files[0]) setFile(r.detail.files[0].path);
       })
       .catch((e) => alive && setErr(toRpcError(e).message));
     return () => {
@@ -115,21 +117,39 @@ export function CommitInfo({
   };
 
   const fileMenu = (e: React.MouseEvent, path: string) => {
-    const items: MenuItem[] = [
-      {
-        label: t("크게 보기"),
-        icon: <Maximize2 size={13} />,
-        onSelect: () => {
-          setFile(path);
-          setBigNonce((x) => x + 1);
-        },
-      },
-    ];
+    const items: MenuItem[] = [];
     if (onHistory) items.push({ label: t("파일 기록"), icon: <History size={13} />, onSelect: () => onHistory(path) });
     if (onBlame && !stash) items.push({ label: t("이 커밋 기준 줄별 작성자"), icon: <FileClock size={13} />, onSelect: () => onBlame(path, sha) });
-    items.push({ kind: "sep" }, { label: t("경로 복사"), icon: <Copy size={13} />, onSelect: () => void navigator.clipboard.writeText(path).catch(() => {}) });
+    if (items.length) items.push({ kind: "sep" });
+    items.push({ label: t("경로 복사"), icon: <Copy size={13} />, onSelect: () => void navigator.clipboard.writeText(path).catch(() => {}) });
     menu.open(e, items);
   };
+
+  /** A click on the open file closes its diff; Enter opens it and moves focus into it. */
+  const pickFile = (path: string, via: "pointer" | "key" | "arrow") => {
+    if (via === "pointer" && file === path) return closeDiff();
+    setFile(path);
+    // Enter asks the diff for focus; a click or ↑/↓ clears the request (see ChangesPanel).
+    setFocusNonce((x) => (via === "key" ? x + 1 : 0));
+  };
+  const closeDiff = useCallback(() => {
+    // Focus goes back to the file's row.
+    const row = rootRef.current?.querySelector<HTMLElement>(".f.cur");
+    setFile(null);
+    row?.focus();
+  }, []);
+  const order = useMemo(() => (detail?.files ?? []).concat(untracked ?? []).map((f) => f.path), [detail, untracked]);
+  const fileIndex = file ? order.indexOf(file) : -1;
+  const stepFile = useCallback(
+    (step: -1 | 1) => {
+      const next = order[fileIndex + step];
+      if (next) setFile(next);
+    },
+    [order, fileIndex],
+  );
+  useEffect(() => {
+    rootRef.current?.querySelector(".f.cur")?.scrollIntoView({ block: "nearest" });
+  }, [file]);
 
   const copy = async () => {
     try {
@@ -152,7 +172,7 @@ export function CommitInfo({
   const totals = detail?.files.reduce((a, f) => ({ add: a.add + (f.added ?? 0), del: a.del + (f.removed ?? 0) }), { add: 0, del: 0 });
 
   return (
-    <div className="panel-body">
+    <div className="panel-body" ref={rootRef}>
       <div className="panel-scroll">
         <div className="ci">
           {row && row.refs.length > 0 && (
@@ -248,7 +268,7 @@ export function CommitInfo({
           ) : (
             <div role="listbox" aria-label={t("바뀐 파일")}>
               {detail.files.map((f) => (
-                <FileRow key={f.path} f={f} selected={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)} onContextMenu={(e) => fileMenu(e, f.path)} />
+                <FileRow key={f.path} f={f} selected={file === f.path} onClick={(via) => pickFile(f.path, via)} onContextMenu={(e) => fileMenu(e, f.path)} />
               ))}
             </div>
           )}
@@ -260,13 +280,39 @@ export function CommitInfo({
             </div>
             <div role="listbox" aria-label={t("새 파일")}>
               {untracked.map((f) => (
-                <FileRow key={f.path} f={f} selected={file === f.path} onClick={() => setFile(file === f.path ? null : f.path)} onContextMenu={(e) => fileMenu(e, f.path)} />
+                <FileRow key={f.path} f={f} selected={file === f.path} onClick={(via) => pickFile(f.path, via)} onContextMenu={(e) => fileMenu(e, f.path)} />
               ))}
             </div>
           </div>
         )}
         {detail?.filesTruncated && <p className="blk-note">{t("파일이 많아 {n}개까지만 보여 줍니다", { n: fmtNum(detail.files.length) })}</p>}
-        {file && <DiffView diff={diff} loading={diffLoading} error={diffErr} path={file} side={null} busy={false} sessionId={sessionId} revs={revsFor(file)} bigNonce={bigNonce} kind={fileChange?.kind} counts={fileChange ? { added: fileChange.added, removed: fileChange.removed } : undefined} />}
+        {file &&
+          host &&
+          createPortal(
+            <Suspense fallback={null}>
+              <DiffOverlay
+                diff={diff}
+                loading={diffLoading}
+                error={diffErr}
+                path={file}
+                side={null}
+                busy={false}
+                sessionId={sessionId}
+                revs={revsFor(file)}
+                kind={fileChange?.kind}
+                counts={fileChange ? { added: fileChange.added, removed: fileChange.removed } : undefined}
+                state={
+                  stash
+                    ? { label: isUntracked(file) ? t("Stash · 새 파일") : "Stash", tone: "commit", tip: stash.message }
+                    : { label: sha.slice(0, 7), tone: "commit", tip: summary }
+                }
+                nav={fileIndex >= 0 ? { index: fileIndex, total: order.length, go: stepFile } : undefined}
+                focusNonce={focusNonce}
+                onClose={closeDiff}
+              />
+            </Suspense>,
+            host,
+          )}
         {menu.node}
       </div>
     </div>

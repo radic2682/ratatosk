@@ -165,6 +165,16 @@ export interface ForgeError {
   retryAfter?: number;
 }
 
+/** A profile photo lookup (설정 → 그래프 → 프로필 사진: 연결한 계정). */
+export interface AvatarQuery {
+  email: string;
+  /** A commit by this author in the open repository (GitHub and Gitea look it up). */
+  sha: string | null;
+  /** The open repository's remotes; only those on a connected account's server are used. */
+  remoteUrls: string[];
+  size: number;
+}
+
 export interface ForgeApi {
   accounts(): Promise<Account[]>;
   addAccount(kind: ForgeKind, baseUrl: string, token: string, hosts: string[]): Promise<Account>;
@@ -178,6 +188,8 @@ export interface ForgeApi {
   checkoutPr(remoteUrl: string, number: number, remotes: RemoteIn[]): Promise<CheckoutPlan>;
   /** Review requests, own PRs and assigned issues across every connected account. */
   launchpad(): Promise<Launchpad>;
+  /** A `data:` URL (or, in the mock, an image URL), or null for no photo. Never rejects for "no photo". */
+  avatar(q: AvatarQuery): Promise<string | null>;
 }
 
 async function tauriApi(): Promise<ForgeApi> {
@@ -194,6 +206,7 @@ async function tauriApi(): Promise<ForgeApi> {
     listIssues: (remoteUrl, state = "open") => invoke("forge_list_issues", { remoteUrl, issueState: state }),
     checkoutPr: (remoteUrl, number, remotes) => invoke("forge_checkout_pr", { remoteUrl, number, remotes }),
     launchpad: () => invoke("forge_launchpad"),
+    avatar: (q) => invoke("forge_avatar", { email: q.email, sha: q.sha, remoteUrls: q.remoteUrls, size: q.size }),
   };
 }
 
@@ -228,6 +241,7 @@ export const forge: ForgeApi = {
   listIssues: async (...a) => (await get()).listIssues(...a),
   checkoutPr: async (...a) => (await get()).checkoutPr(...a),
   launchpad: async () => (await get()).launchpad(),
+  avatar: async (q) => (await get()).avatar(q),
 };
 
 /** Whatever a forge call rejected with, as a ForgeError. */

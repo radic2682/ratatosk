@@ -24,11 +24,19 @@ const shots: Shot[] = [
   { name: "picker", preset: "picker" },
   { name: "repo", preset: "main", clipHeight: 420 },
   {
-    name: "diff-overlay",
+    name: "diff-pane",
     preset: "main",
     setup: async (page) => {
-      await view(page).getByRole("button", { name: "크게 보기" }).click();
-      await expect(page.locator(".diff-overlay")).toBeVisible();
+      await view(page).getByRole("listbox", { name: "스테이징 안 됨" }).getByRole("option").first().click();
+      await expect(view(page).locator(".diff-pane .hunk").first()).toBeVisible();
+    },
+  },
+  {
+    name: "diff-pane-commit",
+    preset: "commit",
+    setup: async (page) => {
+      await view(page).getByRole("listbox", { name: "바뀐 파일" }).getByRole("option").first().click();
+      await expect(view(page).locator(".diff-pane .hunk").first()).toBeVisible();
     },
   },
   { name: "commit-info", preset: "commit", clipHeight: 420, setup: (page) => expect(view(page).getByRole("tab", { name: "커밋 정보" })).toHaveAttribute("aria-selected", "true") },

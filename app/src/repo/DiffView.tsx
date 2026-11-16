@@ -1,6 +1,5 @@
-import { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Maximize2, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
+import { createContext, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import { emptyDiffMessage } from "../core/changes";
 import { maxLineNo, splitRows } from "../core/diff";
@@ -9,17 +8,16 @@ import { clickLine, type LineSel } from "../core/lines";
 import { readJson, writeJson } from "../core/storage";
 import { fmtBytes, splitPath } from "../core/text";
 import { markRanges, wordDiff, type Range } from "../core/wordDiff";
-import { isDemo } from "../demo";
 import { t } from "../i18n";
 import type { ChangeKind, DiffLine, FileDiff, Hunk } from "../protocol";
 import { IconButton, Spinner } from "../ui/primitives";
 import { highlightLine, useSyntaxReady } from "../ui/syntax";
 import { cx } from "../ui/util";
 
-/** "크게 보기" loads on demand (prefetched when a repo opens). */
-const DiffOverlay = lazy(() => import("./DiffOverlay").then((m) => ({ default: m.DiffOverlay })));
+/** The diff over the graph pane loads on demand (prefetched when a repo opens). */
+export const DiffOverlay = lazy(() => import("./DiffOverlay").then((m) => ({ default: m.DiffOverlay })));
 
-/** The graph pane's element; "크게 보기" and the compare/history views render over it. */
+/** The graph pane's element; the diff of a picked file and the compare/history views render over it. */
 export const DiffHost = createContext<HTMLElement | null>(null);
 
 export const WRAP_KEY = "ratatosk.diffWrap";
@@ -43,18 +41,15 @@ export interface DiffProps {
   /** For image diffs: revisions of the old and new blob (null = work tree, ":" = index, undefined = none). */
   sessionId?: string;
   revs?: { before: string | null | undefined; after: string | null | undefined };
-  /** Bumping this opens 크게 보기 (from a file's context menu). */
-  bigNonce?: number;
   /** The file's change kind, when known; picks the message for a diff without hunks. */
   kind?: ChangeKind;
   /** Whole-file line counts from the file list; a truncated diff only holds part of them. */
   counts?: { added: number | null; removed: number | null };
 }
 
+/** The compact diff inside the history, blame and compare views. */
 export function DiffView(p: DiffProps) {
-  const host = useContext(DiffHost);
   const [wrap, setWrap] = useState(() => readJson<boolean>(WRAP_KEY, false));
-  const [big, setBig] = useState(() => isDemo("bigdiff"));
   const { name } = splitPath(p.path);
   const firstLine = p.diff?.hunks[0]?.newStart;
   const hasLines = !!p.diff && !p.diff.binary && p.diff.hunks.length > 0;
@@ -62,9 +57,6 @@ export function DiffView(p: DiffProps) {
     setWrap(!wrap);
     writeJson(WRAP_KEY, !wrap);
   };
-  useEffect(() => {
-    if (p.bigNonce) setBig(true);
-  }, [p.bigNonce]);
 
   return (
     <div className="diff">
@@ -85,29 +77,34 @@ export function DiffView(p: DiffProps) {
             <WrapText size={13} />
           </IconButton>
         )}
-        {host && (hasLines || p.diff?.binary) && (
-          <IconButton tip={t("크게 보기")} className="sm" onClick={() => setBig(true)}>
-            <Maximize2 size={13} />
-          </IconButton>
-        )}
       </div>
       <DiffBody {...p} wrap={wrap} mode="inline" twoCols={false} />
-      {big &&
-        host &&
-        createPortal(
-          <Suspense fallback={null}>
-            <DiffOverlay {...p} onClose={() => setBig(false)} />
-          </Suspense>,
-          host,
-        )}
     </div>
   );
 }
 
 export type BodyProps = DiffProps & { wrap: boolean; mode: "split" | "inline"; twoCols: boolean; big?: boolean };
 
+/**
+ * Container units count the scroll box's own scrollbar, so the full-width sticky rows (hunk
+ * headers, the truncation note) subtract its width, kept in --sb as it comes and goes.
+ */
+function useScrollbarWidth() {
+  const ro = useRef<ResizeObserver | null>(null);
+  return useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
+    if (!el) return;
+    const set = () => el.style.setProperty("--sb", `${el.offsetWidth - el.clientWidth}px`);
+    set();
+    ro.current = new ResizeObserver(set);
+    ro.current.observe(el);
+  }, []);
+}
+
 export function DiffBody(p: BodyProps) {
   const { diff, loading, error } = p;
+  const sbRef = useScrollbarWidth();
   const [sel, setSel] = useState<LineSel | null>(null);
   const anchor = useRef<number | null>(null);
   const lang = languageFor(p.path);
@@ -166,7 +163,14 @@ export function DiffBody(p: BodyProps) {
   // Staging is offered only for complete hunks of a work-tree diff with whitespace shown.
   const interactive = p.side !== null && !p.ignoreWs && !!p.onHunk;
   return (
-    <div className={cx("diff-body", p.wrap && "wrap", p.big && "big", p.mode)} style={{ ["--ln" as string]: `${Math.max(3, digits) + 1}ch` }}>
+    <div
+      ref={sbRef}
+      className={cx("diff-body", p.wrap && "wrap", p.big && "big", p.mode)}
+      style={{ ["--ln" as string]: `${Math.max(3, digits) + 1}ch` }}
+      // The big view's scroller takes focus, so arrow keys and Page Up/Down scroll the code.
+      tabIndex={p.big ? 0 : undefined}
+      aria-label={p.big ? t("바뀐 내용") : undefined}
+    >
       <div className="diff-lines mono">
         {diff.hunks.map((h, hi) => (
           <HunkView
@@ -250,12 +254,20 @@ const HunkView = memo(function HunkView({
   clearSel: () => void;
 }) {
   const words = useMemo(() => wordRanges(h), [h]);
+  // Side-by-side rows, with each line's index in the hunk (a map: indexOf per row is quadratic).
+  const rows = useMemo(() => {
+    if (mode !== "split") return null;
+    const at = new Map<DiffLine, number>();
+    h.lines.forEach((l, i) => at.set(l, i));
+    return splitRows(h).map((r) => ({ left: r.left, right: r.right, li: r.left ? at.get(r.left)! : -1, ri: r.right ? at.get(r.right)! : -1 }));
+  }, [h, mode]);
   const selected = new Set(sel ?? []);
+  const pick = (li: number, l: DiffLine | null) => (onLineClick && l && (l.kind === "add" || l.kind === "remove") ? (shift: boolean) => onLineClick(hi, li, shift) : null);
   const stageKind: HunkAction = side === "staged" ? "unstage" : "stage";
   return (
     <div className="hunk">
       <div className="hunk-hd">
-        <span className="hunk-title">{sel ? t("줄 {n}개 선택함", { n: sel.length }) : h.header}</span>
+        <span className={cx("hunk-title", sel && "picked-n")}>{sel ? t("줄 {n}개 선택함", { n: sel.length }) : h.header}</span>
         {side && sel && onLines && (
           <>
             <button type="button" className="hunk-btn" disabled={busy} onClick={() => onLines(hi, h, sel, stageKind)} data-tip={side === "staged" ? t("선택한 줄만 빼기") : t("선택한 줄만 스테이징")}>
@@ -287,11 +299,11 @@ const HunkView = memo(function HunkView({
           </>
         )}
       </div>
-      {mode === "split"
-        ? splitRows(h).map((r, i) => (
+      {rows
+        ? rows.map((r, i) => (
             <div key={i} className="srow">
-              <Cell line={r.left} side="old" lang={lang} ranges={r.left ? words.get(h.lines.indexOf(r.left)) : undefined} />
-              <Cell line={r.right} side="new" lang={lang} ranges={r.right ? words.get(h.lines.indexOf(r.right)) : undefined} />
+              <Cell line={r.left} side="old" lang={lang} ranges={words.get(r.li)} selected={selected.has(r.li)} onClick={pick(r.li, r.left)} />
+              <Cell line={r.right} side="new" lang={lang} ranges={words.get(r.ri)} selected={selected.has(r.ri)} onClick={pick(r.ri, r.right)} />
             </div>
           ))
         : h.lines.map((l, li) => (
@@ -302,7 +314,7 @@ const HunkView = memo(function HunkView({
               lang={lang}
               ranges={words.get(li)}
               selected={selected.has(li)}
-              onClick={onLineClick && (l.kind === "add" || l.kind === "remove") ? (shift) => onLineClick(hi, li, shift) : null}
+              onClick={pick(li, l)}
             />
           ))}
     </div>
@@ -370,11 +382,30 @@ function Line({
   );
 }
 
-function Cell({ line, side, lang, ranges }: { line: DiffLine | null; side: "old" | "new"; lang: string | null; ranges?: Range[] }) {
+function Cell({
+  line,
+  side,
+  lang,
+  ranges,
+  selected,
+  onClick,
+}: {
+  line: DiffLine | null;
+  side: "old" | "new";
+  lang: string | null;
+  ranges?: Range[];
+  selected: boolean;
+  onClick: ((shift: boolean) => void) | null;
+}) {
   if (!line) return <div className="scell empty" />;
   const no = side === "old" ? line.oldNo : line.newNo;
   return (
-    <div className={cx("scell", lineCls(line))}>
+    <div
+      className={cx("scell", lineCls(line), onClick && "pickable", selected && "picked")}
+      onClick={onClick ? (e) => onClick(e.shiftKey) : undefined}
+      role={onClick ? "checkbox" : undefined}
+      aria-checked={onClick ? selected : undefined}
+    >
       <span className="gut">
         <span className="ln">{no ?? ""}</span>
         <span className="sg">{sign(line)}</span>

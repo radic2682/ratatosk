@@ -277,7 +277,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       case "openRepo": {
         const abs = expand(s, req.path);
         const key = treeKey(s, abs);
-        const kind = key !== null ? REPO_KINDS[key] : undefined;
+        // "#demo=extras": the clean submodule vendor/lib opens as a repo of its own (new-tab flow).
+        const kind = key !== null ? (REPO_KINDS[key] ?? (key === "projects/ratatosk/vendor/lib" && location.hash.includes("demo=extras") ? "medium" : undefined)) : undefined;
         if (!kind) throw err("notARepo", `fatal: not a git repository: ${abs}`);
         await sleep(slow ? 1500 : 240);
         const id = `${s.target}:${abs}`;
@@ -416,6 +417,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         await stream(s, cid, ["Merge made by the 'ort' strategy."]);
         return done(repo().merge(req.branch));
       case "fetch":
+        if (location.hash.includes("fetch-error"))
+          throw err("gitFailed", "git@git.example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.");
         await stream(s, cid, repo().fetchLines());
         return done(repo().fetch(req.remote, !!req.prune, req.refspecs ?? []));
       case "pull":

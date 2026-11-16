@@ -13,6 +13,7 @@ import { t } from "../i18n";
 import type { Branch, Remote, Request } from "../protocol";
 import type { MenuItem } from "../ui/Menu";
 import { notify } from "../ui/notify";
+import { dropAvatarTab, setAvatarRemotes } from "../ui/avatars";
 import { ConfirmDialog } from "../ui/primitives";
 import type { ErrorState, RunOptions, Toast } from "../repo/useRepo";
 import { forge, onAccountsChanged, toForgeError, type ForgeError, type Issue, type Listed, type PrSummary, type RemoteForge, type RemoteIn } from "./api";
@@ -54,15 +55,29 @@ export function useForge(h: ForgeHost) {
   const remotesKey = JSON.stringify(remotesIn);
 
   useEffect(() => onAccountsChanged(() => setAccountsGen((g) => g + 1)), []);
+  useEffect(() => () => dropAvatarTab(h.sessionId), [h.sessionId]);
 
-  // Which forge each remote is on. Local only: no network.
+  // Which forge each remote is on. Local only: no network. Profile photos from connected
+  // accounts use the same answer, so they only ever go to this repository's servers.
   useEffect(() => {
-    if (!h.enabled || !remotesIn.length) return setFound([]);
+    const photos = (f: RemoteForge[]) => setAvatarRemotes(h.sessionId, f.filter((r) => r.accountId).map((r) => r.url));
+    if (!h.enabled || !remotesIn.length) {
+      photos([]);
+      return setFound([]);
+    }
     let alive = true;
     forge
       .detect(remotesIn)
-      .then((f) => alive && setFound(f))
-      .catch(() => alive && setFound([]));
+      .then((f) => {
+        if (!alive) return;
+        setFound(f);
+        photos(f);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFound([]);
+        photos([]);
+      });
     return () => {
       alive = false;
     };

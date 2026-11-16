@@ -1,6 +1,7 @@
 // Mock forge for the browser and tests: one Gitea-style server at https://git.example.com
 // (the mock repos' origin host) with sample pull requests and issues. No network.
 // Open the app at #demo=forge to start with an account connected.
+import { mockAvatarUrl } from "./avatars";
 import type { Account, CheckoutPlan, ForgeApi, ForgeError, Issue, LpItem, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
 
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
@@ -161,6 +162,12 @@ export function createMockForge(): ForgeApi {
       need(url);
       await wait();
       return { items: ISSUES.map((i) => ({ ...i })), truncated: false };
+    },
+    // Like the real backend: only for remotes on a connected account's server; no account, no photo.
+    async avatar(q) {
+      if (!q.remoteUrls.some((u) => accountFor(u))) return null;
+      await wait(60);
+      return mockAvatarUrl(q.email);
     },
     async launchpad() {
       await wait(450);

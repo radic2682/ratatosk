@@ -183,7 +183,7 @@ test.describe("settings", () => {
     expect(asked).toHaveLength(0);
     await openSettings(page, "그래프");
     await expect(selectValue(page, "프로필 사진")).toContainText("끄기");
-    await choose(page, "프로필 사진", "Gravatar");
+    await choose(page, "프로필 사진", /^Gravatar$/);
     expect(await stored(page, "ratatosk.avatars")).toBe("gravatar");
     await page.keyboard.press("Escape");
     await reload(page);

@@ -10,6 +10,7 @@ import { pingMs, stallMs } from "../core/stall";
 import { coalesce, type Coalescer } from "../core/coalesce";
 import { perfMark } from "../core/perf";
 import { t } from "../i18n";
+import { noteAvatarAuthors } from "../ui/avatars";
 
 export const PAGE = 200;
 
@@ -150,6 +151,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
         const rows = res.laneColors ? expandCompactPage(res.laneColors, res.rows) : res.rows;
         perfMark("page", t1 - t0, { page: p, decodeMs: performance.now() - t1, rows: rows.length });
         pages.current.set(p, { gen: g, rows });
+        noteAvatarAuthors(sessionId, rows); // which repository an author appears in (profile photos)
         setTotal(res.total);
         setVersion((v) => v + 1);
       } catch (e) {
@@ -432,6 +434,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     undo,
     refreshUndo,
     refreshStatus,
+    refreshRefs,
     readError,
   };
 }

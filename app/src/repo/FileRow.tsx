@@ -21,7 +21,8 @@ export function FileRow({
   selected: boolean;
   flash?: boolean;
   flashKey?: number;
-  onClick: () => void;
+  /** How the row was picked: Enter/Space moves focus into the diff, a click or ↑/↓ keeps it here. */
+  onClick: (via: "pointer" | "key" | "arrow") => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   actions?: ReactNode;
@@ -37,7 +38,8 @@ export function FileRow({
       role="option"
       aria-selected={selected}
       tabIndex={0}
-      onClick={onClick}
+      // ↑/↓ picks the next row with el.click(), a click with no pointer (detail 0).
+      onClick={(e) => onClick(e.detail === 0 ? "arrow" : "pointer")}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
@@ -50,7 +52,7 @@ export function FileRow({
         }
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onClick();
+          onClick("key");
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           const sib = e.key === "ArrowDown" ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling;

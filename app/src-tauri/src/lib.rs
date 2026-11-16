@@ -633,6 +633,7 @@ pub fn configure<R: Runtime>(
             forge::forge_checkout_pr,
             // Launchpad (forge aggregate), AI commit messages, workspace files.
             forge::forge_launchpad,
+            forge::forge_avatar,
             ai::ai_settings,
             ai::ai_save,
             ai::ai_set_key,

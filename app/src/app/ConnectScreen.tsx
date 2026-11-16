@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
 import type { SavedSession } from "../core/session";
 import { repoName } from "../core/session";
 import type { HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
-import { forgetRepo, recentRepos } from "../core/storage";
+import { forgetRepo, homeRepos, setPinned } from "../core/storage";
 import { isSshTarget, splitDetails } from "../core/text";
 import { agoTime } from "../core/time";
 import { t } from "../i18n";
@@ -16,6 +16,9 @@ import { setHostMode, usePrefs } from "../core/prefs";
 import type { ConnectMode } from "../bridge";
 import { modeLabel, modeTip } from "./settingsText";
 import { hostAddress, hostLabel, type Tab } from "./tabs";
+
+/** Recent repositories shown before 더 보기 (pinned ones always show). */
+const RECENT_SHOWN = 6;
 
 export function ConnectScreen({
   tab,
@@ -47,7 +50,11 @@ export function ConnectScreen({
   const [free, setFree] = useState("");
   const [recentTick, setRecentTick] = useState(0);
   const busy = tab.conn === "connecting" || tab.conn === "uploading" || (tab.conn === "ready" && !!tab.pendingRepo);
-  const recents = useMemo(() => recentRepos().slice(0, 6), [recentTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [recentAll, setRecentAll] = useState(false);
+  const recents = useMemo(() => homeRepos(), [recentTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pinned repos always show; the rest fill up to RECENT_SHOWN until 더 보기.
+  const collapsed = Math.max(RECENT_SHOWN, recents.filter((r) => r.pinned).length);
+  const shown = recentAll ? recents : recents.slice(0, collapsed);
   const freeValid = isSshTarget(free);
   const errParts = tab.error ? splitDetails(tab.error) : null;
 
@@ -161,6 +168,72 @@ export function ConnectScreen({
           </div>
         )}
 
+        {recents.length > 0 && (
+          <section className="recents" aria-label={t("최근 저장소")}>
+            <h3>
+              {t("최근 저장소")}
+              <span className="count">{recents.length}</span>
+            </h3>
+            <div className="host-list">
+              {shown.map((r) => (
+                <div key={`${r.target} ${r.path}`} className={cx("recent-row", r.pinned && "pinned")}>
+                  <button type="button" className={cx("host", tab.target === r.target && tab.pendingRepo === r.path && busy && "busy")} disabled={busy} onClick={() => onConnect(r.target, r.path)}>
+                    <FolderGit2 size={16} className="host-ic accent-ic" />
+                    <span className="host-name">{r.name}</span>
+                    {r.branch && (
+                      <span className="recent-branch mono">
+                        <GitBranch size={11} />
+                        {r.branch}
+                      </span>
+                    )}
+                    <span className="host-addr">
+                      {hosts ? hostLabel(r.target, hosts) : r.target} · {r.path}
+                    </span>
+                    <span className="flex1" />
+                    {(tab.pendingRepo === r.path && status(r.target)) || (
+                      <span className="host-when">
+                        {r.pinned && <Pin size={12} className="recent-pin" aria-hidden="true" />}
+                        {agoTime(r.at / 1000)}
+                      </span>
+                    )}
+                  </button>
+                  {!busy && (
+                    <div className="recent-acts">
+                      <IconButton
+                        tip={r.pinned ? t("고정 풀기") : t("맨 위에 고정")}
+                        className={cx("recent-act", r.pinned && "on")}
+                        aria-pressed={r.pinned}
+                        onClick={() => {
+                          setPinned(r.target, r.path, !r.pinned);
+                          setRecentTick((x) => x + 1);
+                        }}
+                      >
+                        {r.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                      </IconButton>
+                      <IconButton
+                        tip={t("목록에서 빼기")}
+                        className="recent-act"
+                        onClick={() => {
+                          forgetRepo(r.target, r.path);
+                          setRecentTick((x) => x + 1);
+                        }}
+                      >
+                        <X size={14} />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {recents.length > collapsed && (
+                <button type="button" className="recent-more" aria-expanded={recentAll} onClick={() => setRecentAll(!recentAll)}>
+                  {recentAll ? t("접기") : t("{n}개 더 보기", { n: recents.length - collapsed })}
+                  {recentAll ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         <section data-tour="hosts">
           <h3>
             {t("ssh 설정의 서버")}
@@ -199,14 +272,14 @@ export function ConnectScreen({
                 const mode = prefs.hostModes[h.alias];
                 return (
                   <div key={h.alias} className="host-row">
-                    <button type="button" className={cx("host", tab.target === h.alias && busy && "busy")} disabled={busy} onClick={() => onConnect(h.alias)}>
+                    <button type="button" className={cx("host", tab.target === h.alias && !tab.pendingRepo && busy && "busy")} disabled={busy} onClick={() => onConnect(h.alias)}>
                       <Server size={16} className="host-ic" />
                       <span className="host-name">{h.alias}</span>
                       <span className="host-addr">{hostAddress(h)}</span>
                       {h.proxyJump && <span className="chip">{t("{via} 거쳐", { via: h.proxyJump })}</span>}
                       {mode && mode !== "auto" && <span className="chip">{modeLabel(mode)}</span>}
                       <span className="flex1" />
-                      {status(h.alias) ?? <ArrowRight size={14} className="host-go" />}
+                      {(!tab.pendingRepo && status(h.alias)) || <ArrowRight size={14} className="host-go" />}
                     </button>
                     {!busy && (
                       <IconButton
@@ -248,42 +321,6 @@ export function ConnectScreen({
           <ArrowRight size={14} className="host-go" />
         </button>
 
-        {recents.length > 0 && (
-          <section>
-            <h3>{t("최근 저장소")}</h3>
-            <div className="host-list">
-              {recents.map((r) => (
-                <div key={r.target + r.path} className="recent-row">
-                  <button type="button" className="host" disabled={busy} onClick={() => onConnect(r.target, r.path)}>
-                    <FolderGit2 size={16} className="host-ic accent-ic" />
-                    <span className="host-name">{r.name}</span>
-                    {r.branch && (
-                      <span className="recent-branch mono">
-                        <GitBranch size={11} />
-                        {r.branch}
-                      </span>
-                    )}
-                    <span className="host-addr">
-                      {hosts ? hostLabel(r.target, hosts) : r.target} · {r.path}
-                    </span>
-                    <span className="flex1" />
-                    {status(r.target) ?? <span className="host-when">{agoTime(r.at / 1000)}</span>}
-                  </button>
-                  <IconButton
-                    tip={t("목록에서 빼기")}
-                    className="recent-x"
-                    onClick={() => {
-                      forgetRepo(r.target, r.path);
-                      setRecentTick((x) => x + 1);
-                    }}
-                  >
-                    <X size={14} />
-                  </IconButton>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
       </div>
       {menu.node}
     </div>

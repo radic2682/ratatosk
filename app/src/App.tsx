@@ -9,6 +9,7 @@ import { loadSession, saveSession, sessionOf, type SavedSession } from "./core/s
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
 import { ConnectScreen } from "./app/ConnectScreen";
 import { PromptDialog } from "./app/PromptDialog";
+import { RepoOpening } from "./app/RepoOpening";
 import { RepoPicker } from "./app/RepoPicker";
 import { hostLabel, newTab, type Tab } from "./app/tabs";
 import { TitleBar } from "./app/TitleBar";
@@ -184,10 +185,10 @@ export default function App() {
     patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined }));
   };
 
-  const addTab = useCallback(() => {
+  const addTab = useCallback((from?: string) => {
     // ~/.ssh/config may have changed since the app started.
     loadHosts(true);
-    const t = newTab();
+    const t: Tab = { ...newTab(), born: Date.now(), openedFrom: from };
     setTabs((ts) => [...ts, t]);
     setActive(t.id);
     return t.id;
@@ -207,8 +208,10 @@ export default function App() {
       }
       setTabs(rest);
       if (id === active) {
+        // A tab opened from another repo goes back there, like a browser tab.
+        const opener = t?.openedFrom ? rest.find((x) => x.id === t.openedFrom) : undefined;
         const i = tabsRef.current.findIndex((x) => x.id === id);
-        setActive(rest[Math.min(i, rest.length - 1)].id);
+        setActive((opener ?? rest[Math.min(i, rest.length - 1)]).id);
       }
     },
     [active],
@@ -387,7 +390,7 @@ export default function App() {
       onUpdate={setUpdate}
       onSelect={setActive}
       onClose={closeTab}
-      onAdd={addTab}
+      onAdd={() => addTab()}
     />
   );
 
@@ -414,11 +417,16 @@ export default function App() {
               onStalled={(stalled) => patch(t.id, (x) => ((x.stalled ?? false) === stalled ? {} : { stalled }))}
               onOpenRepoTab={(path) => {
                 if (!t.target) return;
-                const id = addTab();
+                // Already open (or opening) in a tab: go there instead of opening it twice.
+                const open = tabsRef.current.find((x) => x.target === t.target && (x.info?.root ?? x.pendingRepo ?? x.restorePath) === path);
+                if (open) return setActive(open.id);
+                const id = addTab(t.id);
                 void connect(id, t.target, path);
               }}
             />
           );
+        } else if (t.openedFrom && t.phase === "connect" && t.pendingRepo && (t.conn === "connecting" || t.conn === "uploading" || t.conn === "ready")) {
+          body = <RepoOpening tab={t} titlebar={titlebar(false)} onCancel={() => closeTab(t.id)} />;
         } else {
           body = (
             <div className="shell">
@@ -460,7 +468,7 @@ export default function App() {
           );
         }
         return (
-          <div key={t.id} className="tabview" hidden={!isActive}>
+          <div key={t.id} className="tabview" hidden={!isActive} inert={!isActive}>
             {body}
           </div>
         );
@@ -495,7 +503,7 @@ export default function App() {
               const open = tabsRef.current.find((x) => x.target === target && (x.info?.root ?? x.restorePath) === path);
               if (open) return setActive(open.id);
               const cur = tabsRef.current.find((x) => x.id === active);
-              const id = cur && !cur.target && cur.phase === "connect" && cur.conn === "idle" ? cur.id : addTab();
+              const id = cur && !cur.target && cur.phase === "connect" && cur.conn === "idle" ? cur.id : addTab(cur?.id);
               void connect(id, target, path);
             }}
             onOpenWorkspace={openWorkspace}

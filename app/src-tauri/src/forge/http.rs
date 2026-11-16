@@ -229,6 +229,51 @@ impl Api {
         Ok(self.request(Method::POST, url, Some(body)).await?.body)
     }
 
+    /// Downloads an image (a profile photo). The token goes along only when `with_token` (the
+    /// caller decides by origin); redirects follow the client's same-origin rule. `Ok(None)` when
+    /// the body is larger than `max`; the rest is read no further.
+    pub async fn get_image(
+        &self,
+        url: Url,
+        with_token: bool,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, ForgeError> {
+        let mut headers = if with_token {
+            self.headers()
+        } else {
+            HeaderMap::new()
+        };
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("image/png,image/jpeg,image/gif,image/webp"),
+        );
+        let mut resp = self
+            .client
+            .get(url)
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| self.net_error(e))?;
+        let status = resp.status();
+        if let Some(wait) = rate_limit_wait(status, resp.headers()) {
+            return Err(ForgeError::rate_limited(wait));
+        }
+        if !status.is_success() {
+            return Err(ForgeError::from_status(status.as_u16(), None));
+        }
+        if resp.content_length().is_some_and(|n| n > max as u64) {
+            return Ok(None);
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| self.net_error(e))? {
+            if out.len() + chunk.len() > max {
+                return Ok(None);
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(Some(out))
+    }
+
     /// Reads up to `MAX_PAGES` pages, following `Link: <…>; rel="next"` on the same origin.
     /// Returns the items and whether more were left.
     pub async fn get_pages<T: DeserializeOwned>(

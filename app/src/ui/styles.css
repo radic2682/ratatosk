@@ -180,6 +180,20 @@ code,
 .tabview {
   height: 100%;
 }
+/* Background tabs stay laid out (visibility, not display: none): unhiding a display: none tab
+   made every measured pane (graph rows, columns, side widths) start from zero and settle over a
+   few frames, which read as two animations overlapping. Now a switch is one instant swap, and
+   scroll positions and sizes are kept. `inert` (App.tsx) keeps focus and clicks out. */
+.app {
+  position: relative;
+}
+.tabview[hidden] {
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .shell {
   height: 100%;
   display: flex;
@@ -508,6 +522,27 @@ code,
 }
 .tab:hover:not(.on) {
   background: var(--chrome-hover);
+}
+/* A new tab slides in from zero width, so the chips and the + button move over instead of
+   jumping (TitleBar.tsx keeps the timing across the title bars of different tab views). */
+.tab.tab-in {
+  overflow: hidden;
+  animation: tab-in 180ms var(--ease-out, ease-out) backwards;
+}
+@keyframes tab-in {
+  from {
+    max-width: 0;
+    min-width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    margin-left: -4px;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab.tab-in {
+    animation: none;
+  }
 }
 .tab.on {
   background: var(--paper);
@@ -1127,12 +1162,16 @@ code,
    column and the canvas continues it to the dot. */
 .c-ref {
   flex: none;
-  padding: 0 0 0 12px;
   display: flex;
   gap: 6px;
   justify-content: flex-start;
   align-items: center;
   overflow: hidden;
+}
+/* The inset is a margin, not padding: padding would hold a narrow (collapsed or easing) chip
+   column at 12px wide and push the message column out of line. */
+.c-ref > :first-child {
+  margin-left: 12px;
 }
 .c-msg {
   flex: 1;
@@ -1741,7 +1780,7 @@ code,
 .diff-msg.trunc {
   position: sticky;
   left: 0;
-  width: 100cqw;
+  width: calc(100cqw - var(--sb, 0px));
   border-top: 1px solid var(--hairline);
   background: var(--warn-soft);
   color: var(--warn);
@@ -1772,7 +1811,7 @@ code,
 .hunk-hd {
   position: sticky;
   left: 0;
-  width: 100cqw;
+  width: calc(100cqw - var(--sb, 0px));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1788,6 +1827,13 @@ code,
   flex: 1;
   min-width: 0;
   font-size: 11px;
+}
+/* "줄 3개 선택함" is a sentence, not a hunk header: the UI font. */
+.hunk-title.picked-n {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
 }
 .hunk-btn {
   height: 22px;
@@ -1816,9 +1862,10 @@ code,
   color: var(--text-dim);
   white-space: pre;
 }
+/* Wrap at spaces first; split a token only when it alone is wider than the column. */
 .wrap .dl {
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 /* Line numbers stay put while the code scrolls sideways. */
 .dl .gut {
@@ -1883,16 +1930,7 @@ code,
   background: var(--row-alt);
 }
 
-/* "크게 보기": the diff over the graph pane */
-.diff-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  background: var(--paper);
-  animation: fade var(--dur) ease-out;
-}
+/* Header of the views over the graph pane (the diff pane, history, blame, compare, PR) */
 .dov-head {
   height: 48px;
   flex: none;
@@ -1914,6 +1952,94 @@ code,
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+/* The picked file's diff (right panel lists) over the graph pane. Above the status bar (5, earlier
+   in the pane), under the toasts (6) and the side views (18); the terminal stays below it. */
+.diff-pane {
+  position: absolute;
+  inset: 0 0 var(--term-h, 0px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+}
+.diff-pane:focus {
+  outline: none;
+}
+/* Folder and name shrink separately: the folder gives way first, the name keeps 64px at least. */
+.dov-head .dov-path {
+  display: flex;
+  min-width: 64px;
+}
+.dov-dir,
+.dov-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.dov-dir {
+  flex-shrink: 1000;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.dov-name {
+  flex-shrink: 1;
+}
+.dov-state {
+  height: 20px;
+  padding: 0 7px;
+}
+.dov-state.staged {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.dov-state.conflict {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.dov-state.commit {
+  font-family: var(--mono);
+  font-weight: 500;
+}
+.dov-acts,
+.dov-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.dov-nav {
+  gap: 0;
+}
+.dov-btn {
+  height: var(--icon-btn);
+  padding: 0 10px 0 8px;
+  gap: 5px;
+}
+.dov-btn.icon {
+  width: var(--icon-btn);
+  padding: 0;
+}
+.dov-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--divider);
+  flex: none;
+}
+.dov-count {
+  min-width: 4ch;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.diff-body.big:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0;
+}
+.seg-b.icon {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
 }
 .seg {
   display: flex;
@@ -2399,20 +2525,54 @@ code,
   align-items: center;
   position: relative;
 }
-.recent-row .host {
-  padding-right: 44px;
+/* Recent repos: 고정 and 목록에서 빼기 appear over the time on hover or focus. The time slot is
+   as wide as the two buttons, so nothing under them moves when they show. */
+.recent-row .host-when {
+  min-width: 58px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
 }
-.recent-x {
+.recent-pin {
+  color: var(--accent);
+  flex: none;
+}
+.recent-acts {
   position: absolute;
   right: 8px;
+  display: flex;
+  gap: 2px;
   opacity: 0;
 }
-.recent-row:hover .recent-x,
-.recent-x:focus-visible {
+.recent-row:hover .recent-acts,
+.recent-acts:focus-within {
   opacity: 1;
 }
-.recent-row:hover .host-when {
+.recent-row:hover .host-when,
+.recent-row:has(.recent-acts:focus-within) .host-when {
   visibility: hidden;
+}
+.recent-act.on {
+  color: var(--accent);
+}
+.recent-more {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: normal;
+}
+.recent-more:hover {
+  background: var(--row-hover);
+  color: var(--text-strong);
+}
+.recent-more:focus-visible {
+  outline-offset: -2px;
 }
 .empty-box {
   border: 1px dashed var(--divider);
@@ -3919,22 +4079,7 @@ code,
 .c-spacer {
   flex: none;
 }
-.graph.ref-shrinking .c-ref,
-.graph.ref-shrinking .c-spacer,
-.graph.ref-shrinking .ghead-ref,
-.graph.ref-shrinking .gcanvas {
-  transition:
-    width 150ms ease,
-    left 150ms ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .graph.ref-shrinking .c-ref,
-  .graph.ref-shrinking .c-spacer,
-  .graph.ref-shrinking .ghead-ref,
-  .graph.ref-shrinking .gcanvas {
-    transition: none;
-  }
-}
+/* Graph column widths are eased in Graph.tsx (--gref, --ggraph), not with CSS transitions. */
 
 /* scroll boxes fade at the edge that has more content (ui/useScrollFade.ts) */
 .panel-scroll {
@@ -5329,4 +5474,59 @@ body.graph-refuse * {
 .search-wrap.icon > .ib.on {
   background: var(--field-hover);
   color: var(--text-strong);
+}
+
+/* A tab opening a repo from another repo (app/RepoOpening.tsx): the repo frame with a calm
+   status in the graph pane until RepoView takes over. */
+.opening {
+  margin: auto;
+  max-width: min(420px, 100% - 48px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--text-muted);
+  animation: fade var(--dur-slow) ease-out 120ms backwards;
+}
+.opening-ic {
+  width: 40px;
+  height: 40px;
+  margin-bottom: 6px;
+  border-radius: var(--r-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.opening-name {
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+.opening-path {
+  max-width: 100%;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.opening-state {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.opening-state .spin {
+  color: var(--accent);
+}
+.opening .btn {
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening {
+    animation: none;
+  }
 }

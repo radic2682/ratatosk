@@ -28,11 +28,12 @@ import {
   TriangleAlert,
   Undo2,
 } from "lucide-react";
-import { bridge, call, type UpdateInfo } from "../bridge";
+import { bridge, call, toRpcError, type UpdateInfo } from "../bridge";
 import type { Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
 import { changedCount, errorHint, isDivergentPull } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
+import { PANEL_KEY, PANEL_MIN, SIDE_KEY, SIDE_MIN, paneWidths } from "../core/layout";
 import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
 import { GRAPH_ORDERS, usePrefs } from "../core/prefs";
 import { openDemo, openSettings, startTour } from "../app/appEvents";
@@ -87,13 +88,6 @@ export function prefetchRepoChunks() {
   else setTimeout(go, 1500);
 }
 
-const SIDE_KEY = "ratatosk.sideW";
-const PANEL_KEY = "ratatosk.panelW";
-const SIDE_MIN = 200;
-const SIDE_MAX = 420;
-const SIDE_DEFAULT = 256;
-const PANEL_MIN = 320;
-const PANEL_DEFAULT = 400;
 
 type Sel = { kind: "wip" } | { kind: "row"; index: number; sha: string | null } | { kind: "stash"; stash: Stash };
 type Dialog = (close: () => void) => ReactNode;
@@ -218,13 +212,8 @@ export function RepoView({
   const [graphHost, setGraphHost] = useState<HTMLElement | null>(null);
   const [sideW, setSideW] = useState(() => readJson<number | null>(SIDE_KEY, null));
   const [panelW, setPanelW] = useState(() => readJson<number | null>(PANEL_KEY, null));
-  const sideMax = Math.min(SIDE_MAX, Math.round(mainW * 0.3));
-  const sideAuto = mainW < 1280 ? 220 : SIDE_DEFAULT;
-  const sideNow = Math.max(SIDE_MIN, Math.min(sideMax, sideW ?? sideAuto));
-  const panesW = mainW - sideNow;
-  const panelMax = Math.max(PANEL_MIN, Math.round(panesW * 0.5));
-  const panelAuto = mainW < 1280 ? PANEL_MIN : PANEL_DEFAULT;
-  const panelNow = Math.max(PANEL_MIN, Math.min(panelMax, panelW ?? panelAuto));
+  // Same formula as the opening placeholder (core/layout.ts), so a tab never jumps on hand-off.
+  const { side: sideNow, panel: panelNow, sideMax, panelMax } = paneWidths(mainW, sideW, panelW);
 
   useEffect(() => prefetchRepoChunks(), []);
 
@@ -309,6 +298,7 @@ export function RepoView({
 
   const fetchNow = (remote: string | null = null) =>
     run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" }).then((ok) => {
+      if (ok) lastFetchAt.current = Date.now();
       // Early conflict warning: compare again with the branches the fetch brought in.
       if (ok) void overlap.refresh();
       return ok;
@@ -1147,16 +1137,46 @@ export function RepoView({
     window.addEventListener("ratatosk-settings", on);
     return () => window.removeEventListener("ratatosk-settings", on);
   }, []);
+  // When the last fetch (automatic or by hand) finished, and the last auto-fetch error shown,
+  // so a failing remote is reported once instead of silently every interval.
+  const lastFetchAt = useRef(0);
+  const autoFetchErr = useRef<string | null>(null);
+  const busyRef = useRef(false);
+  busyRef.current = !!api.busy;
+  const autoFetch = useRef<() => void>(() => {});
+  autoFetch.current = () => {
+    if (busyRef.current || Date.now() - lastFetchAt.current < 50_000) return;
+    lastFetchAt.current = Date.now();
+    void call(sessionId, { type: "fetch", remote: null, prune }, "done")
+      .then(() => {
+        autoFetchErr.current = null;
+        // Like a fetch by hand: read the refs now instead of waiting for the server's watcher
+        // (agentless mode polls, and a missed event would leave the new commits hidden).
+        void api.refreshRefs();
+        void overlap.refresh();
+      })
+      .catch((e: unknown) => {
+        const msg = toRpcError(e).message;
+        if (autoFetchErr.current === msg) return;
+        autoFetchErr.current = msg;
+        api.toast({ kind: "error", text: t("자동 Fetch하지 못했습니다"), sub: msg.split("\n").find((l) => l.trim())?.trim().slice(0, 160) }, 8000);
+      });
+  };
   useEffect(() => {
     if (!autoMin || offline || !(refs?.remotes.length ?? 0)) return;
-    const id = window.setInterval(() => {
-      if (!api.busy)
-        void call(sessionId, { type: "fetch", remote: null, prune }, "done")
-          .then(() => overlap.refresh())
-          .catch(() => {});
-    }, autoMin * 60_000);
-    return () => clearInterval(id);
-  }, [autoMin, offline, refs?.remotes.length, sessionId, prune]); // eslint-disable-line react-hooks/exhaustive-deps
+    const id = window.setInterval(() => autoFetch.current(), autoMin * 60_000);
+    // Coming back to the window: fetch now if the last one is over a minute old.
+    const onFocus = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastFetchAt.current > 60_000) autoFetch.current();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [autoMin, offline, refs?.remotes.length]);
 
   // ───────────── command palette ─────────────
 
@@ -1220,8 +1240,8 @@ export function RepoView({
       } else if ((e.ctrlKey || e.metaKey) && e.key === "/") {
         e.preventDefault();
         if (!document.querySelector(".scrim")) open((c) => <ShortcutsDialog onClose={c} />);
-      } else if (e.key === "Escape" && !e.defaultPrevented && !isEditable(e.target) && !document.querySelector(".scrim, .diff-overlay, .sideview, .ctx-menu")) {
-        // M6: overlays handle their own Esc first (and stop it).
+      } else if (e.key === "Escape" && !e.defaultPrevented && !isEditable(e.target) && !document.querySelector(".scrim, .ctx-menu") && !paneRef.current?.querySelector(".diff-pane, .sideview")) {
+        // M6: overlays handle their own Esc first (and stop it). The diff pane closes on Esc first.
         if (sel.kind !== "wip") setSel({ kind: "wip" });
       }
     };

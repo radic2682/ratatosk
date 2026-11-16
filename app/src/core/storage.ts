@@ -29,30 +29,93 @@ export interface RecentRepo {
 }
 
 const RECENT_KEY = "ratatosk.recent";
+/** Pinned repos ({ target, path } pairs): listed first on the home screen and never dropped. */
+export const PINNED_KEY = "ratatosk.pinnedRepos";
+/** Unpinned entries kept; pinned ones are kept on top of this. */
+const RECENT_MAX = 20;
+/** The built-in example repo (bridge DEMO_TARGET); it is never recorded. */
+const DEMO = "ratatosk:example";
+
+const str = (v: unknown, max = 4096): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+const same = (a: { target: string; path: string }, target: string, path: string) => a.target === target && a.path === path;
+
+/** localStorage is untrusted (hand edits, older versions): keep only well-formed entries, once each. */
+function readRecent(): RecentRepo[] {
+  const all = readJson<unknown>(RECENT_KEY, []);
+  if (!Array.isArray(all)) return [];
+  const out: RecentRepo[] = [];
+  for (const r of all as Record<string, unknown>[]) {
+    if (!r || typeof r !== "object" || !str(r.target, 512) || !str(r.path) || r.target === DEMO) continue;
+    if (out.some((x) => same(x, r.target as string, r.path as string))) continue;
+    out.push({
+      target: r.target,
+      path: r.path,
+      name: str(r.name, 512) ? r.name : r.path.replace(/\/+$/, "").split("/").pop() || r.path,
+      at: typeof r.at === "number" && Number.isFinite(r.at) ? r.at : 0,
+      branch: str(r.branch, 512) ? r.branch : null,
+    });
+  }
+  return out;
+}
+
+export function pinnedRepos(): { target: string; path: string }[] {
+  const all = readJson<unknown>(PINNED_KEY, []);
+  if (!Array.isArray(all)) return [];
+  const out: { target: string; path: string }[] = [];
+  for (const p of all as Record<string, unknown>[]) {
+    if (!p || typeof p !== "object" || !str(p.target, 512) || !str(p.path) || p.target === DEMO) continue;
+    if (!out.some((x) => same(x, p.target as string, p.path as string))) out.push({ target: p.target, path: p.path });
+  }
+  return out;
+}
+
+export const isPinned = (target: string, path: string) => pinnedRepos().some((p) => same(p, target, path));
+
+export function setPinned(target: string, path: string, pinned: boolean) {
+  const rest = pinnedRepos().filter((p) => !same(p, target, path));
+  // Newest pin first, the same order the list shows.
+  writeJson(PINNED_KEY, pinned && target !== DEMO ? [{ target, path }, ...rest] : rest);
+}
 
 export function recentRepos(target?: string): RecentRepo[] {
-  const all = readJson<RecentRepo[]>(RECENT_KEY, []);
-  if (!Array.isArray(all)) return [];
-  return all.filter((r) => r && typeof r.path === "string" && (!target || r.target === target)).sort((a, b) => b.at - a.at);
+  return readRecent()
+    .filter((r) => !target || r.target === target)
+    .sort((a, b) => b.at - a.at);
+}
+
+/** Home screen order: pinned repos first (in pin order), then the rest by last opened. */
+export function homeRepos(): (RecentRepo & { pinned: boolean })[] {
+  const recent = recentRepos();
+  const pins = pinnedRepos();
+  const pinned = pins.flatMap((p) => recent.filter((r) => same(r, p.target, p.path)).map((r) => ({ ...r, pinned: true })));
+  return [...pinned, ...recent.filter((r) => !pins.some((p) => same(p, r.target, r.path))).map((r) => ({ ...r, pinned: false }))];
 }
 
 export function rememberRepo(target: string, path: string, name: string, branch: string | null = null) {
-  const all = recentRepos().filter((r) => !(r.target === target && r.path === path));
+  if (target === DEMO) return;
+  const pins = pinnedRepos();
+  const all = recentRepos().filter((r) => !same(r, target, path));
   all.unshift({ target, path, name, at: Date.now(), branch });
-  writeJson(RECENT_KEY, all.slice(0, 20));
+  // Pinned entries never fall off the end.
+  let unpinned = 0;
+  writeJson(
+    RECENT_KEY,
+    all.filter((r) => pins.some((p) => same(p, r.target, r.path)) || ++unpinned <= RECENT_MAX),
+  );
 }
 
 export function forgetRepo(target: string, path: string) {
   writeJson(
     RECENT_KEY,
-    recentRepos().filter((r) => !(r.target === target && r.path === path)),
+    recentRepos().filter((r) => !same(r, target, path)),
   );
+  setPinned(target, path, false);
 }
 
 /** Keeps the recent entry's branch current without reordering the list. */
 export function updateRecentBranch(target: string, path: string, branch: string | null) {
   const all = recentRepos();
-  const hit = all.find((r) => r.target === target && r.path === path);
+  const hit = all.find((r) => same(r, target, path));
   if (!hit || hit.branch === branch) return;
   hit.branch = branch;
   writeJson(RECENT_KEY, all);

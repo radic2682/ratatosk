@@ -96,6 +96,11 @@ export function graphWidth(laneCount: number, max: number): number {
   return Math.min(max, Math.max(GRAPH_MIN_W, GEO.pad * 2 + laneCount * GEO.lane));
 }
 
+/** Width the chip and graph columns share: the pane less the fixed columns and MSG_MIN. */
+export function columnBudget(paneW: number, fixed: number): number {
+  return Math.max(0, paneW - fixed - MSG_MIN);
+}
+
 export interface ColumnFit {
   refW: number;
   graphW: number;
@@ -110,7 +115,7 @@ export interface ColumnFit {
  * left up to its need, so chips truncate (and then show only a count) before lanes are cut.
  */
 export function fitColumns(o: { paneW: number; fixed: number; laneCount: number; chipNeed: number; graphMax: number; userW: number | null }): ColumnFit {
-  const budget = Math.max(0, o.paneW - o.fixed - MSG_MIN);
+  const budget = columnBudget(o.paneW, o.fixed);
   // With chips on screen the chip column keeps room for a count pill (CHIP_MIN).
   const graphRoom = Math.max(GRAPH_MIN_W, budget - (o.chipNeed > 0 ? CHIP_MIN : REF_GUTTER));
   const graphW = o.userW !== null ? Math.max(GRAPH_MIN_W, Math.min(o.userW, graphRoom)) : Math.min(graphWidth(o.laneCount, o.graphMax), graphRoom);

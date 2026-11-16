@@ -18,13 +18,16 @@ import {
   laneX,
   REF_MAX,
   chipGroupWidth,
+  columnBudget,
   GEO,
+  lanesWidth,
   readGeometry,
   showInitials,
   shade,
   type Chip,
   type Cols,
 } from "../core/graph";
+import { EASE_MS, holdColumns, laneNeed, laneWindow, SETTLE_MS, tweenAt, tweenDone, type ColumnWidths, type Tween } from "../core/graphColumns";
 import { usePrefs, type DateFormat } from "../core/prefs";
 import { readJson, writeJson } from "../core/storage";
 import { initials } from "../core/text";
@@ -104,7 +107,10 @@ export function Graph(p: GraphProps) {
   const [width, setWidth] = useState(800);
   const [height, setHeight] = useState(600);
   const [top, setTop] = useState(0);
-  const [laneMax, setLaneMax] = useState(2);
+  // Lanes of the rows a screen around the view (the graph column may grow toward them while
+  // scrolling) and of the rows on screen (what it fits at rest); 0 until a row has loaded.
+  const [laneCount, setLaneCount] = useState(0);
+  const [laneVisible, setLaneVisible] = useState(0);
   const [palette, setPalette] = useState<Palette>(() => readPalette());
   const avatarVersion = useAvatarVersion();
 
@@ -114,20 +120,38 @@ export function Graph(p: GraphProps) {
   const prefs = usePrefs();
   const cols = useMemo(() => columnsFor(width, prefs.showSha), [width, prefs.showSha]);
   const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("ratatosk.graphW", null));
-  // Branch-chip column follows the widest chip group on screen (grows at once, shrinks after idle).
+  // Branch-chip column follows the widest chip group on screen; while scrolling it may open
+  // for the chips within a screen of the view (chipAround), so it is open before they arrive.
   const [chipNeed, setChipNeed] = useState(0);
-  const [refShrinking, setRefShrinking] = useState(false);
-  const refTimer = useRef<number | null>(null);
+  const [chipAround, setChipAround] = useState(0);
   const measureRef = useRef<CanvasRenderingContext2D | null>(null);
+  // A scroll gesture lasts until scrolling has been idle for SETTLE_MS.
+  const [scrolling, setScrolling] = useState(false);
+  const scrollIdle = useRef<number | null>(null);
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    setTop(e.currentTarget.scrollTop);
+    setScrolling(true);
+    if (scrollIdle.current) clearTimeout(scrollIdle.current);
+    scrollIdle.current = window.setTimeout(() => setScrolling(false), SETTLE_MS);
+  };
   // Message keeps MSG_MIN; lanes get up to GRAPH_SHARE of the pane; chips take what is left.
-  const fit = fitColumns({ paneW: width, fixed: cols.author + cols.date + cols.sha + SCROLLBAR, laneCount: laneMax, chipNeed: Math.min(chipNeed, REF_MAX, cols.refMax), graphMax: cols.graphMax, userW });
-  const { refW, graphW, clipped } = fit;
+  const fixed = cols.author + cols.date + cols.sha + SCROLLBAR;
+  const fitFor = (chips: number, lanes = laneCount) => fitColumns({ paneW: width, fixed, laneCount: Math.max(2, lanes), chipNeed: Math.min(chips, REF_MAX, cols.refMax), graphMax: cols.graphMax, userW });
+  // What is laid out: the fit at rest; during a scroll gesture the columns only widen
+  // (graphColumns.ts). A new pane size or dragged width applies at once.
+  const sizeKey = `${width}|${fixed}|${userW}|${cols.graphMax}|${cols.refMax}`;
+  const held = useRef<{ key: string; w: ColumnWidths } | null>(null);
+  const prevHeld = held.current;
+  const atRest = fitFor(chipNeed, laneVisible);
+  const layoutW: ColumnWidths = !prevHeld || prevHeld.key !== sizeKey ? atRest : holdColumns(prevHeld.w, scrolling ? fitFor(chipAround) : atRest, { scrolling, budget: columnBudget(width, fixed) });
+  held.current = { key: sizeKey, w: layoutW };
+  const { refW, graphW } = layoutW;
 
   // Drag the right edge of the graph header to resize; double-click to go back to auto.
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const x0 = e.clientX;
-    const w0 = graphW;
+    const w0 = Math.round(shown.current?.graphW ?? graphW);
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     let last = w0;
@@ -214,18 +238,20 @@ export function Graph(p: GraphProps) {
     anchorNow.current();
   }, [p.gen]);
 
-  // Graph column follows the widest row on screen: it grows at once and
-  // shrinks only after scrolling has been idle for a moment (no jumping).
-  const shrinkTimer = useRef<number | null>(null);
+  // Graph column fits the lanes of the rows on screen and a screen above and below; how the
+  // laid-out width follows that is up to holdColumns (no jumping while scrolling).
   useEffect(() => {
-    const visEnd = Math.min(count, first + Math.ceil(height / GEO.row) + 1);
-    let m = 1;
-    for (let d = first; d < visEnd; d++) {
-      const r = p.get(d - wipOff);
-      if (!r) continue;
-      m = Math.max(m, r.lane + 1);
-      for (const s of r.down) m = Math.max(m, s.from + 1, s.to + 1);
-    }
+    const screenRows = Math.ceil(height / GEO.row) + 1;
+    const visEnd = Math.min(count, first + screenRows);
+    const [lo, hi] = laneWindow(first, screenRows, count);
+    const around: (GraphRow | undefined)[] = [];
+    for (let d = Math.max(lo, wipOff); d < hi; d++) around.push(p.get(d - wipOff));
+    if (around.some(Boolean)) {
+      setLaneCount(laneNeed(around));
+      const vis: (GraphRow | undefined)[] = [];
+      for (let d = Math.max(first, wipOff); d < visEnd; d++) vis.push(p.get(d - wipOff));
+      setLaneVisible(laneNeed(vis));
+    } else if (p.total === 0) setLaneCount(0);
     // Profile photos only for rows on screen (queued ones that scrolled away are dropped).
     const emails: string[] = [];
     for (let d = first; d < visEnd; d++) {
@@ -238,29 +264,21 @@ export function Graph(p: GraphProps) {
     const mctx = measureRef.current;
     if (mctx) mctx.font = `600 12px ${palette.font}`;
     const measure = (s: string) => (mctx ? mctx.measureText(s).width : s.length * 7);
-    const groups: number[] = [];
-    for (let d = first; d < visEnd; d++) {
+    let onScreen = 0;
+    let near = 0;
+    for (let d = Math.max(lo, wipOff); d < hi; d++) {
       const r = p.get(d - wipOff);
-      if (r?.refs.length) groups.push(chipGroupWidth(chipsOf(r.refs), measure));
+      if (!r?.refs.length) continue;
+      const w = chipGroupWidth(chipsOf(r.refs), measure);
+      near = Math.max(near, w);
+      if (d >= first && d < visEnd) onScreen = Math.max(onScreen, w);
     }
-    const want = groups.length ? Math.max(0, ...groups) : 0;
-    if (refTimer.current) clearTimeout(refTimer.current);
-    if (want > chipNeed) {
-      setRefShrinking(false);
-      setChipNeed(want);
-    } else if (want < chipNeed)
-      refTimer.current = window.setTimeout(() => {
-        setRefShrinking(true);
-        setChipNeed(want);
-      }, 400);
-    if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
-    if (m > laneMax) setLaneMax(m);
-    else if (m < laneMax) shrinkTimer.current = window.setTimeout(() => setLaneMax(m), 400);
+    setChipNeed(onScreen);
+    setChipAround(near);
   }, [first, height, count, p.version, wipOff, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
-      if (shrinkTimer.current) clearTimeout(shrinkTimer.current);
-      if (refTimer.current) clearTimeout(refTimer.current);
+      if (scrollIdle.current) clearTimeout(scrollIdle.current);
     },
     [],
   );
@@ -278,25 +296,92 @@ export function Graph(p: GraphProps) {
     return () => mq.removeEventListener("change", on);
   }, [dpr]);
 
+  // Widths as shown right now: they ease toward the laid-out ones over EASE_MS. They live in
+  // CSS variables on the root (--gref, --ggraph) that the header, rows and canvas read, so an
+  // easing frame restyles one element instead of re-rendering every row.
+  const shown = useRef<ColumnWidths | null>(null);
+  const tween = useRef<Tween | null>(null);
+  const tweenRaf = useRef(0);
+  const committed = useRef<{ key: string; seen: boolean } | null>(null);
+  const drawRef = useRef<() => void>(() => {});
+  const show = (w: ColumnWidths) => {
+    shown.current = w;
+    const el = rootRef.current;
+    if (!el) return;
+    el.style.setProperty("--gref", `${w.refW}px`);
+    el.style.setProperty("--ggraph", `${w.graphW}px`);
+  };
+  const seen = laneCount > 0;
+  useLayoutEffect(() => {
+    const target = { refW, graphW };
+    const c = committed.current;
+    // Snap on first layout, before the first rows arrive, on a new pane size or dragged width,
+    // and when the system asks for reduced motion.
+    const snap = !shown.current || !c || c.key !== sizeKey || !c.seen || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    committed.current = { key: sizeKey, seen };
+    cancelAnimationFrame(tweenRaf.current);
+    const cur = shown.current;
+    if (snap || !cur || (cur.refW === refW && cur.graphW === graphW)) {
+      tween.current = null;
+      show(target);
+      drawRef.current();
+      return;
+    }
+    tween.current = { from: cur, to: target, t0: performance.now(), dur: EASE_MS };
+    const step = () => {
+      const tw = tween.current;
+      if (!tw) return;
+      const now = performance.now();
+      show(tweenAt(tw, now, dpr));
+      drawRef.current();
+      if (tweenDone(tw, now)) tween.current = null;
+      else tweenRaf.current = requestAnimationFrame(step);
+    };
+    tweenRaf.current = requestAnimationFrame(step);
+  }, [refW, graphW, sizeKey, seen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => cancelAnimationFrame(tweenRaf.current), []);
+
   // Draw lanes for the rendered window (style B2: filled initial disks, rounded elbows,
   // a transparent gap around every node made with an even-odd clip, not a halo).
-  useLayoutEffect(() => {
+  // Runs on every change below and on every easing frame, at the shown graph width.
+  drawRef.current = () => {
     const cv = canvasRef.current;
     if (!cv) return;
     const perfT0 = perfOn() ? performance.now() : 0;
+    const graphW = shown.current?.graphW ?? layoutW.graphW;
     const h = Math.max(1, (end - start) * GEO.row);
-    cv.width = Math.round(graphW * dpr);
-    cv.height = Math.round(h * dpr);
-    cv.style.width = `${graphW}px`;
+    // While easing the canvas keeps the wider of both ends so it isn't reallocated every frame.
+    const tw = tween.current;
+    const allocW = Math.ceil(tw ? Math.max(tw.from.graphW, tw.to.graphW) : graphW);
+    const bw = Math.round(allocW * dpr);
+    const bh = Math.round(h * dpr);
+    if (cv.width !== bw || cv.height !== bh) {
+      cv.width = bw;
+      cv.height = bh;
+    }
+    cv.style.width = `${allocW}px`;
     cv.style.height = `${h}px`;
     const ctx = cv.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, graphW, h);
+    ctx.clearRect(0, 0, allocW, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, graphW, h);
+    ctx.clip();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const col = (c: number) => palette.lanes[laneIndex(c)];
     const yOf = (d: number) => (d - start) * GEO.row + GEO.row / 2;
     const rowAt = (d: number) => (d >= wipOff && d < count ? p.get(d - wipOff) : undefined);
+    // Lanes past the right edge fade out (the rows drawn here, not the whole lane window).
+    let drawnLanes = 1;
+    for (let d = Math.max(wipOff, start - 1); d < end; d++) {
+      const r = rowAt(d);
+      if (!r) continue;
+      drawnLanes = Math.max(drawnLanes, r.lane + 1);
+      for (const s of r.down) drawnLanes = Math.max(drawnLanes, s.from + 1, s.to + 1);
+    }
+    const clipped = lanesWidth(drawnLanes) > graphW + 4;
     const isHeadRow = (r: GraphRow) => r.sha === p.headSha;
 
     // The WIP node sits in the HEAD commit's lane, in its colour.
@@ -507,8 +592,10 @@ export function Graph(p: GraphProps) {
         ctx.fillText(initials(r.author), x, y + GEO.initials * 0.36);
       }
     }
-    if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start });
-  }, [start, end, graphW, clipped, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+    ctx.restore();
+    if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start, w: graphW });
+  };
+  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {
@@ -611,7 +698,7 @@ export function Graph(p: GraphProps) {
           aria-rowindex={d + 1}
           aria-selected={p.selected === d}
         >
-          <div className="c-spacer" style={{ width: refW + graphW }} />
+          <div className="c-spacer" style={SPACER_W} />
           <div className="c-msg">
             <b>{t("작업 중")}</b> · {p.wipLabel}
           </div>
@@ -632,17 +719,17 @@ export function Graph(p: GraphProps) {
         movable={!!p.dnd && !dragUi.drag && p.dnd.refuse(d) === null}
         dragChips={!!p.dnd}
         y={d * GEO.row + offset}
-        onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} graphW={graphW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
+        onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
     );
   }
 
   return (
-    <div className={cx("graph", refShrinking && "ref-shrinking")} ref={rootRef}>
+    <div className="graph" ref={rootRef}>
       <div className="ghead">
-        <div className="ghead-ref" style={{ width: refW }}>
+        <div className="ghead-ref" style={REF_W}>
           {refW > 64 ? t("브랜치") : ""}
         </div>
-        <div className="ghead-graph" style={{ width: graphW }}>
+        <div className="ghead-graph" style={GRAPH_W}>
           {p.onOrderMenu ? (
             <button
               type="button"
@@ -674,10 +761,10 @@ export function Graph(p: GraphProps) {
         <div style={{ width: cols.date }}>{t("날짜")}</div>
         {cols.sha > 0 && <div style={{ width: cols.sha }}>SHA</div>}
       </div>
-      <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onPointerDown={dragUi.onPointerDown} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
+      <div className="grows" ref={scrollRef} tabIndex={0} role="grid" aria-label={t("커밋 그래프")} aria-rowcount={count} onKeyDown={onKey} onPointerDown={dragUi.onPointerDown} onScroll={onScroll}>
         <div className="grows-inner" style={{ height: virtH }}>
           {rows}
-          <canvas ref={canvasRef} className="gcanvas" style={{ top: start * GEO.row + offset, left: refW }} aria-hidden="true" />
+          <canvas ref={canvasRef} className="gcanvas" style={{ top: start * GEO.row + offset, left: "var(--gref)" }} aria-hidden="true" />
           {dragging && lastLine.current !== null && <div className={cx("drop-line", dragUi.lineD !== null && "on")} style={{ top: lastLine.current * GEO.row + offset }} aria-hidden="true" />}
         </div>
         {p.total === 0 && !p.loading && (
@@ -690,6 +777,11 @@ export function Graph(p: GraphProps) {
     </div>
   );
 }
+
+/** Column widths from the CSS variables the graph eases (see Graph). */
+const REF_W = { width: "var(--gref)" } as const;
+const GRAPH_W = { width: "var(--ggraph)" } as const;
+const SPACER_W = { width: "calc(var(--gref) + var(--ggraph))" } as const;
 
 /** Local branches and the checked-out one can be dragged (not a detached HEAD, remotes or tags). */
 const chipDraggable = (c: Chip) => c.kind === "local" || (c.kind === "head" && c.name !== "HEAD");
@@ -734,7 +826,6 @@ const Row = memo(function Row({
   alt,
   cols,
   refW,
-  graphW,
   onSelect,
   y,
   onMenu,
@@ -754,8 +845,8 @@ const Row = memo(function Row({
   sel: boolean;
   alt: boolean;
   cols: Cols;
+  /** Laid-out chip column width (chips truncate to it); the column itself is --gref. */
   refW: number;
-  graphW: number;
   onSelect: (d: number) => void;
   y: number;
   onMenu?: GraphProps["onRowMenu"];
@@ -763,7 +854,7 @@ const Row = memo(function Row({
   if (!row) {
     return (
       <div className={cx("grow loading", alt && "alt")} style={{ top: y }}>
-        <div className="c-spacer" style={{ width: refW + graphW }} />
+        <div className="c-spacer" style={SPACER_W} />
         <div className="c-msg">
           <span className="sk" style={{ width: 120 + ((d * 53) % 160) }} />
         </div>
@@ -793,7 +884,7 @@ const Row = memo(function Row({
       aria-rowindex={d + 1}
       aria-selected={sel}
     >
-      <div className="c-ref" style={{ width: refW }}>
+      <div className="c-ref" style={REF_W}>
         {chips.length === 0 ? null : countOnly ? (
           // Too narrow for a name: one pill with how many refs point here.
           <span
@@ -824,7 +915,7 @@ const Row = memo(function Row({
         )}
         {chips.length > 0 && <span className="ref-link" style={{ ["--c" as string]: laneVar(chips[0].color) }} />}
       </div>
-      <div style={{ width: graphW, flex: "none" }} />
+      <div style={GRAPH_W} className="c-spacer" />
       <div className={cx("c-msg", merge && "merge")} data-tip={row.summary.length > 60 ? row.summary : undefined}>
         {merge && <GitCommitHorizontal size={13} className="merge-ic" />}
         {row.summary}

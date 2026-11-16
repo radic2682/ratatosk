@@ -8,8 +8,9 @@
 //!
 //! Bridge commands: `forge_accounts`, `forge_add_account`, `forge_remove_account`,
 //! `forge_set_account_hosts`, `forge_detect`, `forge_list_prs`, `forge_pr_detail`,
-//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr` (see docs/spec.md).
+//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar` (see docs/spec.md).
 
+pub mod avatar;
 mod gitea;
 mod github;
 mod gitlab;
@@ -575,6 +576,7 @@ pub struct ForgeCore {
     path: Option<PathBuf>,
     accounts: Mutex<Option<Vec<Account>>>,
     secrets: Arc<dyn SecretStore>,
+    avatars: avatar::AvatarCache,
 }
 
 /// Input to `add_account`.
@@ -718,7 +720,14 @@ impl ForgeCore {
             path,
             accounts: Mutex::new(None),
             secrets,
+            avatars: avatar::AvatarCache::new(None),
         }
+    }
+
+    /// Keeps profile photos (see [`avatar`]) in this folder too; `None`: memory only.
+    pub fn with_avatar_dir(mut self, dir: Option<PathBuf>) -> ForgeCore {
+        self.avatars = avatar::AvatarCache::new(dir);
+        self
     }
 
     pub fn accounts(&self) -> Vec<Account> {
@@ -784,6 +793,7 @@ impl ForgeCore {
         let mut accounts = self.accounts();
         accounts.retain(|a| a.id != id);
         self.secrets.delete(id)?;
+        self.avatars.forget_account(id);
         self.save(accounts)
     }
 
@@ -1010,7 +1020,12 @@ impl ForgeState {
                     .app_config_dir()
                     .ok()
                     .map(|d| d.join(store::ACCOUNTS_FILE));
-                Arc::new(ForgeCore::new(path, Arc::new(KeyringStore)))
+                let photos = app
+                    .path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join(avatar::CACHE_DIR));
+                Arc::new(ForgeCore::new(path, Arc::new(KeyringStore)).with_avatar_dir(photos))
             })
             .clone()
     }
@@ -1163,6 +1178,28 @@ pub async fn forge_checkout_pr<R: Runtime>(
 ) -> Res<CheckoutPlan> {
     let core = state.core(&app);
     core.checkout_pr(&remote_url, number, &remotes).await
+}
+
+/// A profile photo from the account serving one of the repository's remotes, as a `data:` URL;
+/// `null` when there is none or anything fails (the UI shows initials).
+#[tauri::command]
+pub async fn forge_avatar<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ForgeState>,
+    email: String,
+    sha: Option<String>,
+    remote_urls: Vec<String>,
+    size: u32,
+) -> Res<Option<String>> {
+    let core = state.core(&app);
+    Ok(core
+        .avatar(avatar::AvatarReq {
+            email,
+            sha,
+            remote_urls,
+            size,
+        })
+        .await)
 }
 
 #[cfg(test)]

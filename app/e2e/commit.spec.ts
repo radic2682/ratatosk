@@ -208,7 +208,9 @@ test.describe("trailers and options", () => {
     await commitBtn(page).click();
     await expect(rows(page).nth(1)).toContainText("Signed change");
     expect((await sent(page, "commit"))[0]).toMatchObject({ signOff: true, noVerify: false });
-    // The mock server appends the trailer: it shows in the commit's message.
+    // The mock server appends the trailer: it shows in the commit's message. (The preset's picked
+    // file still has unstaged changes, so its diff covers the graph until it is closed.)
+    await page.locator(".tabview:not([hidden]) .diff-pane").getByRole("button", { name: "닫기" }).click();
     await rows(page).nth(1).click();
     await expect(page.locator(".tabview:not([hidden])")).toContainText("Signed-off-by:");
   });
