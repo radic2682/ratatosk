@@ -39,7 +39,7 @@ Ratatosk used to be called Strata and kept its binary in `~/.strata/bin/`. The f
 
 ### Does it work when the server has no internet access?
 
-Yes. The server binary makes no network connections of its own and opens no ports. Everything travels over the SSH connection from your PC. Only Fetch, Pull and Push contact a remote, and only when you click them: they run the server's own `git`, with the same remotes and credentials a terminal would use.
+Yes. The server binary makes no network connections of its own and opens no ports. Everything travels over the SSH connection from your PC. Only Fetch, Pull and Push contact a remote. Pull and Push run only when you click them; Fetch also runs every 5 minutes and when you come back to the window by default (Settings → General → Auto fetch turns it off). All three run the server's own `git`, with the same remotes and credentials a terminal would use.
 
 Your PC also needs no internet access to work with servers. By default the only request Ratatosk makes from your PC, apart from SSH, is the update check against GitHub. Profile photos from Gravatar are off by default; turning them on adds requests to gravatar.com. Pull requests and issues are off until you connect an account; after that Ratatosk talks to that account's server for repositories on it.
 

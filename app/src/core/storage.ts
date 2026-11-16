@@ -1,6 +1,8 @@
 // localStorage that never throws (private windows, blocked storage).
 /** Auto-fetch interval in minutes; 0 = off (default). */
 export const AUTO_FETCH_KEY = "ratatosk.autoFetchMin";
+/** Minutes between automatic fetches until the user picks another interval (0 = off). */
+export const AUTO_FETCH_DEFAULT = 5;
 
 export function readJson<T>(key: string, fallback: T): T {
   try {

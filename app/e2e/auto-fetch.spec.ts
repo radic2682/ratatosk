@@ -18,8 +18,15 @@ test("coming back to the window fetches once; again within a minute does nothing
   expect(await fetches(page)).toBe(before + 1);
 });
 
-test("with auto fetch off, coming back does not fetch", async ({ page }) => {
+test("on by default: coming back fetches without any setting", async ({ page }) => {
   await open(page, "lines");
+  const before = await fetches(page);
+  await comeBack(page);
+  await expect.poll(() => fetches(page)).toBe(before + 1);
+});
+
+test("with auto fetch turned off, coming back does not fetch", async ({ page }) => {
+  await open(page, "lines", { storage: { "ratatosk.autoFetchMin": 0 } });
   const before = await fetches(page);
   await comeBack(page);
   await page.waitForTimeout(400);

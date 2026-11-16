@@ -116,7 +116,8 @@ test.describe("settings", () => {
   test("auto-fetch interval is remembered", async ({ page }) => {
     await open(page, "main");
     await openSettings(page);
-    await expect(selectValue(page, "자동 Fetch")).toContainText("끄기");
+    // On by default, every 5 minutes.
+    await expect(selectValue(page, "자동 Fetch")).toContainText("5분마다");
     await choose(page, "자동 Fetch", "15분마다");
     expect(await stored(page, "ratatosk.autoFetchMin")).toBe(15);
     await reload(page);

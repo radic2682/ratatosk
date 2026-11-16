@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GitCommitHorizontal, Info, KeyRound, PenLine, SlidersHorizontal, Waypoints } from "lucide-react";
 import { bridge, type UpdateInfo } from "../bridge";
 import { GRAPH_ORDERS, usePrefs, setPref, type DateFormat } from "../core/prefs";
-import { AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
+import { AUTO_FETCH_DEFAULT, AUTO_FETCH_KEY, readJson, writeJson } from "../core/storage";
 import type { GraphOrder, PullMode } from "../protocol";
 import { getAvatarPref, setAvatarPref, type AvatarPref } from "../ui/avatars";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
@@ -84,7 +84,7 @@ export function SettingsDialog({
     read();
     return onAccountsChanged(read);
   }, []);
-  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, AUTO_FETCH_DEFAULT));
   const navRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

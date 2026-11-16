@@ -34,7 +34,7 @@ import { changedCount, errorHint, isDivergentPull } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
 import { PANEL_KEY, PANEL_MIN, SIDE_KEY, SIDE_MIN, paneWidths } from "../core/layout";
-import { AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
+import { AUTO_FETCH_DEFAULT, AUTO_FETCH_KEY, readJson, updateRecentBranch, writeJson } from "../core/storage";
 import { GRAPH_ORDERS, usePrefs } from "../core/prefs";
 import { openDemo, openSettings, startTour } from "../app/appEvents";
 import { orderLabels, orderTip, pullLabels } from "../app/settingsText";
@@ -1130,10 +1130,10 @@ export function RepoView({
       },
     ]);
 
-  // Optional auto-fetch (off by default; set in the settings menu).
-  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, 0));
+  // Auto fetch: every 5 minutes unless changed in the settings (0 turns it off).
+  const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, AUTO_FETCH_DEFAULT));
   useEffect(() => {
-    const on = () => setAutoMin(readJson<number>(AUTO_FETCH_KEY, 0));
+    const on = () => setAutoMin(readJson<number>(AUTO_FETCH_KEY, AUTO_FETCH_DEFAULT));
     window.addEventListener("ratatosk-settings", on);
     return () => window.removeEventListener("ratatosk-settings", on);
   }, []);
