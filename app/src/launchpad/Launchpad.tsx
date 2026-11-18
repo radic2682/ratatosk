@@ -25,6 +25,7 @@ import { openExternal } from "../app/AppMenu";
 import { openSettings } from "../app/appEvents";
 import type { Tab } from "../app/tabs";
 import { isoToUnix, lpCounts, lpGroups, tabFor, type LpEntry, type LpFilter, type LpGroupId, type TabRepo } from "../core/launchpad";
+import { baseName } from "../core/paths";
 import { recentRepos } from "../core/storage";
 import { agoTime } from "../core/time";
 import { exportWorkspace, importWorkspace, loadWorkspaces, newWorkspaceId, saveWorkspaces, uniqueName, type Workspace, type WorkspaceRepo } from "../core/workspaces";
@@ -49,7 +50,7 @@ interface Local {
   error: boolean;
 }
 
-const repoName = (path: string) => path.replace(/\/+$/, "").split("/").pop() || path;
+const repoName = baseName;
 
 function Seg({ value, onChange, counts, loading }: { value: LpFilter; onChange: (f: LpFilter) => void; counts: Record<LpGroupId, number>; loading: boolean }) {
   const opts: { id: LpFilter; label: string; n?: number }[] = [

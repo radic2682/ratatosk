@@ -1,3 +1,4 @@
+import { parentPath } from "./paths";
 const HANGUL = /[가-힣]/; // i18n-ignore
 
 /** Two letters for an avatar: "Alex Kim" → "AK", "김민준" → "민준". */
@@ -25,8 +26,7 @@ export function splitPath(path: string): { dir: string; name: string } {
 }
 
 export function parentDir(path: string): string {
-  const i = path.lastIndexOf("/");
-  return i <= 0 ? "/" : path.slice(0, i);
+  return parentPath(path);
 }
 
 /** Backend errors are a headline, a blank line, then details; plain messages have no headline. */

@@ -5,6 +5,9 @@
 
 export const PROTOCOL_VERSION = 1;
 
+/** The connection target for repositories on the computer the app runs on (never an ssh host). */
+export const LOCAL_TARGET = ":local";
+
 // ───────────── envelopes ─────────────
 
 export type ClientMsg =

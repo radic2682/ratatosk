@@ -2459,6 +2459,14 @@ code,
 .host-list > * + * {
   border-top: 1px solid var(--hairline);
 }
+/* This computer: a one-row list above the ssh hosts. Its hint is a sentence, not an address. */
+.local-list {
+  margin-bottom: 16px;
+}
+.host.local .host-addr,
+.host-addr .addr-place {
+  font-family: var(--font-ui);
+}
 .host:hover:not(:disabled) {
   background: var(--row-hover);
 }
@@ -2683,6 +2691,11 @@ code,
 .crumb:hover {
   background: var(--chrome-hover);
   color: var(--text-strong);
+}
+.crumb.root {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .crumb.last {
   color: var(--text-strong);

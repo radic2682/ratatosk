@@ -13,6 +13,8 @@ import type {
   TerminalPayload,
   UpdateProgress,
 } from "../types";
+import { LOCAL_TARGET } from "../../protocol";
+import { createLocalFs, type LocalFs } from "./local";
 import { createMockTerminals } from "./terminal";
 import { PNG_AFTER, PNG_BEFORE } from "./images";
 import { MockRepo, type RepoKind } from "./repo";
@@ -87,6 +89,8 @@ interface Session {
   id: string;
   target: string;
   home: string;
+  /** This computer: Windows-style paths from the local folder tree (no ssh). */
+  local?: LocalFs;
   repo: MockRepo | null;
   timer: number | null;
   closed: boolean;
@@ -144,6 +148,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
   const uploaded = new Set<string>();
   const knownHosts = new Set([...HOSTS.map((h) => h.alias), "passphrase.example.com", "banner.example.com"]);
   const repos = new Map<string, MockRepo>(); // keep state across reconnects
+  const localFs = createLocalFs();
   let seq = 0;
   let slow = false;
   let stalled = false;
@@ -265,8 +270,14 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         if (stalled) await new Promise<void>((r) => stallWaiters.push(r));
         return { type: "pong" };
       case "home":
+        if (s.local) return { type: "home", home: s.home, suggestions: [`${s.home}\\projects`] };
         return { type: "home", home: s.home, suggestions: ["~/projects", "/srv/git", "/opt"] };
       case "listDir": {
+        if (s.local) {
+          const hit = s.local.list(req.path);
+          if (!hit) throw err("notFound", `cannot open directory\n${req.path}: The system cannot find the path specified.`);
+          return { type: "dir", ...hit };
+        }
         const abs = expand(s, req.path);
         if (abs === "/home") return { type: "dir", path: abs, entries: [d(s.home.split("/").pop()!)] };
         const key = treeKey(s, abs);
@@ -275,6 +286,18 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return { type: "dir", path: abs, entries: TREE[key] };
       }
       case "openRepo": {
+        if (s.local) {
+          const abs = s.local.norm(req.path);
+          const kind = s.local.kind(abs);
+          if (!kind) throw err("notARepo", `not a git repository\n${abs}`);
+          await sleep(slow ? 1500 : 240);
+          const id = `${s.target}:${abs}`;
+          let rp = repos.get(id);
+          if (!rp) repos.set(id, (rp = new MockRepo(abs, kind)));
+          s.repo = rp;
+          startWatcher(s);
+          return { type: "repo", info: rp.info() };
+        }
         const abs = expand(s, req.path);
         const key = treeKey(s, abs);
         // "#demo=extras": the clean submodule vendor/lib opens as a repo of its own (new-tab flow).
@@ -375,6 +398,10 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       case "setGraphFilter":
         return done(repo().setGraphFilter(req.hidden, req.solo));
       case "scanRepos": {
+        if (s.local) {
+          await sleep(400);
+          return { type: "repos", paths: s.local.scan(req.path, req.depth) };
+        }
         const root = expand(s, req.path);
         const paths = Object.keys(REPO_KINDS)
           .map((k) => (k.startsWith("/") ? k : `${s.home}/${k}`))
@@ -384,12 +411,23 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return { type: "repos", paths };
       }
       case "clone": {
+        if (s.local) {
+          await stream(s, cid, ["Cloning into '" + req.dir.slice(req.dir.lastIndexOf("\\") + 1) + "'...", "Receiving objects: 100% (1532/1532), 412.08 KiB | 2.10 MiB/s, done."]);
+          const dir = s.local.add(req.dir, "medium");
+          if (!dir) throw err("gitFailed", `fatal: destination path '${req.dir}' already exists and is not an empty directory.`);
+          return { type: "done", summary: dir };
+        }
         const dir = expand(s, req.dir);
         await stream(s, cid, ["Cloning into '" + dir.split("/").pop() + "'...", "remote: Enumerating objects: 1532, done.", "Receiving objects: 100% (1532/1532), 412.08 KiB | 2.10 MiB/s, done.", "Resolving deltas: 100% (812/812), done."]);
         addRepoEntry(s, dir, "medium");
         return { type: "done", summary: dir };
       }
       case "init": {
+        if (s.local) {
+          const dir = s.local.add(req.path, "empty");
+          if (!dir) throw err("gitFailed", `already exists: ${req.path}`);
+          return { type: "done", summary: dir };
+        }
         const dir = expand(s, req.path);
         addRepoEntry(s, dir, "empty");
         return { type: "done", summary: dir };
@@ -554,6 +592,15 @@ hint: its remote counterpart. Pull first, then push again.`);
         emitConn({ sessionId: id, state: "ready", latencyMs: null });
         return { sessionId: id, hello: { type: "hello", serverVersion: "0.1.0", protocol: 1, pid: 0, arch: "x86_64" } };
       }
+      if (target.trim() === LOCAL_TARGET) {
+        // This computer: no ssh, no prompts, no upload.
+        emitConn({ sessionId: id, state: "connecting", detail: null });
+        await sleep(location.hash.includes("demo=connecting") ? 600000 : slow ? 1000 : 200);
+        const s: Session = { id, target: LOCAL_TARGET, home: localFs.home, local: localFs, repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
+        sessions.set(id, s);
+        emitConn({ sessionId: id, state: "ready", latencyMs: 1 });
+        return { sessionId: id, hello: { type: "hello", serverVersion: "0.1.0", protocol: 1, pid: 40000 + seq, arch: "x86_64" } };
+      }
       emitConn({ sessionId: id, state: "connecting", detail: host?.proxyJump ? `${host.proxyJump} 거쳐 연결하는 중` : null });
       await sleep(location.hash.includes("demo=connecting") ? 600000 : slow ? 2000 : 500);
 
@@ -672,7 +719,7 @@ hint: its remote counterpart. Pull first, then push again.`);
     onUpdateProgress: (cb) => (updL.add(cb), () => updL.delete(cb)),
 
     async openInVscode(target, path) {
-      console.info("mock: code --remote ssh-remote+" + target + " " + path);
+      console.info(target === LOCAL_TARGET ? "mock: code " + path : "mock: code --remote ssh-remote+" + target + " " + path);
     },
 
     async setZoom(scale: number) {

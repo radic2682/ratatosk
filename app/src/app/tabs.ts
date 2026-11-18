@@ -1,5 +1,5 @@
 import type { HelloMsg, RepoInfo } from "../protocol";
-import { isDemoTarget, type ConnectionState, type HostEntry } from "../bridge";
+import { isDemoTarget, isLocalTarget, type ConnectionState, type HostEntry } from "../bridge";
 import { t } from "../i18n";
 
 export type Phase = "connect" | "picker" | "repo";
@@ -40,6 +40,7 @@ export const newTab = (): Tab => ({ id: `t${++n}`, phase: "connect", conn: "idle
 
 export function hostLabel(target: string, hosts: HostEntry[]): string {
   if (isDemoTarget(target)) return t("예제");
+  if (isLocalTarget(target)) return t("이 컴퓨터");
   const h = hosts.find((x) => x.alias === target);
   if (h?.proxyJump) return `${h.proxyJump} → ${h.alias}`;
   return target;

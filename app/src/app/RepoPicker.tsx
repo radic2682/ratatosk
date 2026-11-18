@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronRight, CircleAlert, Download, File, Folder, FolderGit2, FolderPlus, GitBranch, History, Home, LogOut, RotateCw, Search, Star, X } from "lucide-react";
-import { call, toRpcError } from "../bridge";
+import { ArrowUp, ChevronRight, CircleAlert, Download, File, Folder, FolderGit2, FolderPlus, GitBranch, HardDrive, History, Home, LogOut, Monitor, RotateCw, Search, Star, X } from "lucide-react";
+import { call, isLocalTarget, toRpcError } from "../bridge";
 import type { DirEntry, RepoInfo } from "../protocol";
 import { recentRepos } from "../core/storage";
-import { parentDir } from "../core/text";
+import { DRIVES, isTopPath, isWindowsPath, joinPath, parentPath, pathCrumbs, relativeTo } from "../core/paths";
 import { agoTime } from "../core/time";
 import { t } from "../i18n";
 import { FormDialog } from "../repo/dialogs";
@@ -55,7 +55,7 @@ export function RepoPicker({
         if (seq !== reqSeq.current) return;
         const sorted = [...res.entries].sort((a, b) => Number(b.isDir) - Number(a.isDir) || Number(b.isRepo) - Number(a.isRepo) || a.name.localeCompare(b.name));
         setPath(res.path);
-        setTyped(res.path);
+        setTyped(res.path === DRIVES ? "" : res.path);
         setEntries(sorted);
         setCursor(0);
       } catch (e) {
@@ -109,10 +109,10 @@ export function RepoPicker({
     }
   };
 
-  const join = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+  const join = joinPath;
   const up = () => {
-    if (!path || path === "/") return;
-    void list(parentDir(path));
+    if (!path || isTopPath(path)) return;
+    void list(parentPath(path));
   };
   const activate = (e: DirEntry) => {
     if (!path || !e.isDir) return;
@@ -137,7 +137,11 @@ export function RepoPicker({
     listRef.current?.querySelector<HTMLElement>(`[data-i="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  const crumbs = path ? path.split("/").filter(Boolean) : [];
+  // Windows paths (a local repository) start at the drive list; POSIX ones at "/".
+  const win = isWindowsPath(path ?? home?.home ?? "");
+  const local = isLocalTarget(tab.target);
+  const crumbs = path ? pathCrumbs(path) : [];
+  const atDrives = path === DRIVES;
   const repoHere = !!entries?.some((e) => e.name === ".git" && e.isDir);
   const shortHome = (p: string) => (home && p.startsWith(home.home) ? "~" + p.slice(home.home.length) : p);
 
@@ -145,21 +149,28 @@ export function RepoPicker({
     <div className="pane picker">
       {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
       <div className="picker-bar">
-        <IconButton tip={t("위 폴더")} kbd="Backspace" onClick={up} disabled={!path || path === "/"}>
+        <IconButton tip={t("위 폴더")} kbd="Backspace" onClick={up} disabled={!path || isTopPath(path)}>
           <ArrowUp size={16} />
         </IconButton>
         <IconButton tip={t("홈 폴더")} onClick={() => home && list(home.home)} disabled={!home}>
           <Home size={16} />
         </IconButton>
         <nav className="crumbs" aria-label={t("경로")}>
-          <button type="button" className="crumb" onClick={() => list("/")}>
-            /
-          </button>
+          {win ? (
+            <button type="button" className={cx("crumb root", atDrives && "last")} onClick={() => list(DRIVES)} aria-label={t("드라이브 목록")} data-tip={t("드라이브 목록")}>
+              <Monitor size={13} />
+              {atDrives && t("이 컴퓨터")}
+            </button>
+          ) : (
+            <button type="button" className="crumb" onClick={() => list("/")}>
+              /
+            </button>
+          )}
           {crumbs.map((c, i) => (
-            <span key={i} className="crumb-wrap">
-              {i > 0 && <ChevronRight size={13} className="crumb-sep" />}
-              <button type="button" className={cx("crumb", i === crumbs.length - 1 && "last")} onClick={() => list("/" + crumbs.slice(0, i + 1).join("/"))}>
-                {c}
+            <span key={c.path} className="crumb-wrap">
+              {(i > 0 || win) && <ChevronRight size={13} className="crumb-sep" />}
+              <button type="button" className={cx("crumb", i === crumbs.length - 1 && "last")} onClick={() => list(c.path)}>
+                {c.name}
               </button>
             </span>
           ))}
@@ -173,19 +184,19 @@ export function RepoPicker({
         >
           <input className="input sm" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={t("경로 입력")} spellCheck={false} placeholder={t("경로 입력")} />
         </form>
-        <Button variant="ghost" disabled={offline || !path} onClick={() => void scan()} tip={t("이 폴더 아래 세 단계까지 저장소를 찾습니다")}>
+        <Button variant="ghost" disabled={offline || !path || atDrives} onClick={() => void scan()} tip={t("이 폴더 아래 세 단계까지 저장소를 찾습니다")}>
           <Search size={14} />
           {t("저장소 찾기")}
         </Button>
-        <Button variant="ghost" disabled={offline || !path} onClick={() => setDialog("clone")} tip={t("원격 저장소를 이 폴더 안에 Clone합니다")}>
+        <Button variant="ghost" disabled={offline || !path || atDrives} onClick={() => setDialog("clone")} tip={t("원격 저장소를 이 폴더 안에 Clone합니다")}>
           <Download size={14} />
           Clone
         </Button>
-        <Button variant="ghost" disabled={offline || !path} onClick={() => setDialog("init")} tip={t("이 폴더 안에 새 저장소를 만듭니다")}>
+        <Button variant="ghost" disabled={offline || !path || atDrives} onClick={() => setDialog("init")} tip={t("이 폴더 안에 새 저장소를 만듭니다")}>
           <FolderPlus size={14} />
           {t("새 저장소")}
         </Button>
-        <Button variant="ghost" onClick={onLeave} tip={t("연결을 끊고 서버를 다시 고릅니다")}>
+        <Button variant="ghost" onClick={onLeave} tip={local ? t("연결을 끊고 처음 화면으로 돌아갑니다") : t("연결을 끊고 서버를 다시 고릅니다")}>
           <LogOut size={14} />
           {t("다른 서버")}
         </Button>
@@ -210,7 +221,7 @@ export function RepoPicker({
               {found.paths?.map((fp) => (
                 <button key={fp} type="button" className="found-i" disabled={opening !== null || offline} onClick={() => void open(fp)}>
                   {opening === fp ? <Spinner size={13} /> : <FolderGit2 size={14} className="accent-ic" />}
-                  <span className="mono">{fp.startsWith(found.root + "/") ? fp.slice(found.root.length + 1) : fp}</span>
+                  <span className="mono">{relativeTo(found.root, fp)}</span>
                 </button>
               ))}
             </div>
@@ -269,7 +280,7 @@ export function RepoPicker({
                   onClick={() => (e.isDir && !e.isRepo ? activate(e) : setCursor(i))}
                   onDoubleClick={() => e.isRepo && activate(e)}
                 >
-                  {e.isRepo ? <FolderGit2 size={16} /> : e.isDir ? <Folder size={16} /> : <File size={16} />}
+                  {e.isRepo ? <FolderGit2 size={16} /> : atDrives ? <HardDrive size={16} /> : e.isDir ? <Folder size={16} /> : <File size={16} />}
                   <span className="entry-name">{e.name}</span>
                   {e.isRepo && <span className="chip accent">{t("저장소")}</span>}
                   <span className="flex1" />

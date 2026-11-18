@@ -62,9 +62,22 @@ pub fn git_failed(what: &str, out: &Output) -> RpcError {
     }
 }
 
+/// Windows: starts the child without a console window (the app is a GUI process,
+/// so a console child would flash one). Elsewhere it does nothing.
+pub fn no_window(c: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 /// A `git` command for the repository at `root`.
 pub fn cmd(root: &Path) -> Command {
     let mut c = Command::new("git");
+    no_window(&mut c);
     c.current_dir(root)
         .arg("-c")
         .arg("core.quotepath=off")
@@ -319,7 +332,9 @@ fn kill_hard(pid: u32) {
 
 #[cfg(windows)]
 fn terminate(pid: u32) {
-    let _ = Command::new("taskkill")
+    let mut c = Command::new("taskkill");
+    no_window(&mut c);
+    let _ = c
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -517,7 +532,9 @@ pub fn internal(message: impl Into<String>) -> RpcError {
 pub fn version() -> (u32, u32) {
     static V: OnceLock<(u32, u32)> = OnceLock::new();
     *V.get_or_init(|| {
-        let out = Command::new("git")
+        let mut c = Command::new("git");
+        no_window(&mut c);
+        let out = c
             .arg("--version")
             .stdin(Stdio::null())
             .stderr(Stdio::null())

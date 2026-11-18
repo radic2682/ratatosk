@@ -36,6 +36,7 @@ Your code lives on a build server, a lab machine or a cloud VM. Terminal git wor
 - **Fast on huge repositories.** History and the graph are read on the server, next to the data, and only the rows you look at travel over SSH. The graph lane layout is computed on the server too.
 - **Live.** The server watches the working tree. Edit a file over SSH, in a terminal or from a build script, and Ratatosk updates the changes list and the graph on its own.
 - **A real graph.** Branches, merges and tags drawn as lanes with ref chips, not a list of commits.
+- **Your own PC too.** "This computer" opens repositories on the PC Ratatosk runs on, with the same graph and tools and no SSH. It uses the Git you already have installed.
 - **Built for closed networks.** Ratatosk uploads one static binary to your home folder on the server. It talks to the app over the SSH connection you already have. It opens no ports, needs no port forwarding, needs no Node or Python on the server, and makes no network connections of its own.
 
 ## How it works

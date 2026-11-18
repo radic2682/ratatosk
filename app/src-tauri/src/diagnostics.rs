@@ -10,7 +10,8 @@ const LOG_LINES: usize = 200;
 const LOG_TAIL_BYTES: u64 = 64 * 1024;
 
 /// `sessions`: one summary line per connected session.
-pub fn report(log_path: Option<&Path>, sessions: &[String]) -> String {
+/// `local_only`: every session is on this computer, so ssh is not part of the picture.
+pub fn report(log_path: Option<&Path>, sessions: &[String], local_only: bool) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "Ratatosk {} (protocol {})\n",
@@ -22,13 +23,19 @@ pub fn report(log_path: Option<&Path>, sessions: &[String]) -> String {
         os_version(),
         std::env::consts::ARCH
     ));
-    match crate::session::find_ssh() {
-        Some(ssh) => out.push_str(&format!(
-            "ssh: {} ({})\n",
-            command_output(&ssh, &["-V"]).unwrap_or_else(|| "?".into()),
-            ssh.display()
-        )),
-        None => out.push_str("ssh: not found\n"),
+    match crate::local::git_version() {
+        Some(v) => out.push_str(&format!("git: {v}\n")),
+        None => out.push_str("git: not found\n"),
+    }
+    if !local_only {
+        match crate::session::find_ssh() {
+            Some(ssh) => out.push_str(&format!(
+                "ssh: {} ({})\n",
+                command_output(&ssh, &["-V"]).unwrap_or_else(|| "?".into()),
+                ssh.display()
+            )),
+            None => out.push_str("ssh: not found\n"),
+        }
     }
     out.push_str(&format!("Language: {:?}\n", crate::i18n::current()));
     if sessions.is_empty() {
@@ -231,14 +238,14 @@ mod tests {
         let log = dir.join("ratatosk.log");
         let body: String = (0..500).map(|i| format!("line {i}\n")).collect();
         std::fs::write(&log, body).unwrap();
-        let r = report(Some(&log), &["dev@h: server 0.1.0".into()]);
+        let r = report(Some(&log), &["dev@h: server 0.1.0".into()], false);
         assert!(r.starts_with(&format!("Ratatosk {}", env!("CARGO_PKG_VERSION"))));
         assert!(r.contains("OS: "));
         assert!(r.contains("ssh: "));
         assert!(r.contains("line 499\n"));
         assert!(r.contains("line 300\n"));
         assert!(!r.contains("line 299\n"));
-        assert!(report(Some(&dir.join("missing.log")), &[]).contains("Log: empty"));
+        assert!(report(Some(&dir.join("missing.log")), &[], false).contains("Log: empty"));
         assert!(r.contains("Sessions:\n  dev@h: server 0.1.0\n"));
         std::fs::remove_dir_all(dir).ok();
     }

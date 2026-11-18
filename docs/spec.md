@@ -1,6 +1,6 @@
 # Ratatosk — spec v0.1 (working name)
 
-A desktop Git GUI for repositories that live on SSH servers. Windows first; macOS and Linux
+A desktop Git GUI for repositories that live on SSH servers (and on this computer). Windows first; macOS and Linux
 builds too (see docs/BUILD_MACOS.md, Test environment).
 Wins on three things: fast on huge repos, live updates, a graph as nice as GitKraken's.
 Selling point for locked-down company networks: one small binary on the server,
@@ -11,8 +11,9 @@ no ports, no forwarding, no node, no outbound traffic.
 ```
 crates/protocol   wire contract (Rust). THE source of truth for messages.
 crates/graph-core commit ordering and lane layout, shared by the server and agentless mode
-crates/server     `ratatosk` binary; `ratatosk serve` runs on the remote host
-app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap, askpass, bridge
+crates/server     library (`run_cli`) + `ratatosk` binary; `ratatosk serve` runs on the remote host,
+                  and inside the app exe for repositories on this computer
+app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap, askpass, bridge, local server
 app/src           React + TypeScript UI
 design/           mockups; mockup-iwae.html is the chosen look
 scripts/          build helpers (server musl build runs inside WSL)
@@ -302,6 +303,41 @@ For servers where uploading a program is forbidden or cannot work. The server ne
 - Measured on git.git (83k commits, WSL test server via its VM address, release build): agent
   open + first page 0.18 s, agentless 0.85-0.97 s, almost all of it the server's `rev-list`
   (git.git has no commit-graph file).
+
+## This computer (local repositories)
+
+Repositories on the machine the app runs on, with no ssh. The connect screen has a fixed first
+row, "이 컴퓨터" / "This computer" (not editable, no ssh fields), and recent and pinned repos
+carry that name where a host name would be.
+
+- Target: the reserved string `:local` (`LOCAL_TARGET` in `crates/protocol`, mirrored in
+  `app/src/protocol.ts`). It can never be an ssh alias or `user@host`, so it cannot collide with
+  a host. Saved sessions, workspaces and recent lists store it like any target.
+- Server: the app's own exe. `ratatosk-app serve` (and the rebase editors `__rebase-todo`,
+  `__rebase-editor`, `__rebase-capture`) are answered at the top of `main` by
+  `ratatosk_server::run_cli`, before Tauri, the single-instance plugin or any window exist. The
+  server crate is a library plus the thin `ratatosk` binary the Linux build uploads. A session
+  spawns `current_exe() serve` with piped stdio (in the same kind of job object / process
+  group as ssh), reads the same framed protocol, pings, and checks `Hello` as for ssh; nothing
+  else of the ssh path runs (no resolve, bootstrap, upload, askpass listener or agentless).
+  Interactive rebase re-invokes the app exe as git's editor (`current_exe()`, forward-slash path
+  on Windows).
+- Git: the server runs the user's own `git` with their credential helper and ssh-agent, and
+  `GIT_TERMINAL_PROMPT=0` as everywhere. The connect checks `git --version` first (also in
+  `Program Files/Git/cmd` and the like, which then go on the server's PATH); without git it
+  fails with "이 컴퓨터에 Git이 없습니다. Git for Windows를 설치한 뒤 다시 여세요.". Every child the
+  server starts on Windows (git, git-lfs, taskkill) uses `CREATE_NO_WINDOW`.
+- Errors never mention ssh: a server that cannot start or stops later says so ("이 컴퓨터의 서버
+  프로그램이…"). Diagnostics list git, and leave out the ssh check when every session is local.
+- Paths: native (`C:\Users\dev\repo`). `home` answers the user profile (plus `source\repos`
+  and `Documents\GitHub` when present). `ListDir` on Windows accepts `C:` (taken as `C:\`) and
+  a single backslash, which lists the drives; the picker goes from a drive root up to that
+  list. Repo roots come back as plain native paths (no `\\?\`, no forward slashes), also for
+  worktrees. The UI's helpers (`app/src/core/paths.ts`) handle both styles: basename, join,
+  parent, breadcrumbs, relative paths; paths inside a repository stay `/`-separated.
+- Terminal: a local pty in the repo folder: `pwsh.exe` if on PATH, else Windows PowerShell
+  (`$SHELL` on macOS/Linux). VS Code: `code <folder>`, no Remote - SSH. "Copy ssh command" becomes
+  "Copy folder path". Clone, new repository and the forge features work unchanged.
 
 ## Bridge: Tauri commands and events (app/src-tauri ⇄ app/src)
 
@@ -622,6 +658,7 @@ What carries over to Ratatosk, and where:
 
 File explorer, code editing, interactive rebase,
 conflict editor, blame, submodules/LFS, agentless mode.
+Local repositories were out of scope at first and were added later (see "This computer").
 (Added since: built-in terminal (backend; xterm.js UI pending), macOS/Linux desktop builds,
 opt-in PR/MR and issue integration, agentless mode (backend; per-host setting UI pending).)
 

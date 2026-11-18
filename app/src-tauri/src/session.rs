@@ -205,6 +205,8 @@ pub struct ConnectOptions {
     pub ssh_path: Option<PathBuf>,
     /// Handle to cancel this attempt from elsewhere.
     pub attempt: Option<Arc<Attempt>>,
+    /// The exe that answers `serve` for `:local` (default: this app; tests).
+    pub local_exe: Option<PathBuf>,
     /// Agent, agentless or auto (see [`crate::agentless`]).
     pub mode: crate::agentless::ConnectMode,
 }
@@ -220,6 +222,7 @@ impl ConnectOptions {
             extra_ssh_args: Vec::new(),
             ssh_path: None,
             attempt: None,
+            local_exe: None,
             mode: crate::agentless::ConnectMode::default(),
         }
     }
@@ -613,6 +616,38 @@ pub fn describe_drop(exit_code: Option<i32>, stderr: &str, before_hello: bool) -
             &details,
         )
     }
+}
+
+/// [`describe_drop`] for a session on this computer: no ssh, so the words and the
+/// diagnosis differ. A stop of the local server before `Hello` is a start failure.
+pub fn describe_local_drop(exit_code: Option<i32>, stderr: &str, before_hello: bool) -> String {
+    let mut details = stderr.trim().to_string();
+    if details.chars().count() > 800 {
+        let skip = details.chars().count() - 800;
+        details = details.chars().skip(skip).collect();
+    }
+    if let Some(c) = exit_code {
+        let code = tr!(format!("종료 코드 {c}"), format!("exit code {c}"));
+        details = if details.is_empty() {
+            code
+        } else {
+            format!("{details}\n{code}")
+        };
+    }
+    with_details(
+        if before_hello {
+            tr!(
+                "이 컴퓨터의 서버 프로그램을 시작하지 못했습니다. 앱을 다시 시작하세요.",
+                "Couldn't start the server program on this computer. Restart the app."
+            )
+        } else {
+            tr!(
+                "이 컴퓨터의 서버 프로그램이 멈췄습니다. 다시 여세요.",
+                "The server program on this computer stopped. Open it again."
+            )
+        },
+        &details,
+    )
 }
 
 fn closed_error() -> RpcError {
@@ -1159,6 +1194,8 @@ pub struct SessionMeta {
 pub struct Session {
     pub id: String,
     pub target: String,
+    /// Served by this app's own exe on this computer (no ssh).
+    pub local: bool,
     /// ssh's stdin, or the agentless engine's input (see [`crate::agentless`]).
     writer: Mutex<Option<Box<dyn Write + Send>>>,
     pending: Mutex<HashMap<u64, Pending>>,
@@ -1219,11 +1256,85 @@ fn msg_boot_stalled() -> String {
     .into()
 }
 
+/// Repositories on this computer: no ssh, no bootstrap. The server is this app's
+/// own exe run as `serve`; from `Hello` on it is the same session as a remote one.
+fn connect_local(
+    session_id: String,
+    opts: ConnectOptions,
+    sink: Arc<dyn SessionSink>,
+) -> Result<Connected, String> {
+    let attempt = opts.attempt.clone().unwrap_or_default();
+    let _attempt_done = AttemptDone(attempt.clone());
+    if attempt.is_cancelled() {
+        return Err(msg_cancelled());
+    }
+    if crate::local::git_version().is_none() {
+        return Err(crate::local::msg_git_missing());
+    }
+    sink.connection(ConnectionEvent {
+        session_id: session_id.clone(),
+        state: ConnState::Connecting,
+        detail: Some(opts.target.trim().to_string()),
+        latency_ms: None,
+    });
+    let mut cmd = crate::local::server_command(opts.local_exe.as_deref())
+        .map_err(|e| msg_local_start_failed(&e))?;
+    configure_child(&mut cmd);
+    let job = Arc::new(job::Job::new());
+    if job.is_none() {
+        log::warn!("session {session_id}: could not create a job object");
+    }
+    let mut child = spawn_child(cmd).map_err(|e| msg_local_start_failed(&e))?;
+    if let Some(j) = job.as_ref() {
+        if !j.adopt(&child) {
+            log::warn!("session {session_id}: could not put the local server into its job object");
+        }
+    }
+    let stdin = child.stdin.take().expect("piped stdin");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let (stderr_tail, stderr_thread) = StderrTail::spawn(stderr);
+    let child = Arc::new(Mutex::new(child));
+    watch_child(child.clone(), job.clone());
+    *lock(&attempt.child) = Some(child.clone());
+    if attempt.is_cancelled() {
+        attempt.kill_child();
+    }
+    start_session(
+        session_id,
+        opts.target.trim().to_string(),
+        true,
+        &attempt,
+        SpawnedServer {
+            child,
+            job,
+            stderr: stderr_tail,
+            stderr_thread,
+        },
+        Some(Box::new(stdin)),
+        Box::new(BufReader::new(stdout)),
+        sink,
+    )
+}
+
+fn msg_local_start_failed(e: &std::io::Error) -> String {
+    with_details(
+        tr!(
+            "이 컴퓨터의 서버 프로그램을 시작하지 못했습니다. 앱을 다시 시작하세요.",
+            "Couldn't start the server program on this computer. Restart the app."
+        ),
+        &e.to_string(),
+    )
+}
+
 pub fn connect_with_id(
     session_id: String,
     opts: ConnectOptions,
     sink: Arc<dyn SessionSink>,
 ) -> Result<Connected, String> {
+    if crate::local::is_local_target(&opts.target) {
+        return connect_local(session_id, opts, sink);
+    }
     let target = hosts::resolve_target(&opts.target, &hosts::alias_names())?;
     // However this attempt ends, prompts it left open can no longer be answered.
     let _prompts = AbandonPrompts(opts.askpass_server.clone(), session_id.clone());
@@ -1462,9 +1573,55 @@ pub fn connect_with_id(
 
     // ── framed phase ──
     let (writer, reader) = frame_transport(stdin.take(), reader, agentless, &session_id);
+    start_session(
+        session_id,
+        opts.target.trim().to_string(),
+        false,
+        &attempt,
+        SpawnedServer {
+            child,
+            job,
+            stderr: stderr_tail,
+            stderr_thread,
+        },
+        writer,
+        reader,
+        sink,
+    )
+}
+
+/// What the framed phase needs from whichever process carries the protocol
+/// (ssh, or this app's own exe for repositories on this computer).
+struct SpawnedServer {
+    child: Arc<Mutex<Child>>,
+    job: Arc<Option<job::Job>>,
+    stderr: StderrTail,
+    stderr_thread: std::thread::JoinHandle<()>,
+}
+
+/// From the first byte of the framed phase: starts the reader, waits for
+/// `Hello`, checks the protocol version, pings once and starts the pinger.
+#[allow(clippy::too_many_arguments)]
+fn start_session(
+    session_id: String,
+    target: String,
+    local: bool,
+    attempt: &Attempt,
+    server: SpawnedServer,
+    writer: Option<Box<dyn Write + Send>>,
+    reader: Box<dyn Read + Send>,
+    sink: Arc<dyn SessionSink>,
+) -> Result<Connected, String> {
+    let SpawnedServer {
+        child,
+        job,
+        stderr: stderr_tail,
+        stderr_thread,
+    } = server;
     let session = Arc::new(Session {
         id: session_id.clone(),
-        target: opts.target.trim().to_string(),
+        target,
+        local,
         writer: Mutex::new(writer),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
@@ -1483,7 +1640,8 @@ pub fn connect_with_id(
         let sink = sink.clone();
         std::thread::Builder::new()
             .name(format!(
-                "ssh-reader-{}",
+                "{}-reader-{}",
+                if local { "local" } else { "ssh" },
                 &session_id[..8.min(session_id.len())]
             ))
             .spawn(move || reader_loop(session, sink, reader, hello_tx, stderr_thread))
@@ -1633,7 +1791,11 @@ fn reader_loop(
     let detail = if user {
         None
     } else {
-        let mut d = describe_drop(code, &session.stderr.text(), hello_tx.is_some());
+        let mut d = if session.local {
+            describe_local_drop(code, &session.stderr.text(), hello_tx.is_some())
+        } else {
+            describe_drop(code, &session.stderr.text(), hello_tx.is_some())
+        };
         if let Some(r) = &reason {
             d.push_str(if d.contains("\n\n") { "\n" } else { "\n\n" });
             d.push_str(r);
@@ -1730,7 +1892,12 @@ impl Session {
             Some(r) => format!(", repo watch {} ({} commits)", r.watch_mode, r.commit_count),
             None => String::new(),
         };
-        format!("{}: {server}{repo}", self.target)
+        let target = if self.local {
+            "this computer"
+        } else {
+            self.target.as_str()
+        };
+        format!("{target}: {server}{repo}")
     }
 
     /// Sends a request; `reply` runs exactly once (with an error if the connection drops).
@@ -2026,6 +2193,18 @@ fn msg_agentless_failed(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_drops_never_talk_about_ssh() {
+        let before = describe_local_drop(Some(101), "thread panicked", true);
+        let after = describe_local_drop(None, "", false);
+        assert!(before.contains("thread panicked"));
+        assert!(before.contains("101"));
+        assert_ne!(before.split("\n\n").next(), after.split("\n\n").next());
+        for m in [&before, &after] {
+            assert!(!m.to_lowercase().contains("ssh"), "{m}");
+        }
+    }
 
     /// A child that will not exit on its own.
     fn long_child() -> Child {

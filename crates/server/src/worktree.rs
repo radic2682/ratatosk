@@ -73,6 +73,15 @@ pub fn parse(data: &[u8], nul: bool) -> Vec<Worktree> {
     out
 }
 
+/// git prints paths with forward slashes on Windows; the app and the picker use native ones.
+fn native(p: &str) -> String {
+    if cfg!(windows) {
+        p.replace('/', "\\")
+    } else {
+        p.to_string()
+    }
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     match (fsops::canonical(a), fsops::canonical(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -92,6 +101,7 @@ pub fn list(root: &Path, current: Option<&Path>) -> Result<Vec<Worktree>, RpcErr
     let out = git::run_ok(&mut c, "worktree list")?;
     let mut list = parse(&out.stdout, nul);
     for w in &mut list {
+        w.path = native(&w.path);
         w.is_current = match current {
             Some(cur) => !w.bare && same_path(Path::new(&w.path), cur),
             None => w.bare,

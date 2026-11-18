@@ -38,8 +38,39 @@ pub fn expand(path: &str) -> Result<PathBuf, RpcError> {
             code: ErrorCode::BadRequest,
             message: "empty path".into(),
         }),
+        // "C:" alone means "the current directory of drive C"; the picker means its root
+        None if cfg!(windows) && is_bare_drive(path) => Ok(PathBuf::from(format!("{path}\\"))),
         None => Ok(PathBuf::from(path)),
     }
+}
+
+/// `C:` (a drive letter and a colon, nothing after).
+fn is_bare_drive(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// The path that lists the drives on Windows (the level above every drive root).
+pub const DRIVES: &str = "\\";
+
+/// Letters of the drives that exist, as `C:`, `D:`.
+#[cfg(windows)]
+fn drive_names() -> Vec<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLogicalDrives() -> u32;
+    }
+    // SAFETY: a plain Win32 call without arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| format!("{}:", (b'A' + i) as char))
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn drive_names() -> Vec<String> {
+    Vec::new()
 }
 
 pub fn display(p: &Path) -> String {
@@ -69,6 +100,17 @@ fn io_error(path: &Path, e: std::io::Error) -> RpcError {
 }
 
 pub fn list_dir(path: &str) -> Result<(String, Vec<DirEntry>), RpcError> {
+    if cfg!(windows) && path.trim() == DRIVES {
+        let entries = drive_names()
+            .into_iter()
+            .map(|name| DirEntry {
+                name,
+                is_dir: true,
+                is_repo: false,
+            })
+            .collect();
+        return Ok((DRIVES.to_string(), entries));
+    }
     let p = expand(path)?;
     let p = std::fs::canonicalize(&p).map_err(|e| io_error(&p, e))?;
     let rd = std::fs::read_dir(&p).map_err(|e| io_error(&p, e))?;
@@ -126,7 +168,7 @@ pub fn home() -> Result<(String, Vec<String>), RpcError> {
         message: "HOME is not set".into(),
     })?;
     let mut suggestions: Vec<String> = Vec::new();
-    for name in [
+    let mut names: Vec<PathBuf> = [
         "src",
         "code",
         "projects",
@@ -135,7 +177,16 @@ pub fn home() -> Result<(String, Vec<String>), RpcError> {
         "git",
         "dev",
         "workspace",
-    ] {
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    if cfg!(windows) {
+        // Visual Studio's and GitHub Desktop's default clone folders
+        names.push(Path::new("source").join("repos"));
+        names.push(Path::new("Documents").join("GitHub"));
+    }
+    for name in names {
         let d = home.join(name);
         if d.is_dir() {
             suggestions.push(display(&d));
@@ -193,6 +244,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = list_dir(&display(&dir.path().join("nope"))).unwrap_err();
         assert_eq!(err.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn bare_drive_is_recognized() {
+        assert!(is_bare_drive("C:"));
+        assert!(is_bare_drive("d:"));
+        assert!(!is_bare_drive("C:\\"));
+        assert!(!is_bare_drive("CC:"));
+        assert!(!is_bare_drive("1:"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drives_are_listed_above_the_roots() {
+        let (path, entries) = list_dir(DRIVES).unwrap();
+        assert_eq!(path, DRIVES);
+        assert!(!entries.is_empty());
+        assert!(entries.iter().all(|e| e.is_dir && e.name.ends_with(':')));
+        // a bare drive letter lists the drive's root, not a per-drive working directory
+        let c = entries[0].name.clone();
+        let (root, _) = list_dir(&c).unwrap();
+        assert_eq!(root, format!("{c}\\"));
     }
 
     #[test]

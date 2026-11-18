@@ -63,6 +63,10 @@ install -D -m 755 ratatosk-0.1.0-x86_64-unknown-linux-musl ~/.ratatosk/bin/0.1.0
 
 ## 연결
 
+### 내 PC에 있는 저장소도 열 수 있나요?
+
+네. 시작 화면 맨 위의 **이 컴퓨터**를 고르세요. 이때는 앱 자체가 서버 역할을 하므로 올리는 파일도, SSH도 없습니다. PC에 Git이 설치되어 있어야 하고(Windows는 Git for Windows), 터미널과 같은 Git, 인증 정보, SSH 에이전트를 씁니다. 내장 터미널은 저장소 폴더에서 PowerShell을 열고, VS Code는 폴더를 바로 엽니다.
+
 ### 내 SSH 설정을 쓰나요?
 
 네. Windows OpenSSH 클라이언트(`ssh.exe`)를 실행하므로 `~/.ssh/config`, `known_hosts`, 키, `ssh-agent`, `ProxyJump`, `ProxyCommand` 같은 설정이 터미널과 똑같이 동작합니다. 서버 목록에는 설정 파일의 `Host` 항목 중 와일드카드가 없는 것이 나오고, `user@host:port`를 직접 적어도 됩니다.

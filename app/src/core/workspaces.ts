@@ -3,6 +3,7 @@
 // tokens or server output. Imported files are untrusted: every field is checked and anything
 // else is dropped.
 import { readJson, writeJson } from "./storage";
+import { LOCAL_TARGET } from "../protocol";
 import { isSshTarget } from "./text";
 
 export interface WorkspaceRepo {
@@ -30,15 +31,15 @@ const clean = (s: unknown, max: number): string | null => {
   return v;
 };
 
-/** A target as Ratatosk accepts it for connecting: an ssh alias or user@host[:port], no options. */
+/** A target as Ratatosk accepts it for connecting: this computer, or an ssh alias or user@host[:port], no options. */
 export function validTarget(s: string): boolean {
-  return isSshTarget(s) && !s.startsWith("-");
+  return s === LOCAL_TARGET || (isSshTarget(s) && !s.startsWith("-"));
 }
 
-/** A repo path on the server: absolute or ~-relative, no `..` segments. */
+/** A repo path on the server: absolute (`/…`, or `C:\…` on this computer) or ~-relative, no `..` segments. */
 export function validPath(s: string): boolean {
-  if (!(s.startsWith("/") || s === "~" || s.startsWith("~/"))) return false;
-  return !s.split("/").some((seg) => seg === "..");
+  if (!(s.startsWith("/") || s === "~" || s.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(s))) return false;
+  return !s.split(/[\\/]/).some((seg) => seg === "..");
 }
 
 function cleanRepos(raw: unknown): WorkspaceRepo[] {

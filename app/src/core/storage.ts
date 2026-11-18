@@ -1,4 +1,6 @@
 // localStorage that never throws (private windows, blocked storage).
+import { baseName } from "./paths";
+
 /** Auto-fetch interval in minutes; 0 = off (default). */
 export const AUTO_FETCH_KEY = "ratatosk.autoFetchMin";
 /** Minutes between automatic fetches until the user picks another interval (0 = off). */
@@ -52,7 +54,7 @@ function readRecent(): RecentRepo[] {
     out.push({
       target: r.target,
       path: r.path,
-      name: str(r.name, 512) ? r.name : r.path.replace(/\/+$/, "").split("/").pop() || r.path,
+      name: str(r.name, 512) ? r.name : baseName(r.path),
       at: typeof r.at === "number" && Number.isFinite(r.at) ? r.at : 0,
       branch: str(r.branch, 512) ? r.branch : null,
     });

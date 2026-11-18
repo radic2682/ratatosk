@@ -63,6 +63,10 @@ No. It runs as the user you log in as, with exactly that user's permissions.
 
 ## Connecting
 
+### Can I open repositories on my own PC?
+
+Yes. Pick **This computer** (이 컴퓨터) at the top of the start screen. Ratatosk then runs its server from the app itself, so nothing is uploaded and SSH is not used. You need Git installed on the PC (Git for Windows on Windows); it uses the same Git, credentials and SSH agent as your terminal. The built-in terminal opens PowerShell in the repository folder, and VS Code opens the folder directly.
+
 ### Does Ratatosk use my SSH config?
 
 Yes. It runs the Windows OpenSSH client (`ssh.exe`), so `~/.ssh/config`, `known_hosts`, keys, `ssh-agent`, `ProxyJump`, `ProxyCommand` and other options behave exactly as in a terminal. The host list shows the `Host` entries of your config (entries without wildcards), and you can type any `user@host:port`.

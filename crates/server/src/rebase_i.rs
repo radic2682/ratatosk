@@ -282,8 +282,15 @@ pub fn cleanup(git_dir: &Path) {
     }
 }
 
-/// A word for `sh`, which runs git's editor commands.
+/// A word for `sh`, which runs git's editor commands. On Windows (git's own sh) a
+/// path is written with forward slashes: backslashes are easily lost to one more
+/// round of unquoting, and `C:/dir/app.exe` runs just the same.
 pub fn sh_quote(s: &str) -> String {
+    let s = if cfg!(windows) {
+        std::borrow::Cow::Owned(s.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    };
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

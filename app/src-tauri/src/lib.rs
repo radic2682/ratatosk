@@ -11,6 +11,7 @@ pub mod diagnostics;
 pub mod forge;
 pub mod hosts;
 pub mod legacy;
+pub mod local;
 pub mod locale;
 pub mod platform;
 pub mod session;
@@ -206,7 +207,12 @@ async fn connect<R: Runtime>(
         Some(m) => agentless::ConnectMode::parse(m)
             .ok_or_else(|| generic_connect_error(format!("unknown connect mode {m:?}")))?,
     };
-    let askpass = state.askpass(&app);
+    // Repositories on this computer need no ssh, so no askpass listener either.
+    let askpass = if local::is_local_target(&target) {
+        None
+    } else {
+        state.askpass(&app)
+    };
     let askpass_env = match &askpass {
         Some(a) => Some(a.env().map_err(generic_connect_error)?),
         None => None,
@@ -378,12 +384,16 @@ async fn diagnostics<R: Runtime>(
         .app_log_dir()
         .ok()
         .map(|d| d.join(format!("{LOG_FILE}.log")));
-    let sessions: Vec<String> = lock(&state.sessions)
-        .values()
-        .map(|s| s.summary())
-        .collect();
+    let (sessions, local_only) = {
+        let map = lock(&state.sessions);
+        let all_local = !map.is_empty() && map.values().all(|s| s.local);
+        (
+            map.values().map(|s| s.summary()).collect::<Vec<String>>(),
+            all_local,
+        )
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        diagnostics::report(log_path.as_deref(), &sessions)
+        diagnostics::report(log_path.as_deref(), &sessions, local_only)
     })
     .await
     .map_err(|e| e.to_string())

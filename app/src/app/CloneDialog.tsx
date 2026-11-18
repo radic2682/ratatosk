@@ -5,6 +5,7 @@ import { bridge, call, toRpcError } from "../bridge";
 import { t } from "../i18n";
 import { Button, Details, Modal, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
+import { joinPath } from "../core/paths";
 import { cloneDirName, dirName } from "./RepoPicker";
 
 export function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId: string; base: string; onClose: () => void; onCloned: (dir: string) => void }) {
@@ -23,7 +24,7 @@ export function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId:
     setRunning(true);
     setError(null);
     setLine(null);
-    const target = base === "/" ? `/${dir}` : `${base}/${dir}`;
+    const target = joinPath(base, dir);
     try {
       await call(sessionId, { type: "clone", url: url.trim(), dir: target }, "done", cid.current);
       onCloned(target);

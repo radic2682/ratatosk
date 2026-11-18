@@ -229,7 +229,7 @@ Status values: Have / Partial / Missing / Out of scope (spec). The RemoteGit col
 | Repo alias | Yes (tab alias) | Yes | Missing | none | |
 | Clone repo | Yes | Yes (onto server) | Missing | none | |
 | Init / create new repo | Yes | Yes (README, .gitignore, license) | Missing | none | |
-| Local (this computer) repos | Yes | Yes | Out of scope (spec) | none | "agentless mode" excluded. |
+| Local (this computer) repos | Yes | Yes | Have | `app/src-tauri/src/local.rs`, `session.rs` `connect_local`; "이 컴퓨터" on the connect screen | The app exe runs `serve` itself (`:local` target); no ssh. See spec, "This computer". |
 | Open in VS Code (Remote-SSH) | Open in editor | Yes (`RG:app.js:628-630`) | Missing | none | `vscode://vscode-remote/ssh-remote+<host><path>`. |
 | Copy ssh command / open terminal in repo | Terminal (Alt+T) | Copy SSH command (`RG:app.js:633`) | Missing | none | In-app terminal is out of scope; copy-command is not. |
 | Worktrees (list/create/open/remove/lock) | Yes | List + add (`RG:git.js:1080-1100`) | Missing | none | Opening a worktree path likely works via OpenRepo; untested. |

@@ -28,7 +28,7 @@ import {
   TriangleAlert,
   Undo2,
 } from "lucide-react";
-import { bridge, call, toRpcError, type UpdateInfo } from "../bridge";
+import { bridge, call, isLocalTarget, toRpcError, type UpdateInfo } from "../bridge";
 import type { Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
 import { changedCount, errorHint, isDivergentPull } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
@@ -1054,13 +1054,22 @@ export function RepoView({
     void bridge
       .openInVscode(target, info.root)
       .then(() => notify(t("VS Code를 여는 중입니다")))
-      .catch((e) => notify(t("VS Code를 열지 못했습니다. Remote - SSH 확장이 있는지 확인하세요.") + (e?.message ? ` (${e.message})` : ""), "error"));
+      .catch((e) =>
+        notify(
+          (isLocalTarget(target) ? t("VS Code를 열지 못했습니다. VS Code가 설치되어 있는지 확인하세요.") : t("VS Code를 열지 못했습니다. Remote - SSH 확장이 있는지 확인하세요.")) + (e?.message ? ` (${e.message})` : ""),
+          "error",
+        ),
+      );
+
+  // On this computer there is no ssh command to copy; the folder path is what one wants.
+  const copyShellLabel = isLocalTarget(target) ? t("폴더 경로 복사") : t("ssh 명령 복사");
+  const copyShell = () => (isLocalTarget(target) ? copy(info.root, t("경로")) : copy(sshCommand(target, info.root), t("ssh 명령")));
 
   const repoMenu = useStable((el: HTMLElement) =>
     menu.openAt(el, [
       { label: t("다른 저장소 열기"), icon: <FolderOpen size={13} />, disabled: offline, onSelect: onOpenPicker },
       { label: t("VS Code로 열기"), icon: <Terminal size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: openVscode },
-      { label: t("ssh 명령 복사"), icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { label: copyShellLabel, icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: copyShell },
       { kind: "sep" },
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
       { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
@@ -1187,7 +1196,7 @@ export function RepoView({
       { id: "pull", group: g.repo, label: t("Pull ({mode})", { mode: PULL_LABEL()[pullMode] }), disabled: offline || !status?.upstream, run: () => void pullNow() },
       { id: "push", group: g.repo, label: t("Push"), disabled: offline || !headBranch, run: () => void pushNow() },
       { id: "vscode", group: g.repo, label: t("VS Code로 열기"), disabled: isExample, run: openVscode },
-      { id: "ssh", group: g.repo, label: t("ssh 명령 복사"), disabled: isExample, run: () => copy(sshCommand(target, info.root), t("ssh 명령")) },
+      { id: "ssh", group: g.repo, label: copyShellLabel, disabled: isExample, run: copyShell },
       { id: "picker", group: g.repo, label: t("다른 저장소 열기"), disabled: offline, run: onOpenPicker },
       { id: "remote", group: g.repo, label: t("원격 추가…"), disabled: offline, run: () => remoteForm("add") },
       { id: "branch", group: g.branch, label: t("새 브랜치…"), disabled: offline, run: () => newBranch(null) },

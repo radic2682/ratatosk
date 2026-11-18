@@ -27,6 +27,8 @@ serde.workspace = true
 serde_json.workspace = true
 ratatosk-protocol.workspace = true
 ratatosk-graph-core.workspace = true
+# Repositories on this computer: the app exe answers `serve` itself (see local.rs).
+ratatosk-server = { path = "../../crates/server" }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["sync", "rt", "time"] }

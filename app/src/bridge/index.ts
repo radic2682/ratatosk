@@ -1,3 +1,4 @@
+import { LOCAL_TARGET } from "../protocol";
 import type { Request, Response, ResponseOf } from "../protocol";
 import { createTauriBridge } from "./tauri";
 import type { Bridge, ConnectionPayload, ProgressPayload, RepoEventPayload, TerminalPayload, Unlisten } from "./types";
@@ -23,6 +24,9 @@ export const DEMO_REPO = "~/projects/ratatosk";
 const DEMO_PREFIX = "example:";
 export const isDemoSession = (sessionId: string | undefined | null) => !!sessionId && sessionId.startsWith(DEMO_PREFIX);
 export const isDemoTarget = (target: string | undefined | null) => target === DEMO_TARGET;
+/** This computer (no ssh): see LOCAL_TARGET in protocol.ts. */
+export { LOCAL_TARGET };
+export const isLocalTarget = (target: string | undefined | null) => target?.trim() === LOCAL_TARGET;
 
 const demoL = {
   repo: new Set<(p: RepoEventPayload) => void>(),

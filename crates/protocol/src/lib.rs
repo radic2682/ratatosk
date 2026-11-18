@@ -15,6 +15,10 @@ use std::io::{self, Read, Write};
 
 /// Bump on any breaking change to the types below.
 pub const PROTOCOL_VERSION: u32 = 1;
+/// The reserved connection target for repositories on the computer the app runs on.
+/// An ssh alias or `user@host` can never start with `:`, so it cannot collide with a host.
+/// The UI mirrors it in `app/src/protocol.ts`.
+pub const LOCAL_TARGET: &str = ":local";
 /// Largest frame either side accepts (64 MiB).
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 

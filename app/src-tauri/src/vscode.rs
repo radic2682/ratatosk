@@ -166,7 +166,12 @@ pub fn open(target: &str, path: &str) -> Result<(), String> {
     if let Some(cli) = &install.cli_js {
         cmd.env("ELECTRON_RUN_AS_NODE", "1").arg(cli);
     }
-    cmd.arg("--remote").arg(remote_authority(target)).arg(path);
+    if crate::local::is_local_target(target) {
+        // This computer: the folder opens as it would from `code <path>`, no Remote - SSH.
+        cmd.arg(path);
+    } else {
+        cmd.arg("--remote").arg(remote_authority(target)).arg(path);
+    }
     cmd.env_remove("VSCODE_DEV");
     #[cfg(windows)]
     {
@@ -174,7 +179,7 @@ pub fn open(target: &str, path: &str) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    log::info!("opening {path} on {target} in VS Code");
+    log::info!("opening a folder on {target} in VS Code");
     cmd.spawn().map(|_| ()).map_err(|e| {
         crate::session::with_details(
             tr!("VS Code를 실행하지 못했습니다.", "Couldn't start VS Code."),
@@ -223,5 +228,6 @@ mod tests {
         assert!(open("-oProxyCommand=x", "/tmp").is_err());
         assert!(open("dev@box", "--help").is_err());
         assert!(open("", "/tmp").is_err());
+        assert!(open(crate::local::LOCAL_TARGET, "--help").is_err());
     }
 }

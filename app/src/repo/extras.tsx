@@ -12,6 +12,7 @@ import { FormDialog, validators } from "./dialogs";
 import { Section } from "./Sidebar";
 import type { RepoApi } from "./useRepo";
 import { submoduleLabel } from "../core/changes";
+import { baseName, joinRelative } from "../core/paths";
 import { maskUrl } from "../core/text";
 export { submoduleLabel };
 
@@ -19,7 +20,6 @@ export { submoduleLabel };
 /** Shown on controls a session without the server program can't run. */
 export const agentlessTip = () => t("설치 없이 연결한 서버에서는 쓸 수 없습니다");
 
-const baseName = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 const FLOW_KINDS: FlowKind[] = ["feature", "release", "hotfix"];
 export const flowKindLabel = (k: FlowKind) => (k === "feature" ? t("기능") : k === "release" ? t("릴리스") : t("핫픽스"));
 
@@ -79,7 +79,7 @@ export function useExtras(c: ExtrasCtx) {
               icon: <FolderOpen size={13} />,
               disabled: s.status === "uninitialized",
               tip: s.status === "uninitialized" ? t("먼저 초기화하세요") : t("새 탭에서 엽니다"),
-              onSelect: () => c.onOpenRepoTab(`${c.info.root.replace(/\/+$/, "")}/${s.path}`),
+              onSelect: () => c.onOpenRepoTab(joinRelative(c.info.root, s.path)),
             } as MenuItem,
             { kind: "sep" } as MenuItem,
           ]

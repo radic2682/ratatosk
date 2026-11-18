@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, Monitor, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
 import type { SavedSession } from "../core/session";
 import { repoName } from "../core/session";
-import type { HostEntry } from "../bridge";
+import { isLocalTarget, LOCAL_TARGET, type HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
 import { forgetRepo, homeRepos, setPinned } from "../core/storage";
 import { isSshTarget, splitDetails } from "../core/text";
@@ -76,7 +76,7 @@ export function ConnectScreen({
           <Logo size={44} />
           <div>
             <h1>{t("서버에 연결")}</h1>
-            <p>{t("~/.ssh/config의 서버를 고르거나 주소를 입력하세요.")}</p>
+            <p>{t("이 컴퓨터를 열거나 ~/.ssh/config의 서버를 고르세요. 주소를 입력해도 됩니다.")}</p>
           </div>
         </div>
 
@@ -85,7 +85,7 @@ export function ConnectScreen({
             <History size={16} className="accent-ic" />
             <div className="restore-offer-text">
               <b>{t("지난번에 열어 둔 탭 {n}개", { n: offer.tabs.length })}</b>
-              <span className="ellipsis">{offer.tabs.map((x) => (x.path ? repoName(x.path) : hosts ? hostLabel(x.target, hosts) : x.target)).join(", ")}</span>
+              <span className="ellipsis">{offer.tabs.map((x) => (x.path ? repoName(x.path) : hostLabel(x.target, hosts ?? []))).join(", ")}</span>
             </div>
             <Button variant="ghost" onClick={onDismissOffer}>
               {t("닫기")}
@@ -132,12 +132,14 @@ export function ConnectScreen({
                       : t("{host}에 연결하는 중", { host: tab.hostLabel ?? tab.target ?? "" })}
                 </b>
                 <span>
-                  {tab.connDetail ??
+                  {(isLocalTarget(tab.target) ? null : tab.connDetail) ??
                     (tab.conn === "uploading"
                       ? t("처음 한 번만 올립니다.")
                       : tab.conn === "ready"
                         ? tab.pendingRepo
-                        : t("ssh로 접속해 서버 버전을 확인합니다."))}
+                        : isLocalTarget(tab.target)
+                          ? t("이 컴퓨터에서 서버 프로그램을 시작합니다.")
+                          : t("ssh로 접속해 서버 버전을 확인합니다."))}
                 </span>
               </div>
               <Button variant="ghost" onClick={onCancel}>
@@ -187,7 +189,7 @@ export function ConnectScreen({
                       </span>
                     )}
                     <span className="host-addr">
-                      {hosts ? hostLabel(r.target, hosts) : r.target} · {r.path}
+                      {isLocalTarget(r.target) ? <span className="addr-place">{t("이 컴퓨터")}</span> : hostLabel(r.target, hosts ?? [])} · {r.path}
                     </span>
                     <span className="flex1" />
                     {(tab.pendingRepo === r.path && status(r.target)) || (
@@ -235,6 +237,17 @@ export function ConnectScreen({
         )}
 
         <section data-tour="hosts">
+          <div className="host-list local-list">
+            <div className="local-row">
+              <button type="button" className={cx("host local", tab.target === LOCAL_TARGET && !tab.pendingRepo && busy && "busy")} disabled={busy} onClick={() => onConnect(LOCAL_TARGET)}>
+                <Monitor size={16} className="host-ic accent-ic" />
+                <span className="host-name">{t("이 컴퓨터")}</span>
+                <span className="host-addr">{t("ssh 없이 이 컴퓨터의 폴더를 엽니다")}</span>
+                <span className="flex1" />
+                {(!tab.pendingRepo && status(LOCAL_TARGET)) || <ArrowRight size={14} className="host-go" />}
+              </button>
+            </div>
+          </div>
           <h3>
             {t("ssh 설정의 서버")}
             {hosts && hosts.length > 0 && <span className="count">{hosts.length}</span>}

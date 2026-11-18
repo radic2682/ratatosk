@@ -24,8 +24,9 @@ pub const MAX_POINTER: usize = 1024;
 pub fn installed() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        Command::new("git")
-            .args(["lfs", "version"])
+        let mut c = Command::new("git");
+        git::no_window(&mut c);
+        c.args(["lfs", "version"])
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

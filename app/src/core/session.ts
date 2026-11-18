@@ -1,5 +1,6 @@
 // Session restore: which tabs were open (ssh target + repo path) and which one was selected.
 // Only what's needed to reconnect is kept: never passwords, keys, prompts or server output.
+import { baseName } from "./paths";
 import { readJson, writeJson } from "./storage";
 
 export interface SavedTab {
@@ -62,5 +63,5 @@ export function saveSession(s: SavedSession | null) {
 
 /** Last path segment, for a restore placeholder's title. */
 export function repoName(path: string): string {
-  return path.replace(/\/+$/, "").split("/").pop() || path;
+  return baseName(path);
 }

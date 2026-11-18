@@ -177,6 +177,40 @@ pub fn ssh_command(id: &str, opts: &OpenOptions) -> Result<CommandBuilder, Strin
     Ok(cmd)
 }
 
+/// A shell on this computer in `cwd` (the home folder when it is empty or not a
+/// folder): `pwsh` or Windows PowerShell on Windows, `$SHELL` elsewhere.
+pub fn local_command(cwd: &str) -> Result<CommandBuilder, String> {
+    if cwd.chars().any(|c| matches!(c, '\0' | '\n' | '\r')) {
+        return Err(tr!(
+            "폴더 경로가 올바르지 않습니다.",
+            "That folder path isn't valid."
+        )
+        .into());
+    }
+    let mut cmd = CommandBuilder::new(crate::local::terminal_shell());
+    if cfg!(windows) {
+        cmd.arg("-NoLogo");
+    } else {
+        cmd.arg("-l");
+    }
+    cmd.env("TERM", "xterm-256color");
+    for v in [
+        askpass::ENV_PORT,
+        askpass::ENV_TOKEN,
+        askpass::ENV_TARGET,
+        askpass::ENV_SESSION,
+    ] {
+        cmd.env_remove(v);
+    }
+    let dir = Some(PathBuf::from(cwd.trim()))
+        .filter(|d| !cwd.trim().is_empty() && d.is_dir())
+        .or_else(crate::hosts::home_dir);
+    if let Some(d) = dir {
+        cmd.cwd(d);
+    }
+    Ok(cmd)
+}
+
 // ───────────────────────── terminal process ─────────────────────────
 
 /// Where output and the end of a terminal go.
@@ -525,7 +559,9 @@ pub(crate) async fn terminal_open<R: tauri::Runtime>(
 ) -> Result<OpenResult, String> {
     use tauri::Manager;
     let id = uuid::Uuid::new_v4().to_string();
-    let askpass_server = state.askpass(&app);
+    let local = crate::local::is_local_target(&target);
+    // A shell on this computer needs no ssh prompts.
+    let askpass_server = if local { None } else { state.askpass(&app) };
     let askpass = match &askpass_server {
         Some(a) => Some((a.env().map_err(|e| e.to_string())?, a.register_attempt(&id))),
         None => None,
@@ -552,7 +588,11 @@ pub(crate) async fn terminal_open<R: tauri::Runtime>(
     });
     let spawn_id = id.clone();
     let term = tauri::async_runtime::spawn_blocking(move || {
-        let cmd = ssh_command(&spawn_id, &opts)?;
+        let cmd = if local {
+            local_command(&opts.cwd)?
+        } else {
+            ssh_command(&spawn_id, &opts)?
+        };
         Terminal::spawn(spawn_id, cmd, opts.cols, opts.rows, sink, on_end)
     })
     .await
@@ -612,6 +652,14 @@ pub(crate) fn terminal_close(terminals: tauri::State<'_, Terminals>, terminal_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_command_rejects_bad_paths_and_falls_back_to_home() {
+        assert!(local_command("C:\\repo\nx").is_err());
+        assert!(local_command("").is_ok());
+        // a folder that does not exist: still a shell, in the home folder
+        assert!(local_command("/no/such/folder/for/ratatosk").is_ok());
+    }
 
     #[test]
     fn plain_paths_stay_readable() {

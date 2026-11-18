@@ -4206,6 +4206,7 @@ dependencies = [
  "portable-pty",
  "ratatosk-graph-core",
  "ratatosk-protocol",
+ "ratatosk-server",
  "reqwest",
  "rustls",
  "serde",
