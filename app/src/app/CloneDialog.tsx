@@ -8,34 +8,25 @@ import { cx } from "../ui/util";
 import { joinPath } from "../core/paths";
 import { readJson, writeJson } from "../core/storage";
 import { asProto, CLONE_PROTO_KEY, repoForUrl, repoUrl, type CloneProto } from "../core/cloneRepos";
-import { forge, onAccountsChanged, type Account, type ForgeRepo } from "../forge/api";
+import type { ForgeRepo } from "../forge/api";
 import { openSettings } from "./appEvents";
-import { CloneRepoList } from "./CloneRepoList";
+import { CloneRepoList, useConnectedAccounts } from "./CloneRepoList";
+import { classifyCloneError } from "../core/cloneError";
 import { cloneDirName, dirName } from "./RepoPicker";
 
-export function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId: string; base: string; onClose: () => void; onCloned: (dir: string) => void }) {
-  const [url, setUrl] = useState("");
+export function CloneDialog({ sessionId, base, initialRepo, onClose, onCloned }: { sessionId: string; base: string; /** A repository chosen before the dialog opened (connect screen): fills the address. */ initialRepo?: ForgeRepo; onClose: () => void; onCloned: (dir: string) => void }) {
+  const [proto, setProto] = useState<CloneProto>(() => asProto(readJson<unknown>(CLONE_PROTO_KEY, "ssh")));
+  const [url, setUrl] = useState(() => (initialRepo ? repoUrl(initialRepo, proto) : ""));
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const [running, setRunning] = useState(false);
   const [line, setLine] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [proto, setProto] = useState<CloneProto>(() => asProto(readJson<unknown>(CLONE_PROTO_KEY, "ssh")));
-  const [listed, setListed] = useState<ForgeRepo[]>([]);
+  const [listed, setListed] = useState<ForgeRepo[]>(() => (initialRepo ? [initialRepo] : []));
   const cid = useRef(`clone-${Date.now()}`);
   const dir = touched ? name : cloneDirName(url);
   const nameErr = dir ? dirName(dir) : null;
-  // Connected accounts (a local file, no network); read again when one is added in the settings.
-  useEffect(() => {
-    const read = () =>
-      void forge
-        .accounts()
-        .then(setAccounts)
-        .catch(() => setAccounts([]));
-    read();
-    return onAccountsChanged(read);
-  }, []);
+  const accounts = useConnectedAccounts();
   const hasAccounts = !!accounts?.length;
   const pick = (r: ForgeRepo) => {
     setListed((l) => (l.some((x) => x.fullName === r.fullName) ? l : [...l, r]));
@@ -69,6 +60,8 @@ export function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId:
     if (running) void bridge.cancel(sessionId, cid.current).catch(() => {});
     else onClose();
   };
+  const kind = error ? classifyCloneError(error) : null;
+  const hint = kind === "checkout" ? t("받아 왔지만 파일을 꺼내지 못했습니다. 이 컴퓨터에서 쓸 수 없는 파일 이름이 있을 수 있습니다.") : kind === "auth" ? t("주소와 서버의 인증 설정을 확인하세요.") : null;
   return (
     <Modal
       title="Clone"
@@ -148,7 +141,7 @@ export function CloneDialog({ sessionId, base, onClose, onCloned }: { sessionId:
           <CircleAlert size={15} />
           <div>
             <b>{t("Clone하지 못했습니다.")}</b>
-            <span className="dim">{t("주소와 서버의 인증 설정을 확인하세요.")}</span>
+            {hint && <span className="dim">{hint}</span>}
             <Details text={error} />
           </div>
         </div>

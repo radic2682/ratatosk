@@ -4,7 +4,8 @@
 //   error-connect · nohosts · merge · detached · empty · binary · huge
 //   closed · push-error · branch · search · discard · loading · wide
 //   menu · about · bigdiff · connect (add &update to show the update card)
-// Add "&repos" (two connected accounts for the Clone dialog list) and "&repoerr" (their first list read fails).
+// Add "&repos" (two connected accounts for the Clone dialog list) and "&repoerr" (list reads fail until 다시 시도).
+// Add "&manyhosts" (20 ssh config hosts, for the connect screen's filter and 모두 보기).
 // Add "&dark" or "&light" to force a theme, "&photos" to show the sample profile photos.
 import { isTauri } from "./bridge";
 

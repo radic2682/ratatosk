@@ -262,13 +262,31 @@ test.describe("repo picker: clone and init", () => {
     await d.getByLabel("저장소 주소").press("Enter");
     const alert = d.getByRole("alert");
     await expect(alert).toContainText("Clone하지 못했습니다.");
-    await expect(alert).toContainText("주소와 서버의 인증 설정을 확인하세요.");
+    // Not a credentials problem: no credentials hint.
+    await expect(alert).not.toContainText("인증 설정");
     await alert.getByRole("button", { name: "자세히" }).click();
     await expect(alert).toContainText("already exists and is not an empty directory");
     await expect(d.getByLabel("저장소 주소")).toBeEnabled();
     await d.getByLabel("폴더 이름").fill("ratatosk-2");
     await d.getByRole("button", { name: "Clone", exact: true }).click();
     await waitRepo(page);
+  });
+
+  test("clone errors: a checkout failure and a credentials failure each get their own hint", async ({ page }) => {
+    await open(page, "picker");
+    await picker(page).getByRole("button", { name: "Clone", exact: true }).click();
+    const d = dialog(page);
+    await d.getByLabel("저장소 주소").fill("git@git.example.com:team/checkout-fail.git");
+    await d.getByLabel("저장소 주소").press("Enter");
+    const alert = d.getByRole("alert");
+    await expect(alert).toContainText("받아 왔지만 파일을 꺼내지 못했습니다. 이 컴퓨터에서 쓸 수 없는 파일 이름이 있을 수 있습니다.");
+    await expect(alert).not.toContainText("인증 설정");
+    await alert.getByRole("button", { name: "자세히" }).click();
+    await expect(alert).toContainText("invalid path");
+    await d.getByLabel("저장소 주소").fill("git@git.example.com:team/auth-fail.git");
+    await d.getByLabel("저장소 주소").press("Enter");
+    await expect(alert).toContainText("주소와 서버의 인증 설정을 확인하세요.");
+    await expect(alert).not.toContainText("파일을 꺼내지");
   });
 
   test("취소 closes the dialog; 중단 stops a running clone and keeps the dialog", async ({ page }) => {

@@ -94,7 +94,7 @@ const ISSUES: Issue[] = [
 ];
 
 // `#demo=picker&repos` connects two accounts (a GitHub-style and a Forgejo-style one) for the Clone
-// dialog's repository list; `&repoerr` makes the first list read of each account fail.
+// dialog's repository list; `&repoerr` makes every list read without `refresh` fail (retry works).
 const hashHas = (re: RegExp) => typeof location !== "undefined" && re.test(location.hash);
 const withRepos = hashHas(/[#&]repos(?![a-z-])/);
 const repoErrOnce = hashHas(/[#&]repoerr(?![a-z-])/);
@@ -152,7 +152,6 @@ export function createMockForge(): ForgeApi {
   const accountFor = (url: string) => accounts.find((a) => host(a.baseUrl) === host(url) || a.hosts.includes(host(url)));
   const need = (url: string) => accountFor(url) ?? fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
   const summary = (p: PrDetail): PrSummary => ({ ...p });
-  const failedAt = new Map<string, number>();
 
   return {
     async accounts() {
@@ -219,13 +218,11 @@ export function createMockForge(): ForgeApi {
       await wait(60);
       return mockAvatarUrl(q.email);
     },
-    async listRepos(accountId) {
+    async listRepos(accountId, refresh) {
       await wait(300);
       if (!accounts.some((a) => a.id === accountId)) fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
-      // The first read fails; a duplicate read right behind it (a dev double render) fails too.
-      const first = failedAt.get(accountId);
-      if (repoErrOnce && (first === undefined || performance.now() - first < 100)) {
-        failedAt.set(accountId, first ?? performance.now());
+      // Plain reads fail (the Clone dialog and the connect screen both read); 다시 시도 and the refresh button read with `refresh` and work.
+      if (repoErrOnce && !refresh) {
         fail({ code: "network", message: "서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.", detail: "error sending request for url (https://forge.example.org/api/v1/user/repos)" });
       }
       return (REPOS[accountId] ?? []).map((r) => ({ ...r }));

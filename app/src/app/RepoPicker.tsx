@@ -11,6 +11,7 @@ import { lazy, Suspense } from "react";
 import { OfflineBanner } from "../repo/bits";
 import { Button, Details, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
+import type { ForgeRepo } from "../forge/api";
 import type { Tab } from "./tabs";
 
 const CloneDialog = lazy(() => import("./CloneDialog").then((m) => ({ default: m.CloneDialog })));
@@ -18,19 +19,29 @@ const CloneDialog = lazy(() => import("./CloneDialog").then((m) => ({ default: m
 export function RepoPicker({
   tab,
   initialPath,
+  initialClone,
+  onCloneShown,
   onOpened,
   onLeave,
   onReconnect,
 }: {
   tab: Tab;
   initialPath?: string;
+  /** A repository chosen on the connect screen: the Clone dialog opens with it. */
+  initialClone?: ForgeRepo;
+  onCloneShown?: () => void;
   onOpened: (info: RepoInfo, path: string) => void;
   onLeave: () => void;
   onReconnect: () => void;
 }) {
   // L13: a dead session gets a banner with 다시 연결 instead of generic errors.
   const offline = tab.conn !== "ready";
-  const [dialog, setDialog] = useState<"clone" | "init" | null>(null);
+  const [dialog, setDialog] = useState<"clone" | "init" | null>(initialClone ? "clone" : null);
+  const [cloneRepo, setCloneRepo] = useState(initialClone);
+  // The tab's hand-off is used up once the dialog has it, so a later visit starts empty.
+  useEffect(() => {
+    if (initialClone) onCloneShown?.();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [found, setFound] = useState<{ root: string; paths: string[] | null; error?: string } | null>(null);
   const sid = tab.sessionId!;
   const [home, setHome] = useState<{ home: string; suggestions: string[] } | null>(null);
@@ -357,9 +368,14 @@ export function RepoPicker({
         <CloneDialog
           sessionId={sid}
           base={path}
-          onClose={() => setDialog(null)}
+          initialRepo={cloneRepo}
+          onClose={() => {
+            setDialog(null);
+            setCloneRepo(undefined);
+          }}
           onCloned={(dir) => {
             setDialog(null);
+            setCloneRepo(undefined);
             void list(path);
             void open(dir);
           }}

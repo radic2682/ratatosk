@@ -1,4 +1,5 @@
 import type { HelloMsg, RepoInfo } from "../protocol";
+import type { ForgeRepo } from "../forge/api";
 import { isDemoTarget, isLocalTarget, type ConnectionState, type HostEntry } from "../bridge";
 import { t } from "../i18n";
 
@@ -21,6 +22,8 @@ export interface Tab {
   error?: string;
   /** Repo to open right after connecting (recent list / reconnect). */
   pendingRepo?: string;
+  /** Repository picked on the connect screen: the repo picker opens its Clone dialog with it once connected. */
+  pendingClone?: ForgeRepo;
   info?: RepoInfo;
   pickerPath?: string;
   /** The built-in example repo (no server, labelled 예제). */

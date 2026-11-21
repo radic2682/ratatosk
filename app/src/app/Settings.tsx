@@ -252,7 +252,7 @@ export function SettingsDialog({
   }
 
   return (
-    <Modal title={t("설정")} onClose={onClose} width={680}>
+    <Modal title={t("설정")} onClose={onClose} width={680} persistent>
       <div className="settings">
         <div className="set-nav" role="tablist" aria-orientation="vertical" aria-label={t("설정")} ref={navRef} onKeyDown={onNavKey}>
           {sections.map((s) => (

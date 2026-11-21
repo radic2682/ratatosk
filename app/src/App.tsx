@@ -7,6 +7,7 @@ import { TourHost } from "./app/Tour";
 import { modeFor, usePrefs } from "./core/prefs";
 import { loadSession, saveSession, sessionOf, type SavedSession } from "./core/session";
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
+import type { ForgeRepo } from "./forge/api";
 import { ConnectScreen } from "./app/ConnectScreen";
 import { PromptDialog } from "./app/PromptDialog";
 import { RepoOpening } from "./app/RepoOpening";
@@ -127,12 +128,12 @@ export default function App() {
   const inflight = useRef(new Map<string, string>());
 
   const connect = useCallback(
-    async (tabId: string, target: string, repoPath?: string) => {
+    async (tabId: string, target: string, repoPath?: string, cloneRepo?: ForgeRepo) => {
       const n = (attempt.current.get(tabId) ?? 0) + 1;
       attempt.current.set(tabId, n);
       const live = () => attempt.current.get(tabId) === n && tabsRef.current.some((t) => t.id === tabId);
       pendingConnects.current.push(tabId);
-      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath });
+      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath, pendingClone: cloneRepo });
       try {
         const res = await bridge.connect(target, isDemoTarget(target) ? undefined : modeFor(target));
         if (!live()) {
@@ -182,7 +183,7 @@ export default function App() {
       inflight.current.delete(tabId);
       void bridge.disconnect(sid).catch(() => {});
     }
-    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined }));
+    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined, pendingClone: undefined }));
   };
 
   const addTab = useCallback((from?: string) => {
@@ -437,6 +438,8 @@ export default function App() {
                     key={t.sessionId}
                     tab={t}
                     initialPath={t.pickerPath}
+                    initialClone={t.pendingClone}
+                    onCloneShown={() => patch(t.id, { pendingClone: undefined })}
                     onOpened={(info: RepoInfo, path: string) => {
                       rememberRepo(t.target!, path, info.name, info.headBranch ?? null);
                       patch(t.id, { phase: "repo", info, error: undefined });
@@ -451,7 +454,7 @@ export default function App() {
                     tab={t}
                     hosts={hosts}
                     hostsError={hostsError}
-                    onConnect={(target, repo) => connect(t.id, target, repo)}
+                    onConnect={(target, repo, clone) => connect(t.id, target, repo, clone)}
                     onCancel={() => cancelConnect(t.id)}
                     onRetryHosts={() => loadHosts()}
                     onDemo={openDemoTab}

@@ -66,6 +66,7 @@ export function Modal({
   footer,
   width = 420,
   icon,
+  persistent,
 }: {
   title: ReactNode;
   onClose: () => void;
@@ -73,6 +74,8 @@ export function Modal({
   footer?: ReactNode;
   width?: number;
   icon?: ReactNode;
+  /** A click on the scrim does not close it (Esc and the X button still do). */
+  persistent?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -115,7 +118,7 @@ export function Modal({
   }, []);
 
   return createPortal(
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="scrim" onMouseDown={(e) => !persistent && e.target === e.currentTarget && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1} style={{ width }}>
         <div className="dialog-head">
           {icon}

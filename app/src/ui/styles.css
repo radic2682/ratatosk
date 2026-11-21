@@ -2467,7 +2467,8 @@ code,
 .host-addr .addr-place {
   font-family: var(--font-ui);
 }
-.host:hover:not(:disabled) {
+.host:hover:not(:disabled),
+.host.act:not(:disabled) {
   background: var(--row-hover);
 }
 .host:disabled {
@@ -4186,6 +4187,32 @@ code,
 }
 .clone-connect {
   margin-top: 6px;
+}
+/* the same list on the connect screen: a heading row, about five rows, scrolls inside */
+.clone-repos.compact .clone-repos-head h3 {
+  margin-bottom: 0;
+}
+.clone-repos.compact .clone-repos-list {
+  height: 170px;
+}
+/* where to clone: this computer and the servers */
+.clone-place-repo {
+  margin: 0 0 12px;
+  color: var(--text-strong);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clone-places {
+  max-height: 340px;
+  overflow-y: auto;
+}
+.clone-places h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin: 14px 0 6px;
 }
 
 @media (prefers-reduced-motion: reduce) {

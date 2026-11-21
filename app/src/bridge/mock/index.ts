@@ -21,13 +21,22 @@ import { MockRepo, type RepoKind } from "./repo";
 
 type Listener<T> = (p: T) => void;
 
-const HOSTS: HostEntry[] = [
+const BASE_HOSTS: HostEntry[] = [
   { alias: "dev-server", hostname: "dev.example.com", user: "dev", port: null, proxyJump: null },
   { alias: "gpu-box", hostname: "gpu.example.com", user: "dev", port: 2222, proxyJump: null },
   { alias: "build-01", hostname: "10.0.12.7", user: "ci", port: null, proxyJump: "bastion" },
   { alias: "legacy-nas", hostname: "nas.example.com", user: "admin", port: null, proxyJump: null },
   { alias: "offline-box", hostname: "offline.example.com", user: "dev", port: null, proxyJump: null },
 ];
+
+// `&manyhosts` adds 15 more (web-, db-, cache-, worker- groups) for the long-list behaviour of the connect screen.
+const many = (prefix: string, n: number, user: string): HostEntry[] =>
+  Array.from({ length: n }, (_, i) => {
+    const id = `${prefix}-${String(i + 1).padStart(2, "0")}`;
+    return { alias: id, hostname: `${id}.example.test`, user, port: null, proxyJump: null };
+  });
+const HOSTS: HostEntry[] =
+  typeof location !== "undefined" && location.hash.includes("manyhosts") ? [...BASE_HOSTS, ...many("web", 5, "deploy"), ...many("db", 4, "dba"), ...many("cache", 3, "ops"), ...many("worker", 3, "ops")] : BASE_HOSTS;
 
 const REPO_KINDS: Record<string, RepoKind> = {
   "projects/ratatosk": "big",
@@ -411,6 +420,9 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return { type: "repos", paths };
       }
       case "clone": {
+        // Made-up failures for the Clone dialog's hints: an address containing these words.
+        if (req.url.includes("checkout-fail")) throw err("gitFailed", "Cloning into x...\nerror: invalid path nul\nfatal: unable to checkout working tree\nwarning: Clone succeeded, but checkout failed.");
+        if (req.url.includes("auth-fail")) throw err("gitFailed", "git@git.example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.");
         if (s.local) {
           await stream(s, cid, ["Cloning into '" + req.dir.slice(req.dir.lastIndexOf("\\") + 1) + "'...", "Receiving objects: 100% (1532/1532), 412.08 KiB | 2.10 MiB/s, done."]);
           const dir = s.local.add(req.dir, "medium");

@@ -508,8 +508,32 @@ relative update time, archived last. Up/Down and Enter work from the search box.
 address with its ssh address, or https when the ssh/https switch beside the address label says so
 (`ratatosk.cloneProto` in local storage); the folder name follows the address as before. Without an
 account the dialog shows one hint line with a button to 설정 → 계정. The list works for clones onto
-a server and onto this computer. Mock: `#demo=picker&repos` (two accounts), `&repoerr` (first read
-of each account fails). Pure filter/sort helpers: `app/src/core/cloneRepos.ts`.
+a server and onto this computer. Mock: `#demo=picker&repos` (two accounts), `&repoerr` (list reads fail until 다시 시도).
+Pure filter/sort helpers: `app/src/core/cloneRepos.ts`.
+
+Clone errors: `app/src/core/cloneError.ts` sorts git's output. "Clone succeeded, but checkout failed"
+(or `error: invalid path`, e.g. a file named `nul` on Windows) says the repository arrived but its
+files could not be written; "Permission denied", "Authentication failed" and "could not read
+Username" keep the credentials hint; anything else shows only "Clone하지 못했습니다." and 자세히.
+
+### Connect screen: 내 저장소, server filter, dismissal
+
+- With at least one account connected, the new-connection tab shows the same list (`CloneRepoList`
+  with `compact`: account switcher, search, refresh, about five rows, scrolls inside) below
+  "ssh 설정의 서버" and above the example row. Without an account nothing is added. Picking a row
+  opens "어디에 Clone할까요?": 이 컴퓨터, each ssh config server, then servers used before that the
+  config does not list. Choosing one connects like the host rows do and hands the repository over
+  as `Tab.pendingClone`; the repo picker opens at that place's default folder with the Clone dialog
+  filled in (`CloneDialog initialRepo`, address by the saved ssh/https switch) and clears the value,
+  so the next Clone starts empty. 취소 connects nothing; cancelling the connection drops it.
+- The address box filters "ssh 설정의 서버" while typing (alias, host name, user; every word,
+  case-insensitive; `app/src/core/hostFilter.ts`); the count shows `matches / total`, and no match
+  says "일치하는 서버가 없습니다". Up/Down move a highlight over the listed rows; Enter connects the
+  highlighted row, else the typed address, else the only matching host when the text is not a valid
+  address. Not filtering, at most six hosts show with a "모두 보기 (N)" / "접기" row; the choice is
+  kept in local storage (`ratatosk.hostsExpanded`). Mock: `&manyhosts` adds 15 made-up hosts.
+- `Modal` takes `persistent`: a click on the scrim does not close it. Only the settings dialog uses
+  it; Esc and the X button still close it, and every other dialog closes on a scrim click as before.
 
 ### Profile photos (설정 → 그래프 → 프로필 사진)
 

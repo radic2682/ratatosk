@@ -1,5 +1,5 @@
 // Clone dialog: pick a repository from the connected accounts. `#demo=picker&repos` connects a
-// GitHub-style and a Forgejo-style mock account; `&repoerr` fails the first list read of each.
+// GitHub-style and a Forgejo-style mock account; `&repoerr` fails list reads until 다시 시도.
 import type { Page } from "@playwright/test";
 import { dialog, expect, open, test } from "./fixtures";
 
@@ -129,6 +129,64 @@ test.describe("clone: my repositories", () => {
     await expect(rows(page)).toHaveCount(7);
     await d.getByRole("button", { name: "새로 고침" }).click();
     await expect(rows(page)).toHaveCount(7);
+  });
+});
+
+test.describe("connect screen: my repositories", () => {
+  const section = (page: Page) => page.getByRole("region", { name: "내 저장소" });
+
+  test("lists the repositories below the ssh servers in about five rows", async ({ page }) => {
+    await open(page, null, { flags: ["repos"] });
+    const s = section(page);
+    await expect(s.getByRole("option")).toHaveCount(7);
+    await expect(s.getByRole("radio", { name: /dev@github.com/ })).toHaveAttribute("aria-checked", "true");
+    const h = await s.locator(".clone-repos-list").evaluate((el) => el.getBoundingClientRect().height);
+    expect(h).toBeLessThan(200);
+    const hosts = (await page.locator("section[data-tour=hosts]").boundingBox())!;
+    const box = (await s.boundingBox())!;
+    expect(box.y).toBeGreaterThan(hosts.y + hosts.height - 1);
+    expect((await page.locator(".demo-row").boundingBox())!.y).toBeGreaterThan(box.y);
+    await s.getByRole("combobox", { name: "저장소 검색" }).fill("gateway");
+    await expect(s.getByRole("option")).toHaveCount(1);
+  });
+
+  test("no account shows nothing new", async ({ page }) => {
+    await open(page, null);
+    await expect(section(page)).toHaveCount(0);
+  });
+
+  test("pick a repository, choose 이 컴퓨터: the picker opens with Clone filled in", async ({ page }) => {
+    await open(page, null, { flags: ["repos"] });
+    await section(page).getByRole("option").filter({ hasText: "dev/dotfiles" }).click();
+    const d = dialog(page);
+    await expect(d).toContainText("어디에 Clone할까요?");
+    await expect(d).toContainText("dev/dotfiles");
+    await expect(d.getByRole("button", { name: /dev-server/ })).toBeVisible();
+    await d.getByRole("button", { name: /이 컴퓨터/ }).click();
+    await expect(picker(page)).toBeVisible();
+    const clone = dialog(page);
+    await expect(clone.getByLabel("저장소 주소")).toHaveValue("git@github.com:dev/dotfiles.git");
+    await expect(clone.getByLabel("폴더 이름")).toHaveValue("dotfiles");
+    // Used up: after closing it, Clone starts empty again.
+    await clone.getByRole("button", { name: "취소" }).click();
+    await picker(page).getByRole("button", { name: "Clone", exact: true }).click();
+    await expect(dialog(page).getByLabel("저장소 주소")).toHaveValue("");
+  });
+
+  test("a server works too, and https follows the saved preference", async ({ page }) => {
+    await open(page, null, { flags: ["repos"], storage: { "ratatosk.cloneProto": '"https"' } });
+    await section(page).getByRole("option").filter({ hasText: "dev/notes" }).click();
+    await dialog(page).getByRole("button", { name: /dev-server/ }).click();
+    await expect(picker(page)).toBeVisible();
+    await expect(dialog(page).getByLabel("저장소 주소")).toHaveValue("https://github.com/dev/notes.git");
+  });
+
+  test("취소 in the place chooser connects nothing", async ({ page }) => {
+    await open(page, null, { flags: ["repos"] });
+    await section(page).getByRole("option").first().click();
+    await dialog(page).getByRole("button", { name: "취소" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(picker(page)).toHaveCount(0);
   });
 });
 

@@ -1,18 +1,33 @@
-// "내 저장소" in the Clone dialog: the repositories of the connected forge accounts, to pick one.
+// "내 저장소": the repositories of the connected forge accounts, to pick one. Used in the Clone dialog
+// and on the connect screen (`compact`).
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { BookMarked, RefreshCw, Search } from "lucide-react";
 import { t } from "../i18n";
 import { agoTime } from "../core/time";
 import { moveActive, repoForUrl, visibleRepos } from "../core/cloneRepos";
-import { forge, toForgeError, type Account, type ForgeError, type ForgeRepo } from "../forge/api";
+import { forge, onAccountsChanged, toForgeError, type Account, type ForgeError, type ForgeRepo } from "../forge/api";
 import { accountLabel, errorLine, KIND_LABEL } from "../forge/util";
 import { Button, Details, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
 
+/** Connected forge accounts (a local file, no network), read again when one is added or removed. null until read. */
+export function useConnectedAccounts(): Account[] | null {
+  const [accounts, setAccounts] = useState<Account[] | null>(null);
+  useEffect(() => {
+    const read = () =>
+      void forge
+        .accounts()
+        .then(setAccounts)
+        .catch(() => setAccounts([]));
+    read();
+    return onAccountsChanged(read);
+  }, []);
+  return accounts;
+}
 
 type Load = { state: "loading" } | { state: "ready"; repos: ForgeRepo[] } | { state: "error"; error: ForgeError };
 
-export function CloneRepoList({ accounts, url, disabled, onPick }: { accounts: Account[]; url: string; disabled: boolean; onPick: (repo: ForgeRepo) => void }) {
+export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }: { accounts: Account[]; /** The address filled in so far: its repository is marked. */ url?: string; disabled: boolean; /** The connect screen's smaller list. */ compact?: boolean; onPick: (repo: ForgeRepo) => void }) {
   const [accountId, setAccountId] = useState(accounts[0].id);
   const [loads, setLoads] = useState<Record<string, Load>>({});
   const [query, setQuery] = useState("");
@@ -41,7 +56,12 @@ export function CloneRepoList({ accounts, url, disabled, onPick }: { accounts: A
   const selected = repoForUrl(repos, url);
 
   useEffect(() => setActive(shown.length ? 0 : -1), [shown]);
+  // Only keyboard moves scroll the row into view: scrolling on hover would move another row
+  // under the pointer and keep the list sliding.
+  const byKey = useRef(false);
   useEffect(() => {
+    if (!byKey.current) return;
+    byKey.current = false;
     if (active >= 0) listRef.current?.querySelector<HTMLElement>(`[data-i="${active}"]`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
 
@@ -49,6 +69,7 @@ export function CloneRepoList({ accounts, url, disabled, onPick }: { accounts: A
     if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      byKey.current = true;
       setActive((i) => moveActive(i, e.key === "ArrowDown" ? 1 : -1, shown.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
@@ -62,9 +83,9 @@ export function CloneRepoList({ accounts, url, disabled, onPick }: { accounts: A
   };
 
   return (
-    <section className="form-field clone-repos" aria-label={t("내 저장소")}>
+    <section className={cx("clone-repos", compact ? "compact" : "form-field")} aria-label={t("내 저장소")}>
       <div className="clone-repos-head">
-        <span className="field-label">{t("내 저장소")}</span>
+        {compact ? <h3>{t("내 저장소")}</h3> : <span className="field-label">{t("내 저장소")}</span>}
         {accounts.length > 1 && (
           <div className="seg clone-accts" role="radiogroup" aria-label={t("계정")}>
             {accounts.map((a) => {

@@ -1,24 +1,31 @@
-import { useMemo, useState } from "react";
-import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, FileCode2, FolderGit2, GitBranch, History, Lock, Monitor, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, Download, FileCode2, FolderGit2, GitBranch, History, Lock, Monitor, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
 import type { SavedSession } from "../core/session";
 import { repoName } from "../core/session";
 import { isLocalTarget, LOCAL_TARGET, type HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
-import { forgetRepo, homeRepos, setPinned } from "../core/storage";
+import { forgetRepo, homeRepos, readJson, setPinned, writeJson } from "../core/storage";
+import { filterHosts, HOSTS_EXPANDED_KEY, HOSTS_SHOWN } from "../core/hostFilter";
+import { moveActive } from "../core/cloneRepos";
+import type { ForgeRepo } from "../forge/api";
 import { isSshTarget, splitDetails } from "../core/text";
 import { agoTime } from "../core/time";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
-import { Button, Details, IconButton, Spinner } from "../ui/primitives";
+import { Button, Details, IconButton, Modal, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
 import { useMenu } from "../ui/Menu";
 import { setHostMode, usePrefs } from "../core/prefs";
 import type { ConnectMode } from "../bridge";
 import { modeLabel, modeTip } from "./settingsText";
+import { CloneRepoList, useConnectedAccounts } from "./CloneRepoList";
 import { hostAddress, hostLabel, type Tab } from "./tabs";
 
 /** Recent repositories shown before 더 보기 (pinned ones always show). */
 const RECENT_SHOWN = 6;
+
+/** A `git` login is a git hosting endpoint (GitHub, Forgejo...): it runs no shell, so nothing can be cloned there. */
+const gitOnly = (user: string | null | undefined) => user === "git";
 
 export function ConnectScreen({
   tab,
@@ -35,7 +42,8 @@ export function ConnectScreen({
   tab: Tab;
   hosts: HostEntry[] | null;
   hostsError: string | null;
-  onConnect: (target: string, repoPath?: string) => void;
+  /** `cloneRepo`: connect, then open the repo picker with the Clone dialog filled in for it. */
+  onConnect: (target: string, repoPath?: string, cloneRepo?: ForgeRepo) => void;
   onCancel: () => void;
   onRetryHosts: () => void;
   /** Opens the built-in example repo (no server). */
@@ -56,6 +64,51 @@ export function ConnectScreen({
   const collapsed = Math.max(RECENT_SHOWN, recents.filter((r) => r.pinned).length);
   const shown = recentAll ? recents : recents.slice(0, collapsed);
   const freeValid = isSshTarget(free);
+  const accounts = useConnectedAccounts();
+  const [cloneRepo, setCloneRepo] = useState<ForgeRepo | null>(null);
+  // The address box doubles as a filter of the ssh host list; Up/Down then walk the rows.
+  const [hostsAll, setHostsAll] = useState(() => readJson<unknown>(HOSTS_EXPANDED_KEY, false) === true);
+  const [activeHost, setActiveHost] = useState(-1);
+  const hostsRef = useRef<HTMLDivElement>(null);
+  const query = free.trim();
+  const filtering = query !== "";
+  const matches = useMemo(() => (hosts ? filterHosts(hosts, query) : []), [hosts, query]);
+  const listed = filtering || hostsAll ? matches : matches.slice(0, HOSTS_SHOWN);
+  useEffect(() => {
+    if (activeHost >= 0) hostsRef.current?.querySelector<HTMLElement>(`[data-i="${activeHost}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [activeHost]);
+  const toggleHosts = () => {
+    setHostsAll(!hostsAll);
+    writeJson(HOSTS_EXPANDED_KEY, !hostsAll);
+  };
+  // Enter: the highlighted row, else what was typed, else the only host that matches.
+  const submitFree = () => {
+    if (busy) return;
+    const row = listed[activeHost];
+    if (filtering && row) onConnect(row.alias);
+    else if (freeValid) onConnect(query);
+    else if (filtering && matches.length === 1) onConnect(matches[0].alias);
+  };
+  const onFreeKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && filtering && listed.length) {
+      e.preventDefault();
+      setActiveHost((i) => moveActive(i, e.key === "ArrowDown" ? 1 : -1, listed.length));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      submitFree();
+    }
+  };
+  // Servers used before that ~/.ssh/config does not list, for the place chooser.
+  const otherServers = useMemo(() => {
+    const known = new Set((hosts ?? []).map((h) => h.alias));
+    return [...new Set(recents.map((r) => r.target))].filter((x) => !isLocalTarget(x) && !known.has(x) && !gitOnly(x.split("@")[0]));
+  }, [hosts, recents]);
+  const cloneTo = (target: string) => {
+    const repo = cloneRepo;
+    setCloneRepo(null);
+    if (repo) onConnect(target, undefined, repo);
+  };
   const errParts = tab.error ? splitDetails(tab.error) : null;
 
   const status = (target: string) => {
@@ -100,14 +153,18 @@ export function ConnectScreen({
           className="free"
           onSubmit={(e) => {
             e.preventDefault();
-            if (freeValid && !busy) onConnect(free.trim());
+            submitFree();
           }}
         >
           <input
             className="input"
             placeholder="user@host:port"
             value={free}
-            onChange={(e) => setFree(e.target.value)}
+            onChange={(e) => {
+              setFree(e.target.value);
+              setActiveHost(-1);
+            }}
+            onKeyDown={onFreeKey}
             spellCheck={false}
             autoCapitalize="off"
             aria-label={t("ssh 주소")}
@@ -250,7 +307,7 @@ export function ConnectScreen({
           </div>
           <h3>
             {t("ssh 설정의 서버")}
-            {hosts && hosts.length > 0 && <span className="count">{hosts.length}</span>}
+            {hosts && hosts.length > 0 && <span className="count">{filtering ? `${matches.length} / ${hosts.length}` : hosts.length}</span>}
           </h3>
           {hostsError ? (
             <div className="empty-box">
@@ -279,13 +336,17 @@ export function ConnectScreen({
               <p className="dim">{t("이 목록은 ~/.ssh/config의 Host 항목으로 채웁니다. 지금은 위 칸에 주소를 입력해 바로 연결할 수 있습니다.")}</p>
               <pre className="cfg selectable">{"Host dev-server\n  HostName dev.example.com\n  User dev"}</pre>
             </div>
+          ) : filtering && matches.length === 0 ? (
+            <div className="empty-box">
+              <p>{t("일치하는 서버가 없습니다")}</p>
+            </div>
           ) : (
-            <div className="host-list">
-              {hosts.map((h) => {
+            <div className="host-list" ref={hostsRef}>
+              {listed.map((h, i) => {
                 const mode = prefs.hostModes[h.alias];
                 return (
                   <div key={h.alias} className="host-row">
-                    <button type="button" className={cx("host", tab.target === h.alias && !tab.pendingRepo && busy && "busy")} disabled={busy} onClick={() => onConnect(h.alias)}>
+                    <button type="button" data-i={i} className={cx("host", i === activeHost && "act", tab.target === h.alias && !tab.pendingRepo && busy && "busy")} disabled={busy} onClick={() => onConnect(h.alias)}>
                       <Server size={16} className="host-ic" />
                       <span className="host-name">{h.alias}</span>
                       <span className="host-addr">{hostAddress(h)}</span>
@@ -317,6 +378,12 @@ export function ConnectScreen({
                   </div>
                 );
               })}
+              {!filtering && hosts.length > HOSTS_SHOWN && (
+                <button type="button" className="recent-more" aria-expanded={hostsAll} onClick={toggleHosts}>
+                  {hostsAll ? t("접기") : t("모두 보기 ({n})", { n: hosts.length })}
+                  {hostsAll ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              )}
             </div>
           )}
           <p className="connect-note">
@@ -324,6 +391,8 @@ export function ConnectScreen({
             {t("서버에는 작은 실행 파일 하나만 올리고, 포트는 열지 않습니다.")}
           </p>
         </section>
+
+        {accounts && accounts.length > 0 && <CloneRepoList key={accounts.map((a) => a.id).join()} accounts={accounts} compact disabled={busy} onPick={setCloneRepo} />}
 
         <button type="button" className="demo-row" onClick={onDemo} disabled={busy}>
           <BookOpen size={16} className="host-ic accent-ic" />
@@ -333,8 +402,52 @@ export function ConnectScreen({
           </span>
           <ArrowRight size={14} className="host-go" />
         </button>
-
       </div>
+      {cloneRepo && (
+        <Modal
+          title={t("어디에 Clone할까요?")}
+          icon={<Download size={18} className="accent-ic" />}
+          width={440}
+          onClose={() => setCloneRepo(null)}
+          footer={<Button onClick={() => setCloneRepo(null)}>{t("취소")}</Button>}
+        >
+          <p className="clone-place-repo mono">{cloneRepo.fullName}</p>
+          <div className="clone-places">
+            <div className="host-list">
+              <button type="button" className="host local" data-autofocus onClick={() => cloneTo(LOCAL_TARGET)}>
+                <Monitor size={16} className="host-ic accent-ic" />
+                <span className="host-name">{t("이 컴퓨터")}</span>
+                <span className="flex1" />
+                <ArrowRight size={14} className="host-go" />
+              </button>
+              {(hosts ?? []).filter((h) => !gitOnly(h.user)).map((h) => (
+                <button key={h.alias} type="button" className="host" onClick={() => cloneTo(h.alias)}>
+                  <Server size={16} className="host-ic" />
+                  <span className="host-name">{h.alias}</span>
+                  <span className="host-addr">{hostAddress(h)}</span>
+                  <span className="flex1" />
+                  <ArrowRight size={14} className="host-go" />
+                </button>
+              ))}
+            </div>
+            {otherServers.length > 0 && (
+              <>
+                <h3>{t("최근에 쓴 서버")}</h3>
+                <div className="host-list">
+                  {otherServers.map((x) => (
+                    <button key={x} type="button" className="host" onClick={() => cloneTo(x)}>
+                      <Server size={16} className="host-ic" />
+                      <span className="host-name">{x}</span>
+                      <span className="flex1" />
+                      <ArrowRight size={14} className="host-go" />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
       {menu.node}
     </div>
   );
