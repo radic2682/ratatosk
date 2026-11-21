@@ -477,6 +477,13 @@ pub fn diagnose(exit_code: Option<i32>, stderr: &str) -> Failure {
             "Couldn't verify the host key. Connect again and confirm the key."
         )
         .into()
+    } else if has("Permission denied (publickey)") {
+        // The server offers no password login: only a registered key gets in.
+        tr!(
+            "로그인하지 못했습니다. 이 서버는 키로만 로그인합니다. 사용자 이름을 확인하고, 이 컴퓨터의 공개 키를 서버에 등록하세요.",
+            "Couldn't log in. This server only accepts keys. Check the user name and add this computer's public key to the server."
+        )
+        .into()
     } else if has("Permission denied")
         || has("Too many authentication failures")
         || has("no more authentication methods")
@@ -2575,7 +2582,12 @@ mod tests {
         starts(
             Some(255),
             "dev@localhost: Permission denied (publickey,password).",
-            "로그인하지 못했습니다.",
+            "로그인하지 못했습니다. 사용자 이름과 키 또는 비밀번호를",
+        );
+        starts(
+            Some(255),
+            "dev@nas: Permission denied (publickey).",
+            "로그인하지 못했습니다. 이 서버는 키로만 로그인합니다.",
         );
         starts(
             Some(255),
