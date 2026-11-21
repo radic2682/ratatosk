@@ -644,6 +644,7 @@ pub fn configure<R: Runtime>(
             // Launchpad (forge aggregate), AI commit messages, workspace files.
             forge::forge_launchpad,
             forge::forge_avatar,
+            forge::forge_list_repos,
             ai::ai_settings,
             ai::ai_save,
             ai::ai_set_key,

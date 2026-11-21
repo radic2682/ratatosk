@@ -4059,6 +4059,135 @@ code,
   white-space: nowrap;
 }
 
+/* clone dialog: pick from the connected accounts */
+.clone-repos-head,
+.clone-url-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+.clone-repos-head .field-label,
+.clone-url-head .field-label {
+  margin-bottom: 0;
+}
+.clone-accts {
+  min-width: 0;
+}
+.clone-acct-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 190px;
+}
+.clone-accts .seg-b {
+  min-width: 0;
+}
+.clone-proto .seg-b {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-family: var(--mono);
+}
+.clone-repos-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.clone-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.clone-search > svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.clone-search .input {
+  padding-left: 29px;
+}
+.clone-repos-list {
+  /* Fixed, so switching accounts or searching doesn't resize the dialog. */
+  height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+.clone-repo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--text-strong);
+  cursor: pointer;
+  min-width: 0;
+}
+.clone-repo > svg {
+  color: var(--accent);
+  flex: none;
+}
+.clone-repo.act {
+  background: var(--row-hover);
+}
+.clone-repo.sel {
+  background: var(--selection);
+}
+.clone-repo[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+.clone-repo.archived .clone-repo-name,
+.clone-repo.archived > svg {
+  color: var(--text-muted);
+}
+.clone-repo-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.clone-repo-when {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+}
+.clone-repos-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 100%;
+  padding: 12px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.clone-repos-note .details {
+  align-items: center;
+  text-align: left;
+  max-width: 100%;
+}
+.clone-connect {
+  margin-top: 6px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .f.flash2,
   .ctx-menu,

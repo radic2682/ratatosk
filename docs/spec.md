@@ -461,6 +461,7 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 | `forge_pr_detail` | `{ remoteUrl, number }` | `PrDetail`: summary + `body` (markdown source), `review`, `checkList`, `commentCount`, sizes, `mergeable`, `headRepo` |
 | `forge_create_pr` | `{ remoteUrl, headRemoteUrl?, head, base, title, body, draft }` | `PrSummary` (GitLab drafts: `Draft:` title; Gitea: `WIP:`; forks: `owner:branch` / `target_project_id`) |
 | `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
+| `forge_list_repos` | `{ accountId, refresh? }` | `ForgeRepo[]` = `{ fullName, description?, private, fork, archived, sshUrl, httpsUrl, updatedAt, webUrl? }`, newest first (see Repository lists) |
 | `forge_avatar` | `{ email, sha?, remoteUrls, size }` | `string \| null`: a `data:` URL, null for no photo or any failure (see Profile photos) |
 | `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, fetchRefspecs, remoteBranch, branch, fallback?: { remote, addRemote?, remoteBranch } }` |
 
@@ -480,6 +481,35 @@ basic formatting, never HTML; links open after a confirm); "PR 만들기" from t
 branch's menu and the toast after Push (title and body from the branch's last commit). The
 example repo never uses it. The browser/test mock is `app/src/bridge/mock/forge.ts`
 (`#demo=forge`, `#demo=forge-detail`, `#demo=accounts`).
+
+### Repository lists (Clone dialog)
+
+`forge_list_repos` reads one account's repositories (`app/src-tauri/src/forge/repos.rs`). It makes no
+request for an unknown account id (`noAccount`) and uses the account's own token, so it goes only
+to the account's origin (`Link` pages on another origin are not followed).
+
+- GitHub: `GET /user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100`,
+  up to 10 pages. GitLab: `GET /projects?membership=true&order_by=last_activity_at&per_page=100`, up
+  to 10 pages (without `simple=true`: that answer has no visibility, archived or fork fields, which
+  the list shows as chips). Gitea/Forgejo: `GET /user/repos?limit=50`, up to 20 pages.
+- `fullName` is `owner/name` (GitLab: the full path). `private` is the server's flag (GitLab:
+  visibility `private`; internal projects are not private); `fork` and `archived` likewise.
+  `updatedAt` is GitHub `updated_at`, GitLab `last_activity_at`, Gitea `updated_at`. Entries whose
+  path is invalid or that lack a usable ssh or https address are dropped; addresses with
+  whitespace, control characters or a leading `-` are never offered.
+- Sorted by update time (compared as instants, so `+09:00` and `Z` mix correctly), newest first.
+  Kept in memory per account for 2 minutes; `refresh: true` reads again. Failures are not cached;
+  disconnecting an account or replacing its token drops its list. A 401 is the usual `auth` error.
+
+UI: the Clone dialog (`app/src/app/CloneDialog.tsx`, `CloneRepoList.tsx`) shows "내 저장소" above the
+address field when an account is connected: an account switcher (more than one account), search over
+name and description, refresh, and a list (max 260 px) with 비공개 / 포크 / 보관됨 chips and the
+relative update time, archived last. Up/Down and Enter work from the search box. A row fills the
+address with its ssh address, or https when the ssh/https switch beside the address label says so
+(`ratatosk.cloneProto` in local storage); the folder name follows the address as before. Without an
+account the dialog shows one hint line with a button to 설정 → 계정. The list works for clones onto
+a server and onto this computer. Mock: `#demo=picker&repos` (two accounts), `&repoerr` (first read
+of each account fails). Pure filter/sort helpers: `app/src/core/cloneRepos.ts`.
 
 ### Profile photos (설정 → 그래프 → 프로필 사진)
 

@@ -1139,3 +1139,223 @@ async fn launchpad_keeps_going_when_one_account_fails() {
     // The Gitea mock has no search route: a 404 shows up on that account only.
     assert_eq!(g.error.as_ref().unwrap().code, ErrCode::NotFound);
 }
+
+// ───────────── repository lists (Clone dialog) ─────────────
+
+fn next_link(base: &str, path: &str, page: u32) -> Vec<(String, String)> {
+    vec![(
+        "Link".into(),
+        format!("<{base}{path}?page={page}>; rel=\"next\""),
+    )]
+}
+
+fn gh_repo(name: &str, updated: &str) -> serde_json::Value {
+    serde_json::json!({
+        "full_name": name, "description": "  A tool  ", "private": true, "fork": false,
+        "archived": false, "ssh_url": format!("git@example.test:{name}.git"),
+        "clone_url": format!("https://example.test/{name}.git"),
+        "updated_at": updated, "html_url": format!("https://example.test/{name}")
+    })
+}
+
+#[tokio::test]
+async fn github_repos_follow_pages_sort_and_cache() {
+    let mock = Mock::start(|base| {
+        Box::new(move |r: &Req| {
+            if r.header("authorization") != Some(&format!("Bearer {TOKEN}")[..]) {
+                return json(401, serde_json::json!({"message": "Bad credentials"}));
+            }
+            match r.path.as_str() {
+                "/api/v3/user" => json(200, serde_json::json!({"login": "alice"})),
+                "/api/v3/user/repos" if r.has("page=2") => json(
+                    200,
+                    serde_json::json!([
+                        gh_repo("dev/new", "2026-11-03T00:00:00Z"),
+                        {"full_name": "bad name/x", "ssh_url": "git@e:x.git", "clone_url": "https://e/x.git"},
+                        {"full_name": "dev/no-https", "ssh_url": "git@e:x.git", "clone_url": "ssh://e/x.git"}
+                    ]),
+                ),
+                "/api/v3/user/repos" => {
+                    assert!(r.has("per_page=100") && r.has("sort=updated"));
+                    assert!(r.has("affiliation=owner%2Ccollaborator%2Corganization_member"));
+                    Resp {
+                        status: 200,
+                        body: serde_json::json!([
+                            gh_repo("dev/old", "2026-10-01T00:00:00Z"),
+                            {"full_name": "dev/fork", "fork": true, "archived": true,
+                             "ssh_url": "git@e:dev/fork.git", "clone_url": "https://e/dev/fork.git",
+                             "updated_at": "2026-11-02T00:00:00Z"}
+                        ])
+                        .to_string(),
+                        headers: next_link(&base, "/api/v3/user/repos", 2),
+                    }
+                }
+                _ => json(404, serde_json::json!({})),
+            }
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Github, &mock.base).await;
+    let list = core.list_repos(&acct.id, false).await.unwrap();
+    let names: Vec<_> = list.iter().map(|r| r.full_name.as_str()).collect();
+    assert_eq!(names, ["dev/new", "dev/fork", "dev/old"]);
+    assert_eq!(list[2].description.as_deref(), Some("A tool"));
+    assert!(list[2].private && !list[2].fork);
+    assert!(list[1].fork && list[1].archived);
+    assert_eq!(list[0].ssh_url, "git@example.test:dev/new.git");
+    assert_eq!(list[0].https_url, "https://example.test/dev/new.git");
+    assert_eq!(mock.count("/api/v3/user/repos"), 2);
+    // Within the cache window nothing is asked again; refresh asks again.
+    core.list_repos(&acct.id, false).await.unwrap();
+    assert_eq!(mock.count("/api/v3/user/repos"), 2);
+    core.list_repos(&acct.id, true).await.unwrap();
+    assert_eq!(mock.count("/api/v3/user/repos"), 4);
+}
+
+#[tokio::test]
+async fn github_repo_pages_are_capped_at_ten() {
+    let mock = Mock::start(|base| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v3/user" => json(200, serde_json::json!({"login": "x"})),
+            "/api/v3/user/repos" => Resp {
+                status: 200,
+                body: "[]".into(),
+                headers: next_link(&base, "/api/v3/user/repos", 9),
+            },
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Github, &mock.base).await;
+    assert!(core.list_repos(&acct.id, false).await.unwrap().is_empty());
+    assert_eq!(mock.count("/api/v3/user/repos"), repos::GITHUB_PAGES);
+}
+
+#[tokio::test]
+async fn gitlab_repos_use_full_paths_and_the_url_root() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| {
+            if r.header("private-token") != Some(TOKEN) {
+                return json(401, serde_json::json!({"message": "401 Unauthorized"}));
+            }
+            match r.path.as_str() {
+                "/gl/api/v4/user" => json(200, serde_json::json!({"username": "erin"})),
+                "/gl/api/v4/projects" => {
+                    assert!(r.has("membership=true") && r.has("per_page=100"));
+                    assert!(r.has("order_by=last_activity_at"));
+                    json(
+                        200,
+                        serde_json::json!([
+                            {"path_with_namespace": "team/sub/app", "description": null,
+                             "visibility": "private", "archived": false,
+                             "ssh_url_to_repo": "git@example.test:team/sub/app.git",
+                             "http_url_to_repo": "https://example.test/gl/team/sub/app.git",
+                             "last_activity_at": "2026-11-02T10:00:00.500Z",
+                             "web_url": "https://example.test/gl/team/sub/app"},
+                            {"path_with_namespace": "erin/lib", "visibility": "internal",
+                             "archived": true, "forked_from_project": {"id": 3},
+                             "ssh_url_to_repo": "git@example.test:erin/lib.git",
+                             "http_url_to_repo": "https://example.test/gl/erin/lib.git",
+                             "last_activity_at": "2026-11-04T10:00:00Z"}
+                        ]),
+                    )
+                }
+                _ => json(404, serde_json::json!({})),
+            }
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitlab, &format!("{}/gl", mock.base)).await;
+    let list = core.list_repos(&acct.id, false).await.unwrap();
+    assert_eq!(list[0].full_name, "erin/lib");
+    assert!(list[0].fork && list[0].archived && !list[0].private);
+    assert_eq!(list[1].full_name, "team/sub/app");
+    assert!(list[1].private && list[1].description.is_none());
+    assert_eq!(mock.count("/gl/api/v4/projects"), 1);
+}
+
+#[tokio::test]
+async fn gitea_repos_sort_across_time_zones_and_cap_at_twenty() {
+    let mock = Mock::start(|base| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "frank"})),
+            "/api/v1/user/repos" => {
+                let n = r
+                    .query
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("page="))
+                    .and_then(|p| p.parse::<u32>().ok())
+                    .unwrap_or(1);
+                let body = if n == 1 {
+                    assert!(r.has("limit=50"));
+                    serde_json::json!([
+                        // 10:00 UTC written in +09:00: older than the 12:00 UTC one below
+                        {"full_name": "me/east", "ssh_url": "git@e:me/east.git",
+                         "clone_url": "https://e/me/east.git", "updated_at": "2026-11-01T19:00:00+09:00"},
+                        {"full_name": "me/utc", "ssh_url": "git@e:me/utc.git",
+                         "clone_url": "https://e/me/utc.git", "updated_at": "2026-11-01T12:00:00Z"}
+                    ])
+                } else {
+                    serde_json::json!([])
+                };
+                Resp {
+                    status: 200,
+                    body: body.to_string(),
+                    headers: next_link(&base, "/api/v1/user/repos", n + 1),
+                }
+            }
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let list = core.list_repos(&acct.id, false).await.unwrap();
+    assert_eq!(list[0].full_name, "me/utc");
+    assert_eq!(list[1].full_name, "me/east");
+    assert_eq!(mock.count("/api/v1/user/repos"), repos::GITEA_PAGES);
+}
+
+#[tokio::test]
+async fn repo_list_maps_401_scrubs_the_token_and_does_not_cache_failures() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "frank"})),
+            "/api/v1/user/repos" => json(
+                401,
+                serde_json::json!({"message": format!("bad token {TOKEN}")}),
+            ),
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let e = core.list_repos(&acct.id, false).await.unwrap_err();
+    assert_eq!(e.code, ErrCode::Auth);
+    assert!(!serde_json::to_string(&e).unwrap().contains(TOKEN));
+    core.list_repos(&acct.id, false).await.unwrap_err();
+    assert_eq!(mock.count("/api/v1/user/repos"), 2);
+    let e = core.list_repos("nope", false).await.unwrap_err();
+    assert_eq!(e.code, ErrCode::NoAccount);
+}
+
+#[tokio::test]
+async fn repo_list_pages_never_leave_the_origin() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "frank"})),
+            "/api/v1/user/repos" => Resp {
+                status: 200,
+                body: "[]".into(),
+                headers: vec![(
+                    "Link".into(),
+                    "<http://127.0.0.2:9/steal>; rel=\"next\"".into(),
+                )],
+            },
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    core.list_repos(&acct.id, false).await.unwrap();
+    assert_eq!(mock.count("/api/v1/user/repos"), 1);
+}

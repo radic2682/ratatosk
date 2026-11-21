@@ -77,7 +77,7 @@ When the file is already there, Ratatosk uses it and uploads nothing. See the [F
 ## Features
 
 - **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, passphrase, host key) come up as dialogs. Connecting can be cancelled.
-- **Open repositories:** browse folders on the server, find repositories under a folder, clone or create one on the server. Recent repositories are remembered per server. One tab per repository, with several servers open at once.
+- **Open repositories:** browse folders on the server, find repositories under a folder, clone or create one on the server (cloning can pick from the repositories of your connected GitHub, GitLab and Forgejo accounts). Recent repositories are remembered per server. One tab per repository, with several servers open at once.
 - **Graph:** a virtualized commit graph with rounded lanes, branch and tag chips and a row for working changes on top. Hide branches or show only some. Optional Gravatar photos in the commit dots (off by default).
 - **Changes:** stage, unstage or discard whole files, single hunks or selected lines. Syntax highlighting, word-level changes, ignore whitespace, side-by-side or inline diffs, image diffs, and a large diff view.
 - **Commit:** amend, sign-off, skip hooks, co-authors, the server's commit template, and undo the last commit.

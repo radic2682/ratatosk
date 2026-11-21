@@ -8,7 +8,8 @@
 //!
 //! Bridge commands: `forge_accounts`, `forge_add_account`, `forge_remove_account`,
 //! `forge_set_account_hosts`, `forge_detect`, `forge_list_prs`, `forge_pr_detail`,
-//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar` (see docs/spec.md).
+//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar`, `forge_list_repos`
+//! (see docs/spec.md).
 
 pub mod avatar;
 mod gitea;
@@ -17,6 +18,7 @@ mod gitlab;
 pub mod http;
 pub mod launchpad;
 pub mod remote;
+pub mod repos;
 pub mod store;
 
 use http::Api;
@@ -577,6 +579,7 @@ pub struct ForgeCore {
     accounts: Mutex<Option<Vec<Account>>>,
     secrets: Arc<dyn SecretStore>,
     avatars: avatar::AvatarCache,
+    repos: repos::RepoCache,
 }
 
 /// Input to `add_account`.
@@ -721,6 +724,7 @@ impl ForgeCore {
             accounts: Mutex::new(None),
             secrets,
             avatars: avatar::AvatarCache::new(None),
+            repos: repos::RepoCache::default(),
         }
     }
 
@@ -770,6 +774,7 @@ impl ForgeCore {
             .map(|a| a.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.secrets.set(&id, &token)?;
+        self.repos.forget(&id);
         let account = Account {
             id: id.clone(),
             kind: input.kind,
@@ -794,6 +799,7 @@ impl ForgeCore {
         accounts.retain(|a| a.id != id);
         self.secrets.delete(id)?;
         self.avatars.forget_account(id);
+        self.repos.forget(id);
         self.save(accounts)
     }
 
@@ -945,6 +951,35 @@ impl ForgeCore {
             ForgeKind::Gitlab => gitlab::list_issues(&api, &repo, state).await,
             ForgeKind::Gitea => gitea::list_issues(&api, &repo, state).await,
         }
+    }
+
+    /// The account's repositories, newest first. Kept for a couple of minutes; `refresh` asks
+    /// the server again.
+    pub async fn list_repos(
+        &self,
+        account_id: &str,
+        refresh: bool,
+    ) -> Result<Vec<repos::ForgeRepo>, ForgeError> {
+        let account = self
+            .accounts()
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(ForgeError::no_account)?;
+        if !refresh {
+            if let Some(list) = self.repos.get(&account.id) {
+                return Ok(list);
+            }
+        }
+        let token = self.secrets.get(&account.id)?.ok_or_else(|| {
+            ForgeError::new(ErrCode::Auth, "").with_message(tr!(
+                "저장된 토큰이 없습니다. 계정을 다시 연결하세요.",
+                "No saved token. Connect the account again."
+            ))
+        })?;
+        let api = Api::new(account.kind, &account.base_url, token)?;
+        let list = repos::list(&api).await?;
+        self.repos.put(&account.id, &list);
+        Ok(list)
     }
 
     /// Launchpad lists for every connected account (none connected: no request at all).
@@ -1165,6 +1200,18 @@ pub async fn forge_launchpad<R: Runtime>(
 ) -> Res<launchpad::Launchpad> {
     let core = state.core(&app);
     Ok(core.launchpad().await)
+}
+
+/// The repositories of one connected account, for the Clone dialog.
+#[tauri::command]
+pub async fn forge_list_repos<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ForgeState>,
+    account_id: String,
+    refresh: Option<bool>,
+) -> Res<Vec<repos::ForgeRepo>> {
+    let core = state.core(&app);
+    core.list_repos(&account_id, refresh.unwrap_or(false)).await
 }
 
 /// The steps to check out a PR as a local branch with the server's existing requests.

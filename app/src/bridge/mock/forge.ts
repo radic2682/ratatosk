@@ -2,7 +2,7 @@
 // (the mock repos' origin host) with sample pull requests and issues. No network.
 // Open the app at #demo=forge to start with an account connected.
 import { mockAvatarUrl } from "./avatars";
-import type { Account, CheckoutPlan, ForgeApi, ForgeError, Issue, LpItem, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
+import type { Account, CheckoutPlan, ForgeApi, ForgeError, ForgeRepo, Issue, LpItem, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
 
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const fail = (e: ForgeError): never => {
@@ -93,16 +93,66 @@ const ISSUES: Issue[] = [
   { number: 12, title: "Stash list shows the wrong order after pop", author: "sora", state: "open", labels: [], comments: 6, updatedAt: ago(3000), webUrl: "https://git.example.com/team/ratatosk/issues/12" },
 ];
 
+// `#demo=picker&repos` connects two accounts (a GitHub-style and a Forgejo-style one) for the Clone
+// dialog's repository list; `&repoerr` makes the first list read of each account fail.
+const hashHas = (re: RegExp) => typeof location !== "undefined" && re.test(location.hash);
+const withRepos = hashHas(/[#&]repos(?![a-z-])/);
+const repoErrOnce = hashHas(/[#&]repoerr(?![a-z-])/);
+
+// [name, description, flags (p private, f fork, a archived), minutes ago]
+type RepoSpec = [string, string | null, string, number];
+function makeRepos(host: string, specs: RepoSpec[]): ForgeRepo[] {
+  return specs.map(([fullName, description, flags, min]) => ({
+    fullName,
+    description,
+    private: flags.includes("p"),
+    fork: flags.includes("f"),
+    archived: flags.includes("a"),
+    sshUrl: `git@${host}:${fullName}.git`,
+    httpsUrl: `https://${host}/${fullName}.git`,
+    updatedAt: ago(min),
+    webUrl: `https://${host}/${fullName}`,
+  }));
+}
+
+const REPOS: Record<string, ForgeRepo[]> = {
+  "mock-gh": makeRepos("github.com", [
+    ["dev/notes", "Plain-text notes and snippets", "p", 12],
+    ["dev/dotfiles", "Shell and editor settings", "", 95],
+    ["dev/sandbox", null, "", 600],
+    ["dev/ratatosk-fork", "A fork used for experiments", "f", 2500],
+    ["acme-labs/api-gateway", "Routes requests to the internal services", "p", 4000],
+    ["acme-labs/web-client", "Browser client for the dashboard", "", 9000],
+    ["acme-labs/legacy-importer", "Old CSV importer, kept for reference", "a", 90000],
+  ]),
+  "mock-fj": makeRepos("forge.example.org", [
+    ["dev/homelab", "Compose files for the home server", "p", 30],
+    ["dev/blog", "Static site sources", "", 300],
+    ["club/scoreboard", "Live scores for the club nights", "", 1500],
+    ["club/newsletter", null, "p", 7000],
+    ["club/old-site", "Replaced by the new site", "a", 120000],
+    ["dev/tools-mirror", "Mirror of a small tools repo", "f", 20000],
+  ]),
+};
+
 const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad)/.test(location.hash);
 
 export function createMockForge(): ForgeApi {
-  let accounts: Account[] = preset ? [{ id: "mock-1", kind: "gitea", baseUrl: "https://git.example.com", login: "dev", hosts: [] }] : [];
+  let accounts: Account[] = withRepos
+    ? [
+        { id: "mock-gh", kind: "github", baseUrl: "https://github.com", login: "dev", hosts: [] },
+        { id: "mock-fj", kind: "gitea", baseUrl: "https://forge.example.org", login: "dev", hosts: [] },
+      ]
+    : preset
+      ? [{ id: "mock-1", kind: "gitea", baseUrl: "https://git.example.com", login: "dev", hosts: [] }]
+      : [];
   const prs = makePrs();
   const host = (u: string) => /^(?:[\w+-]+:\/\/)?(?:[^@/]+@)?([^:/]+)/.exec(u)?.[1]?.toLowerCase() ?? "";
   const repoOf = (u: string) => /[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(u)?.[1] ?? null;
   const accountFor = (url: string) => accounts.find((a) => host(a.baseUrl) === host(url) || a.hosts.includes(host(url)));
   const need = (url: string) => accountFor(url) ?? fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
   const summary = (p: PrDetail): PrSummary => ({ ...p });
+  const failedAt = new Map<string, number>();
 
   return {
     async accounts() {
@@ -168,6 +218,17 @@ export function createMockForge(): ForgeApi {
       if (!q.remoteUrls.some((u) => accountFor(u))) return null;
       await wait(60);
       return mockAvatarUrl(q.email);
+    },
+    async listRepos(accountId) {
+      await wait(300);
+      if (!accounts.some((a) => a.id === accountId)) fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
+      // The first read fails; a duplicate read right behind it (a dev double render) fails too.
+      const first = failedAt.get(accountId);
+      if (repoErrOnce && (first === undefined || performance.now() - first < 100)) {
+        failedAt.set(accountId, first ?? performance.now());
+        fail({ code: "network", message: "서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.", detail: "error sending request for url (https://forge.example.org/api/v1/user/repos)" });
+      }
+      return (REPOS[accountId] ?? []).map((r) => ({ ...r }));
     },
     async launchpad() {
       await wait(450);

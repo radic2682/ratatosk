@@ -31,6 +31,7 @@ Git commands are English proper nouns on buttons and in sentences. Git objects a
 | local | 로컬 | |
 | this computer (the place) | 이 컴퓨터 | the connect screen's first entry and the label where a server name would be; not 로컬 PC |
 | repository | 저장소 | |
+| private / fork / archived (repository) | 비공개 / 포크 / 보관됨 | chips in the Clone dialog's repository list |
 | working tree | 작업 폴더 | |
 | working changes (WIP) | 작업 중인 변경 | graph top row: `작업 중` |
 | stage / staged | 스테이징 / 스테이징됨 | button `스테이징`, `모두 스테이징` |

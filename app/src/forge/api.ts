@@ -19,6 +19,21 @@ export interface Account {
   hosts: string[];
 }
 
+/** One repository of a connected account (Clone dialog list). */
+export interface ForgeRepo {
+  /** owner/name; GitLab: the full path. */
+  fullName: string;
+  description: string | null;
+  private: boolean;
+  fork: boolean;
+  archived: boolean;
+  sshUrl: string;
+  httpsUrl: string;
+  /** ISO 8601. */
+  updatedAt: string;
+  webUrl: string | null;
+}
+
 export interface RemoteIn {
   name: string;
   url: string | null;
@@ -188,6 +203,8 @@ export interface ForgeApi {
   checkoutPr(remoteUrl: string, number: number, remotes: RemoteIn[]): Promise<CheckoutPlan>;
   /** Review requests, own PRs and assigned issues across every connected account. */
   launchpad(): Promise<Launchpad>;
+  /** The account's repositories, newest first. Cached ~2 min in the backend; `refresh` skips the cache. */
+  listRepos(accountId: string, refresh?: boolean): Promise<ForgeRepo[]>;
   /** A `data:` URL (or, in the mock, an image URL), or null for no photo. Never rejects for "no photo". */
   avatar(q: AvatarQuery): Promise<string | null>;
 }
@@ -206,6 +223,7 @@ async function tauriApi(): Promise<ForgeApi> {
     listIssues: (remoteUrl, state = "open") => invoke("forge_list_issues", { remoteUrl, issueState: state }),
     checkoutPr: (remoteUrl, number, remotes) => invoke("forge_checkout_pr", { remoteUrl, number, remotes }),
     launchpad: () => invoke("forge_launchpad"),
+    listRepos: (accountId, refresh = false) => invoke("forge_list_repos", { accountId, refresh }),
     avatar: (q) => invoke("forge_avatar", { email: q.email, sha: q.sha, remoteUrls: q.remoteUrls, size: q.size }),
   };
 }
@@ -241,6 +259,7 @@ export const forge: ForgeApi = {
   listIssues: async (...a) => (await get()).listIssues(...a),
   checkoutPr: async (...a) => (await get()).checkoutPr(...a),
   launchpad: async () => (await get()).launchpad(),
+  listRepos: async (...a) => (await get()).listRepos(...a),
   avatar: async (q) => (await get()).avatar(q),
 };
 

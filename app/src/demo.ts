@@ -4,6 +4,7 @@
 //   error-connect · nohosts · merge · detached · empty · binary · huge
 //   closed · push-error · branch · search · discard · loading · wide
 //   menu · about · bigdiff · connect (add &update to show the update card)
+// Add "&repos" (two connected accounts for the Clone dialog list) and "&repoerr" (their first list read fails).
 // Add "&dark" or "&light" to force a theme, "&photos" to show the sample profile photos.
 import { isTauri } from "./bridge";
 

@@ -1095,4 +1095,13 @@ export const en: Record<string, string> = {
   "다른 브랜치에서도 바뀜: {who}": "Also changed on: {who}",
   "겹침": "Overlap",
   "다른 브랜치와 겹치는 파일 확인": "Check files that overlap other branches",
+  "내 저장소": "My repositories",
+  "저장소 검색": "Search repositories",
+  "저장소가 없습니다": "No repositories",
+  "일치하는 저장소가 없습니다": "No matching repositories",
+  "비공개": "Private",
+  "포크": "Fork",
+  "보관됨": "Archived",
+  "목록에서 고를 때 쓸 주소": "Address to use when picking from the list",
+  "GitHub, GitLab, Forgejo 계정을 연결하면 저장소를 골라서 Clone할 수 있습니다.": "Connect a GitHub, GitLab or Forgejo account to pick a repository to clone.",
 };

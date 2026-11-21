@@ -281,9 +281,20 @@ impl Api {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<(Vec<T>, bool), ForgeError> {
+        self.get_pages_max(path, query, MAX_PAGES).await
+    }
+
+    /// Like `get_pages` with a page limit of the caller's choice (long lists such as a user's
+    /// repositories).
+    pub async fn get_pages_max<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        max_pages: usize,
+    ) -> Result<(Vec<T>, bool), ForgeError> {
         let mut url = self.url(path, query)?;
         let mut out = Vec::new();
-        for _ in 0..MAX_PAGES {
+        for _ in 0..max_pages {
             let page = self.request::<Vec<T>, ()>(Method::GET, url, None).await?;
             out.extend(page.body);
             match page.next {
