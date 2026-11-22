@@ -97,11 +97,13 @@ export interface SidebarProps {
   extraSections?: ReactNode;
   /** Pull/merge requests (src/forge), after Stash; null when no forge serves the repo. */
   forgeSection?: ReactNode;
+  /** A read-only view: no new branch, remotes, switching or Stash. */
+  readOnly?: boolean;
 }
 
 /** L11: memoized so watcher events that don't touch refs skip the branch list. */
 export const Sidebar = memo(function Sidebar(p: SidebarProps) {
-  const { refs, offline } = p;
+  const { refs, offline, readOnly } = p;
   const [tagsAll, setTagsAll] = useState(false);
   const [openRemotes, setOpenRemotes] = useState<Record<string, boolean>>({});
   const filtered = p.hidden.length > 0 || p.solo.length > 0;
@@ -127,7 +129,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
       <span className="row-t">{remote ? b.name.replace(/^[^/]+\//, "") : b.name}</span>
       {isHidden(b.name) && <EyeOff size={12} className="hidden-ic" aria-label={t("그래프에서 숨김")} />}
       <AheadBehind b={b} />
-      {!b.isHead && (
+      {!b.isHead && !readOnly && (
         <IconButton tip={remote ? t("받아서 전환") : t("전환")} className="sm row-act" disabled={offline} onClick={(e) => (e.stopPropagation(), p.onCheckout(b.name, remote))}>
           <ArrowRightLeft size={13} />
         </IconButton>
@@ -147,9 +149,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         <IconButton tip={t("검색")} kbd="Ctrl K" onClick={p.onSearch} data-tauri-drag-region="false">
           <Search size={15} />
         </IconButton>
-        <IconButton tip={t("새 브랜치")} onClick={() => p.onNewBranch()} disabled={offline} data-tauri-drag-region="false">
-          <GitBranchPlus size={15} />
-        </IconButton>
+        {!readOnly && (
+          <IconButton tip={t("새 브랜치")} onClick={() => p.onNewBranch()} disabled={offline} data-tauri-drag-region="false">
+            <GitBranchPlus size={15} />
+          </IconButton>
+        )}
         <IconButton tip={t("저장소 메뉴")} onClick={(e) => p.onRepoMenu(e.currentTarget)} data-tauri-drag-region="false">
           <Ellipsis size={15} />
         </IconButton>
@@ -176,10 +180,11 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
           </div>
         ) : (
           <>
-            <Section icon={<Laptop size={14} />} title={t("로컬")} count={refs.local.length}>
+            <Section icon={<Laptop size={14} />} title={readOnly ? t("브랜치") : t("로컬")} count={refs.local.length}>
               {refs.local.length ? refs.local.map((b) => branchRow(b, false)) : <div className="row-s dim">{refs.head && /^[0-9a-f]{40}$/.test(refs.head) ? t("분리된 HEAD") : t("아직 없음")}</div>}
             </Section>
 
+            {!readOnly && (
             <Section
               icon={<Cloud size={14} />}
               title={t("원격")}
@@ -213,6 +218,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                 );
               })}
             </Section>
+            )}
 
             <Section icon={<TagIcon size={14} />} title={t("태그")} count={tags.length} defaultOpen={tags.length <= 12}>
               {tags.length === 0 && <div className="row-s dim">{t("태그 없음")}</div>}
@@ -239,6 +245,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
               )}
             </Section>
 
+            {!readOnly && (
             <Section
               icon={<Archive size={14} />}
               title="Stash"
@@ -281,6 +288,7 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
                 </div>
               ))}
             </Section>
+            )}
             {p.extraSections}
             {p.forgeSection}
           </>

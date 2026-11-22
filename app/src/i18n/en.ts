@@ -1109,4 +1109,13 @@ export const en: Record<string, string> = {
   "보관됨": "Archived",
   "목록에서 고를 때 쓸 주소": "Address to use when picking from the list",
   "GitHub, GitLab, Forgejo 계정을 연결하면 저장소를 골라서 Clone할 수 있습니다.": "Connect a GitHub, GitLab or Forgejo account to pick a repository to clone.",
+  "읽기 전용": "Read-only",
+  "웹에서 열기": "Open on the web",
+  "Clone": "Clone",
+  "{name:을} Clone": "Clone {name}",
+  "{name:을} 가져오는 중": "Getting {name}",
+  "{name:을} 여는 중": "Opening {name}",
+  "처음 한 번은 시간이 걸립니다. 다음부터는 바뀐 것만 받습니다.": "The first time takes a while. After that, only what changed is fetched.",
+  "저장소를 누르면 읽기 전용으로 엽니다.": "Click a repository to open it read-only.",
+  "브랜치로 이동": "Go to branch",
 };

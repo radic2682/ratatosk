@@ -91,8 +91,14 @@ export type Unlisten = () => void;
 export interface Bridge {
   readonly kind: "tauri" | "mock";
   listHosts(): Promise<HostEntry[]>;
-  /** `mode`: auto (default) tries the agent and falls back; agent never falls back; agentless never uploads. */
-  connect(target: string, mode?: ConnectMode): Promise<ConnectResult>;
+  /**
+   * `mode`: auto (default) tries the agent and falls back; agent never falls back; agentless never uploads.
+   * `viewAccount`: only for this computer, a read-only view of that forge account's repository: the
+   * backend gives git the account's credentials for fetching file contents (they never reach the UI).
+   * `sessionId`: an id chosen by the caller (the result carries it); `disconnect` with it cancels the
+   * attempt while it is still connecting.
+   */
+  connect(target: string, mode?: ConnectMode, viewAccount?: string, sessionId?: string): Promise<ConnectResult>;
   disconnect(sessionId: string): Promise<void>;
   /** Rejects with an RpcError-shaped value (normalize with `toRpcError`). */
   rpc(sessionId: string, req: Request, clientId?: string): Promise<Response>;

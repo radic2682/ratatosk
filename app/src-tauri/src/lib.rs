@@ -198,8 +198,11 @@ fn generic_connect_error(e: impl std::fmt::Display) -> String {
 async fn connect<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
+    forge_state: State<'_, forge::ForgeState>,
     target: String,
     mode: Option<String>,
+    view_account: Option<String>,
+    session_id: Option<String>,
 ) -> Result<ConnectResult, String> {
     // "agent" | "agentless" | "auto" (default); anything else is refused
     let mode = match mode.as_deref() {
@@ -217,7 +220,24 @@ async fn connect<R: Runtime>(
         Some(a) => Some(a.env().map_err(generic_connect_error)?),
         None => None,
     };
-    let session_id = uuid::Uuid::new_v4().to_string();
+    // A read-only view on this computer: git may need the account's token to fetch file contents.
+    let local_env = match view_account.filter(|_| local::is_local_target(&target)) {
+        Some(account) => forge_state
+            .view_env(&app, &account)
+            .map_err(|e| generic_connect_error(&e.message))?,
+        None => Vec::new(),
+    };
+    // The UI may choose the id so it can cancel the attempt (and tell which tab an event is for)
+    // before connect returns; an unusable or taken id falls back to a fresh one.
+    let session_id = session_id
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 80
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !lock(&state.attempts).contains_key(s)
+                && !lock(&state.sessions).contains_key(s)
+        })
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let attempt = Arc::new(Attempt::default());
     lock(&state.attempts).insert(session_id.clone(), attempt.clone());
 
@@ -228,6 +248,7 @@ async fn connect<R: Runtime>(
     opts.extra_ssh_args = state.opts.extra_ssh_args.clone();
     opts.attempt = Some(attempt);
     opts.mode = mode;
+    opts.local_env = local_env;
     if let Some(v) = &state.opts.server_version {
         opts.version = v.clone();
     }
@@ -645,6 +666,8 @@ pub fn configure<R: Runtime>(
             forge::forge_launchpad,
             forge::forge_avatar,
             forge::forge_list_repos,
+            forge::forge_open_view,
+            forge::forge_cancel_view,
             ai::ai_settings,
             ai::ai_save,
             ai::ai_set_key,

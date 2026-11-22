@@ -55,6 +55,14 @@ export function RepoPicker({
   const listRef = useRef<HTMLDivElement>(null);
   const recents = recentRepos(tab.target);
   const reqSeq = useRef(0);
+  /** False once the picker is gone (left, closed, reconnected): a late openRepo answer is dropped. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const list = useCallback(
     async (p: string) => {
@@ -100,11 +108,12 @@ export function RepoPicker({
     setOpenError(null);
     try {
       const res = await call(sid, { type: "openRepo", path: p }, "repo");
+      if (!mounted.current) return;
       onOpened(res.info, p);
     } catch (e) {
-      setOpenError(toRpcError(e).message);
+      if (mounted.current) setOpenError(toRpcError(e).message);
     } finally {
-      setOpening(null);
+      if (mounted.current) setOpening(null);
     }
   };
 

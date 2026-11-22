@@ -348,7 +348,7 @@ Commands (`invoke`):
 | command | args | returns |
 |---|---|---|
 | `list_hosts` | – | `HostEntry[]` = `{ alias, hostname?, user?, port?, proxyJump? }` |
-| `connect` | `{ target: string, mode?: "agent" \| "agentless" \| "auto" }` (alias or user@host:port; mode defaults to `auto`, see Agentless mode) | `{ sessionId: string, hello: ServerMsg(hello) }` (`hello.serverVersion` is `"agentless"` when the session runs without the server binary) |
+| `connect` | `{ target: string, mode?: "agent" \| "agentless" \| "auto", viewAccount?: string }` (alias or user@host:port; mode defaults to `auto`, see Agentless mode; `viewAccount` only with `:local`, see Read-only view) | `{ sessionId: string, hello: ServerMsg(hello) }` (`hello.serverVersion` is `"agentless"` when the session runs without the server binary) |
 | `disconnect` | `{ sessionId }` | – |
 | `rpc` | `{ sessionId, req: Request, clientId?: string }` | `Response` (rejects with `RpcError` JSON; code `disconnected` when the session is gone) |
 | `cancel` | `{ sessionId, clientId }` (or `requestId`) | – |
@@ -463,6 +463,8 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 | `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
 | `forge_list_repos` | `{ accountId, refresh? }` | `ForgeRepo[]` = `{ fullName, description?, private, fork, archived, sshUrl, httpsUrl, updatedAt, webUrl? }`, newest first (see Repository lists) |
 | `forge_avatar` | `{ email, sha?, remoteUrls, size }` | `string \| null`: a `data:` URL, null for no photo or any failure (see Profile photos) |
+| `forge_open_view` | `{ accountId, fullName }` | `{ path }`: the bare copy of the repository in the app's view cache, cloned or fetched first (see Read-only view); rejects with `ForgeError`, code `cancelled` after `forge_cancel_view` |
+| `forge_cancel_view` | `{ accountId, fullName }` | – |
 | `forge_checkout_pr` | `{ remoteUrl, number, remotes }` | `{ number, refspec, remote, addRemote?, fetchRefspecs, remoteBranch, branch, fallback?: { remote, addRemote?, remoteBranch } }` |
 
 Checkout: `Fetch { remote: <base remote>, refspecs: ["+refs/pull/N/head:refs/remotes/<base>/pr/N"] }`
@@ -520,7 +522,9 @@ Username" keep the credentials hint; anything else shows only "Clone하지 못�
 
 - With at least one account connected, the new-connection tab shows the same list (`CloneRepoList`
   with `compact`: account switcher, search, refresh, about five rows, scrolls inside) below
-  "ssh 설정의 서버" and above the example row. Without an account nothing is added. Picking a row
+  "ssh 설정의 서버" and above the example row. Without an account nothing is added. Clicking a row
+  (or Enter) opens the repository read-only in this tab (see Read-only view below). Each row also
+  has a Clone button, shown on the active or hovered row (Shift+Enter from the search box): it
   opens "어디에 Clone할까요?": 이 컴퓨터, each ssh config server, then servers used before that the
   config does not list. Choosing one connects like the host rows do and hands the repository over
   as `Tab.pendingClone`; the repo picker opens at that place's default folder with the Clone dialog
@@ -534,6 +538,58 @@ Username" keep the credentials hint; anything else shows only "Clone하지 못�
   kept in local storage (`ratatosk.hostsExpanded`). Mock: `&manyhosts` adds 15 made-up hosts.
 - `Modal` takes `persistent`: a click on the scrim does not close it. Only the settings dialog uses
   it; Esc and the X button still close it, and every other dialog closes on a scrim click as before.
+
+### Read-only view (그래프로 열기)
+
+A repository of a connected account opens in the normal repo screen without a folder and without
+a work tree: graph, commit list, commit details and diffs, branches, tags, history and blame, and
+the forge's PR and issue panels. Nothing writes. Backend: `app/src-tauri/src/forge/view.rs`. UI:
+`Tab.view = { accountId, repo }`, `app/src/core/viewMode.ts`, `app/src/repo/ViewBar.tsx`.
+
+- Cache: `<app local data>/view-cache/<account id>/<name>-<hash>.git`, a bare partial clone. `<name>` is
+  the repository path with every segment cut to `[A-Za-z0-9._-]` and joined by `_`; `<hash>` (8 hex of
+  SHA-256 of the exact `fullName`) keeps `a/b_c` and `a_b/c` apart. No separator, leading dot or
+  reserved Windows name can come out, and the account id must be a plain folder name or the call fails.
+- `forge_open_view` takes the repository from the account's own list (never an address from the UI) and
+  checks that its https address is on the account's origin. First time: `git clone --bare
+  --filter=blob:none -- <httpsUrl> <name>.git.part`, moved into place when it finishes (a cancelled or
+  failed clone leaves no half folder). Afterwards: `git -C <dir> fetch --prune --no-tags origin
+  +refs/heads/*:refs/heads/* +refs/tags/*:refs/tags/*`, so every branch and tag is a plain ref of the bare
+  repository (no `remote.origin.fetch` is written; the refspecs are on the command line). Two tabs on the
+  same repository take turns. `forge_cancel_view` kills the running git; the call then ends `cancelled`.
+- Credentials: environment only. `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.<origin>/.extraheader`,
+  `GIT_CONFIG_VALUE_0=Authorization: Basic <base64(user:token)>`, `GIT_TERMINAL_PROMPT=0`, plus
+  `-c credential.helper=` on the command line. The header is limited to the account's origin. User name:
+  GitHub `x-access-token`, GitLab `oauth2`, Gitea/Forgejo the account login (any name works there). Basic
+  rather than Bearer because git over https takes a token as the password on all three, with these
+  user names. The token never reaches an argument, a file, a remote address or a log; git's own output
+  is scrubbed of it before it is shown. Git runs without a console window and without `GIT_DIR` and
+  `GIT_WORK_TREE` from the app's environment.
+- Opening: `bridge.connect(":local", mode, accountId)` starts the local server with the same `GIT_CONFIG_*`
+  environment (`ConnectOptions.local_env`), because the clone leaves file contents out and git must fetch
+  the blobs a diff needs (`diff-tree --numstat`, `diff`, `blob`) from the account's server. Then `openRepo`
+  on the cache path. The server already reads bare repositories for every read request (graph, log, refs,
+  commit detail, diff and blob of a commit, history, blame at a commit, worktrees, flow config); only the
+  work tree requests (`Status`, `UndoInfo`, diffs against the work tree, `Compare` with the work tree,
+  blame without a revision) answer BadRequest. The UI never sends them in a view, and `useRepo` skips them
+  for any bare repository (before, a bare repository showed an error toast about the change list on open).
+- Left out in a view, not just disabled: the work tree panel and commit box, staging, commit, checkout and
+  branch switching (picking or double-clicking a branch goes to its newest commit instead), creating,
+  deleting and renaming branches and tags, merge, rebase, cherry-pick, revert, reset, stash, push and pull
+  (Fetch stays and runs the cache fetch again, also on the auto-fetch timer), undo and redo, drag and drop
+  in the graph, the terminal, remotes, worktrees and Gitflow, the early conflict warning, the VS Code and
+  ssh-command items, PR creation and PR checkout. Context menus keep only items marked `read`
+  (`readOnlyItems`); the command palette keeps the entries `isReadOnlyAction` names.
+- Marker: a bar under the toolbar with the chip "읽기 전용", the repository name, 웹에서 열기 (asks first, like
+  the forge's other links) and Clone, which opens the place chooser on a new tab so the view stays. The tab
+  strip shows the repository name and the badge "읽기 전용"; the sidebar footer names the repository.
+- Tabs: a view is left out of session restore, recent repositories and the Launchpad (its folder is the
+  app's own cache, and reopening needs the account and a fetch). Reconnecting a view tab (the offline
+  banner) fetches again. Opening a repository that already has a view tab goes to that tab. 취소 while it
+  is being fetched stops git; a failure shows on the connect screen with 자세히 and 다시 시도.
+- Mock: the connect screen with `#repos` lists the repositories; a click opens the demo repository from
+  a made-up `view-cache` folder. `&viewerr` fails the first fetch with a login error, `&viewslow` keeps it
+  running for about 20 seconds. E2E: `app/e2e/view-repo.spec.ts`.
 
 ### Profile photos (설정 → 그래프 → 프로필 사진)
 

@@ -76,8 +76,11 @@ export function StatusBar({
   compact,
   offline,
   stalled = false,
+  readOnly = false,
 }: {
   offline: boolean;
+  /** A read-only view: its cached copy has no working tree to watch. */
+  readOnly?: boolean;
   stalled?: boolean;
   version: string;
   watchMode: string;
@@ -100,18 +103,18 @@ export function StatusBar({
           {compact ? version : `ratatosk serve ${version}`}
         </span>
       )}
-      <span className="vsep" />
+      {(offline || !readOnly) && <span className="vsep" />}
       {offline ? (
         <span className="it warn">
           <EyeOff size={14} />
           {t("연결 끊김")}
         </span>
-      ) : (
+      ) : !readOnly ? (
         <span className={cx("it", poll && "warn")} data-tip={agentless ? t("설치 없이 연결하면 몇 초마다 확인합니다") : poll ? t("inotify를 쓸 수 없어 몇 초마다 확인합니다") : t("inotify로 파일 변경을 바로 받습니다")}>
           {poll ? <EyeOff size={14} /> : <Eye size={14} />}
           {poll ? t("주기 확인 중") : t("파일 감시 중")}
         </span>
-      )}
+      ) : null}
       <span className="vsep" />
       <span className="it" data-tip={t("전체 커밋 수")}>
         <GitCommitHorizontal size={14} />

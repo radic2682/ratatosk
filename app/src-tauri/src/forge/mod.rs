@@ -8,8 +8,8 @@
 //!
 //! Bridge commands: `forge_accounts`, `forge_add_account`, `forge_remove_account`,
 //! `forge_set_account_hosts`, `forge_detect`, `forge_list_prs`, `forge_pr_detail`,
-//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar`, `forge_list_repos`
-//! (see docs/spec.md).
+//! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar`, `forge_list_repos`,
+//! `forge_open_view`, `forge_cancel_view` (see docs/spec.md).
 
 pub mod avatar;
 mod gitea;
@@ -20,6 +20,7 @@ pub mod launchpad;
 pub mod remote;
 pub mod repos;
 pub mod store;
+pub mod view;
 
 use http::Api;
 use serde::{Deserialize, Serialize};
@@ -249,6 +250,7 @@ pub enum ErrCode {
     Conflict,
     Server,
     Storage,
+    Cancelled,
 }
 
 /// What a forge command rejects with: a short sentence for the UI, plus the server's own text
@@ -318,6 +320,7 @@ impl ForgeError {
                 "운영체제의 자격 증명 저장소를 쓰지 못했습니다. 토큰은 파일에 저장하지 않습니다.",
                 "Couldn't use the system credential store. Tokens are never saved to a file."
             ),
+            ErrCode::Cancelled => tr!("취소했습니다.", "Cancelled."),
         };
         ForgeError {
             code,
@@ -580,6 +583,9 @@ pub struct ForgeCore {
     secrets: Arc<dyn SecretStore>,
     avatars: avatar::AvatarCache,
     repos: repos::RepoCache,
+    /// Where the read-only views keep their bare copies (see [`view`]); `None`: no views.
+    view_dir: Option<PathBuf>,
+    view_jobs: Arc<view::ViewJobs>,
 }
 
 /// Input to `add_account`.
@@ -725,7 +731,15 @@ impl ForgeCore {
             secrets,
             avatars: avatar::AvatarCache::new(None),
             repos: repos::RepoCache::default(),
+            view_dir: None,
+            view_jobs: Arc::new(view::ViewJobs::default()),
         }
+    }
+
+    /// Keeps the read-only views' bare copies in this folder.
+    pub fn with_view_dir(mut self, dir: Option<PathBuf>) -> ForgeCore {
+        self.view_dir = dir;
+        self
     }
 
     /// Keeps profile photos (see [`avatar`]) in this folder too; `None`: memory only.
@@ -982,6 +996,99 @@ impl ForgeCore {
         Ok(list)
     }
 
+    /// The account and its token for a read-only view; no account or token, no request.
+    fn view_account(&self, account_id: &str) -> Result<(Account, String), ForgeError> {
+        let account = self
+            .accounts()
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or_else(ForgeError::no_account)?;
+        let token = self.secrets.get(&account.id)?.ok_or_else(|| {
+            ForgeError::new(ErrCode::Auth, "").with_message(tr!(
+                "저장된 토큰이 없습니다. 계정을 다시 연결하세요.",
+                "No saved token. Connect the account again."
+            ))
+        })?;
+        Ok((account, token))
+    }
+
+    /// The environment that lets git (and the local server reading a view) authenticate to the
+    /// account's server. Env only: it never goes into an argument, a file or a log.
+    pub fn view_git_env(&self, account_id: &str) -> Result<Vec<(String, String)>, ForgeError> {
+        let (account, token) = self.view_account(account_id)?;
+        view::auth_env(account.kind, &account.login, &account.base_url, &token)
+    }
+
+    /// Clones the repository into the view cache the first time, fetches afterwards, and says
+    /// where it is. `full_name` must be one of the account's repositories.
+    pub async fn open_view(
+        &self,
+        account_id: &str,
+        full_name: &str,
+    ) -> Result<view::ViewOpened, ForgeError> {
+        let (account, token) = self.view_account(account_id)?;
+        if !remote::valid_repo_path(account.kind, full_name) {
+            return Err(ForgeError::bad_input(tr!(
+                "저장소 이름이 올바르지 않습니다.",
+                "The repository name isn't valid."
+            )));
+        }
+        let root = self.view_dir.clone().ok_or_else(|| {
+            ForgeError::storage(String::new()).with_message(tr!(
+                "앱의 데이터 폴더를 찾지 못했습니다.",
+                "Couldn't find the app's data folder."
+            ))
+        })?;
+        let dest = view::cache_path(&root, &account.id, full_name).ok_or_else(|| {
+            ForgeError::bad_input(tr!(
+                "계정 정보가 올바르지 않습니다.",
+                "The account isn't valid."
+            ))
+        })?;
+        // The address comes from the account's own list, never from the UI.
+        let repo = self
+            .list_repos(&account.id, false)
+            .await?
+            .into_iter()
+            .find(|r| r.full_name == full_name)
+            .ok_or_else(|| ForgeError::new(ErrCode::NotFound, ""))?;
+        // The token is sent to the account's server only.
+        if !view::same_origin_url(&account.base_url, &repo.https_url) {
+            return Err(ForgeError::invalid_url());
+        }
+        let env = view::auth_env(account.kind, &account.login, &account.base_url, &token)?;
+        let job = view::SyncJob {
+            url: repo.https_url,
+            dest: dest.clone(),
+            env,
+            token,
+        };
+        let key = view::job_key(&account.id, full_name);
+        let jobs = self.view_jobs.clone();
+        let turn = jobs.lock_for(&key);
+        let flag = jobs.begin(&key);
+        let done = tokio::task::spawn_blocking(move || {
+            // Two tabs on the same repository take turns.
+            let _turn = lock(&*turn);
+            let r = view::sync(&job, &flag);
+            jobs.end(&key, &flag);
+            r
+        })
+        .await;
+        match done {
+            Ok(Ok(())) => Ok(view::ViewOpened {
+                path: dest.to_string_lossy().into_owned(),
+            }),
+            Ok(Err(e)) => Err(e),
+            Err(e) => Err(ForgeError::new(ErrCode::Server, e.to_string())),
+        }
+    }
+
+    /// Stops a running `open_view` of this repository (it then ends with `Cancelled`).
+    pub fn cancel_view(&self, account_id: &str, full_name: &str) -> bool {
+        self.view_jobs.cancel(&view::job_key(account_id, full_name))
+    }
+
     /// Launchpad lists for every connected account (none connected: no request at all).
     pub async fn launchpad(&self) -> launchpad::Launchpad {
         let mut out = Vec::new();
@@ -1060,9 +1167,28 @@ impl ForgeState {
                     .app_data_dir()
                     .ok()
                     .map(|d| d.join(avatar::CACHE_DIR));
-                Arc::new(ForgeCore::new(path, Arc::new(KeyringStore)).with_avatar_dir(photos))
+                let views = app
+                    .path()
+                    .app_local_data_dir()
+                    .ok()
+                    .map(|d| d.join(view::CACHE_DIR));
+                Arc::new(
+                    ForgeCore::new(path, Arc::new(KeyringStore))
+                        .with_avatar_dir(photos)
+                        .with_view_dir(views),
+                )
             })
             .clone()
+    }
+
+    /// Environment for the local server that reads a read-only view (see
+    /// [`ForgeCore::view_git_env`]).
+    pub fn view_env<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        account_id: &str,
+    ) -> Result<Vec<(String, String)>, ForgeError> {
+        self.core(app).view_git_env(account_id)
     }
 }
 
@@ -1212,6 +1338,30 @@ pub async fn forge_list_repos<R: Runtime>(
 ) -> Res<Vec<repos::ForgeRepo>> {
     let core = state.core(&app);
     core.list_repos(&account_id, refresh.unwrap_or(false)).await
+}
+
+/// Clones or fetches the repository into the read-only view cache and returns its folder.
+#[tauri::command]
+pub async fn forge_open_view<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ForgeState>,
+    account_id: String,
+    full_name: String,
+) -> Res<view::ViewOpened> {
+    let core = state.core(&app);
+    core.open_view(&account_id, &full_name).await
+}
+
+/// Stops a running `forge_open_view`.
+#[tauri::command]
+pub async fn forge_cancel_view<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ForgeState>,
+    account_id: String,
+    full_name: String,
+) -> Res<()> {
+    state.core(&app).cancel_view(&account_id, &full_name);
+    Ok(())
 }
 
 /// The steps to check out a PR as a local branch with the server's existing requests.

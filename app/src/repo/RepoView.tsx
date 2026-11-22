@@ -51,6 +51,7 @@ import { BranchDialog, OfflineBanner, StatusBar, Toasts } from "./bits";
 import { ChangesPanel } from "./ChangesPanel";
 import { CommitInfo } from "./CommitInfo";
 import { ForcePushDialog, FormDialog, StashDialog, validators } from "./dialogs";
+import { ViewBar } from "./ViewBar";
 import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
 import type { GraphDnd } from "./useGraphDrag";
@@ -62,6 +63,10 @@ import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
 import { agentlessTip, useExtras } from "./extras";
 import { useForge } from "../forge/useForge";
+import { forge, toForgeError } from "../forge/api";
+import { errorLine } from "../forge/util";
+import { isReadOnlyAction, readOnlyItems } from "../core/viewMode";
+import { openExternal } from "../app/AppMenu";
 import { useOverlap } from "./useOverlap";
 import { OverlapChip } from "./OverlapChip";
 import { openLaunchpad } from "../app/appEvents";
@@ -115,6 +120,7 @@ export function RepoView({
   onDisconnected,
   onStalled,
   onOpenRepoTab,
+  onCloneView,
 }: {
   tab: Tab;
   info: RepoInfo;
@@ -131,11 +137,16 @@ export function RepoView({
   onStalled: (stalled: boolean) => void;
   /** Opens another repository on this host in a new tab (submodule, worktree). */
   onOpenRepoTab: (path: string) => void;
+  /** A read-only view's Clone button: asks where to clone the repository it shows. */
+  onCloneView?: () => void;
 }) {
   const sessionId = tab.sessionId!;
   const target = tab.target ?? "";
   const offline = tab.conn !== "ready";
-  const api = useRepo(sessionId, info, !offline, onDisconnected);
+  /** A forge repository shown read-only ("그래프로 열기"): everything that writes is left out. */
+  const view = tab.view;
+  const ro = !!view;
+  const api = useRepo(sessionId, info, !offline, onDisconnected, ro);
   const stalled = api.stalled && !offline;
   const stalledCb = useRef(onStalled);
   stalledCb.current = onStalled;
@@ -144,8 +155,9 @@ export function RepoView({
   }, [stalled]);
   const { status, refs } = api;
   const repoKey = `${target}:${info.root}`;
-  const [sel, setSel] = useState<Sel>({ kind: "wip" });
-  const [lastRow, setLastRow] = useState<Sel | null>(null);
+  // A read-only view has no work tree: it opens on the newest commit.
+  const [sel, setSel] = useState<Sel>(ro ? { kind: "row", index: 0, sha: null } : { kind: "wip" });
+  const [lastRow, setLastRow] = useState<Sel | null>(ro ? { kind: "row", index: 0, sha: null } : null);
   const [scrollTo, setScrollTo] = useState<{ index: number; nonce: number } | null>(null);
   const [paneW, setPaneW] = useState(900);
   const [dialog, setDialog] = useState<Dialog | null>(() => (isDemo("branch") ? (close: () => void) => <BranchDialog from="HEAD" onCreate={async () => true} onClose={close} /> : null));
@@ -179,6 +191,11 @@ export function RepoView({
   const searchRef = useRef<SearchHandle>(null);
   const demoDone = useRef(false);
   const menu = useMenu();
+  /** Context menus of the repo screen: a read-only view keeps the items marked `read`. */
+  const rmenu = {
+    open: (e: Parameters<typeof menu.open>[0], items: MenuItem[]) => menu.open(e, ro ? readOnlyItems(items) : items),
+    openAt: (el: HTMLElement, items: MenuItem[]) => menu.openAt(el, ro ? readOnlyItems(items) : items),
+  };
 
   const changeCount = status ? changedCount(status.staged, status.unstaged) : 0;
   const conflicts = status?.unstaged.filter((f) => f.kind === "conflicted").length ?? 0;
@@ -219,8 +236,8 @@ export function RepoView({
 
   // Keep the recent-repos entry's branch current.
   useEffect(() => {
-    if (target && refs) updateRecentBranch(target, info.root, headBranch ?? null);
-  }, [target, info.root, headBranch, refs]);
+    if (!ro && target && refs) updateRecentBranch(target, info.root, headBranch ?? null);
+  }, [ro, target, info.root, headBranch, refs]);
 
   // Re-apply a saved hide/solo filter when the repo opens.
   useEffect(() => {
@@ -296,8 +313,42 @@ export function RepoView({
   const run = api.run;
   const shortOf = (sha: string) => sha.slice(0, 7);
 
+  // A read-only view fetches by running the backend's clone-or-fetch of its bare copy again (with the
+  // account's token), then has the server rebuild the graph from the new refs.
+  const [viewBusy, setViewBusy] = useState(false);
+  const viewBusyRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const viewFetch = useStable(async (quiet = false): Promise<boolean> => {
+    if (!view || viewBusyRef.current) return false;
+    viewBusyRef.current = true;
+    setViewBusy(true);
+    try {
+      await forge.openView(view.accountId, view.repo.fullName);
+      lastFetchAt.current = Date.now();
+      // The server's watcher usually notices the new refs; this makes sure it does.
+      await call(sessionId, { type: "setGraphFilter", hidden: filter.hidden, solo: filter.solo }, "done");
+      void api.refreshRefs();
+      return true;
+    } catch (e) {
+      const err = toForgeError(e);
+      if (err.code === "cancelled" || !mounted.current) return false;
+      if (quiet) api.toast({ kind: "error", text: t("자동 Fetch하지 못했습니다"), sub: errorLine(err) }, 8000);
+      else api.setError({ title: t("Fetch하지 못했습니다"), hint: errorLine(err), detail: err.detail ?? "" });
+      return false;
+    } finally {
+      viewBusyRef.current = false;
+      if (mounted.current) setViewBusy(false);
+    }
+  });
+
   const fetchNow = (remote: string | null = null) =>
-    run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" }).then((ok) => {
+    (ro ? viewFetch() : run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" })).then((ok) => {
       if (ok) lastFetchAt.current = Date.now();
       // Early conflict warning: compare again with the branches the fetch brought in.
       if (ok) void overlap.refresh();
@@ -360,12 +411,13 @@ export function RepoView({
     headSha: api.info.headSha,
     upstream: status?.upstream ?? null,
     loadedRows: api.loadedRows,
-    enabled: !offline && !bare,
+    enabled: !offline && !bare && !ro,
   });
   // ───────────── end early conflict warning ─────────────
 
   const forgeUi = useForge({
     enabled: !isExample,
+    readOnly: ro,
     offline,
     sessionId,
     remotes: refs?.remotes ?? null,
@@ -382,7 +434,13 @@ export function RepoView({
 
   const op = (kind: "fetch" | "pull" | "push") => void (kind === "fetch" ? fetchNow() : kind === "pull" ? pullNow() : pushNow());
 
-  const askCheckout = useStable((name: string, remote: boolean) =>
+  const askCheckout = useStable((name: string, remote: boolean) => {
+    // A read-only view cannot switch: picking a branch goes to its newest commit.
+    if (ro) {
+      const sha = refs?.local.find((b) => b.name === name)?.sha ?? refs?.remotes.flatMap((r) => r.branches).find((b) => b.name === name)?.sha;
+      if (sha) void jumpToSha(sha);
+      return;
+    }
     open((c) => (
       <ConfirmDialog
         title={t("브랜치 전환")}
@@ -398,8 +456,8 @@ export function RepoView({
         onConfirm={() => void run({ type: "checkout", branch: name }, t("전환하지 못했습니다"))}
         onClose={c}
       />
-    )),
-  );
+    ));
+  });
 
   const checkoutDetached = (rev: string, label: string) =>
     open((c) => (
@@ -621,7 +679,8 @@ export function RepoView({
     api,
     info,
     refs,
-    offline,
+    // A read-only view has no worktrees or gitflow to read.
+    offline: offline || ro,
     agentless,
     open,
     openMenu: (e, items) => menu.open(e, items),
@@ -812,7 +871,7 @@ export function RepoView({
 
   const doUndo = useStable(async (redo: boolean) => {
     const e = redo ? api.undo.redo : api.undo.undo;
-    if (!e || e.blocked || offline || api.busy) return;
+    if (ro || !e || e.blocked || offline || api.busy) return;
     const label = redo ? redoLabel(e) : undoLabel(e);
     // Undoing a commit puts its message back into an empty commit box, like the box's own undo.
     let message: string | null = null;
@@ -851,7 +910,7 @@ export function RepoView({
 
   const rowMenu = useStable((e: { clientX: number; clientY: number; preventDefault?: () => void }, d: number) => {
     if (d < wipOff) {
-      menu.open(e, [
+      rmenu.open(e, [
         { label: t("Stash…"), icon: <ArrowDownToLine size={13} />, disabled: bare || offline || !hasWip, onSelect: openStashDialog },
         { label: t("작업 중인 변경 보기"), onSelect: () => setSel({ kind: "wip" }) },
       ]);
@@ -892,16 +951,17 @@ export function RepoView({
       { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
       {
         label: other ? t("고른 커밋 {sha}와 비교", { sha: shortOf(other) }) : t("고른 커밋과 비교"),
+        read: true,
         icon: <GitCompare size={13} />,
         disabled: !other,
         tip: other ? undefined : t("먼저 다른 커밋을 고르세요"),
         onSelect: () => other && setSide({ kind: "compare", from: other, to: row.sha, fromLabel: shortOf(other), toLabel: row.short }),
       },
       { kind: "sep" },
-      { label: t("SHA 복사"), icon: <Copy size={13} />, onSelect: () => copy(row.sha, "SHA") },
-      { label: t("메시지 복사"), icon: <Copy size={13} />, onSelect: () => copy(row.summary, t("메시지")) },
+      { label: t("SHA 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.sha, "SHA") },
+      { label: t("메시지 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.summary, t("메시지")) },
     ];
-    menu.open(e, items);
+    rmenu.open(e, items);
   });
 
   const branchMenu = useStable((e: React.MouseEvent, b: Branch, remote: boolean) => {
@@ -973,21 +1033,23 @@ export function RepoView({
     items.push({
       label: hidden ? t("그래프에 다시 보이기") : t("그래프에서 숨기기"),
       icon: hidden ? <Eye size={13} /> : <EyeOff size={13} />,
+      read: true,
       disabled: offline,
       onSelect: () => setGraphFilter({ solo: filter.solo.filter((n) => n !== b.name), hidden: hidden ? filter.hidden.filter((n) => n !== b.name) : [...filter.hidden, b.name] }),
     });
     items.push({
       label: soloed ? t("이 브랜치만 보기 끄기") : t("이 브랜치만 보기"),
       icon: <Eye size={13} />,
+      read: true,
       disabled: offline,
       onSelect: () => setGraphFilter({ hidden: [], solo: soloed ? filter.solo.filter((n) => n !== b.name) : [...filter.solo, b.name] }),
     });
-    items.push({ kind: "sep" }, { label: t("이름 복사"), icon: <Copy size={13} />, onSelect: () => copy(b.name, t("이름")) });
-    menu.open(e, items);
+    items.push({ kind: "sep" }, { label: t("이름 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(b.name, t("이름")) });
+    rmenu.open(e, items);
   });
 
   const tagMenu = useStable((e: React.MouseEvent, tag: Tag) =>
-    menu.open(e, [
+    rmenu.open(e, [
       { label: t("이 태그로 전환 (분리된 HEAD)"), icon: <ArrowRightLeft size={13} />, disabled: bare || offline, onSelect: () => checkoutDetached(tag.name, tag.name) },
       { label: t("Push"), icon: <ArrowUpFromLine size={13} />, disabled: offline, onSelect: () => void run({ type: "pushTag", name: tag.name, remote: null }, t("태그를 Push하지 못했습니다"), { label: "Push" }) },
       { kind: "sep" },
@@ -1017,7 +1079,7 @@ export function RepoView({
         onSelect: () => askConfirm(t("원격 태그 지우기"), t("{name} 태그를 원격에서 지웁니다. 다른 사람이 받은 태그는 남습니다.", { name: tag.name }), t("지우기"), { type: "pushTag", name: tag.name, remote: null, delete: true }, t("원격 태그를 지우지 못했습니다"), true, "Push"),
       },
       { kind: "sep" },
-      { label: t("이름 복사"), icon: <Copy size={13} />, onSelect: () => copy(tag.name, t("이름")) },
+      { label: t("이름 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(tag.name, t("이름")) },
     ]),
   );
 
@@ -1032,7 +1094,7 @@ export function RepoView({
   );
 
   const remoteMenu = useStable((e: React.MouseEvent, r: Remote) =>
-    menu.open(e, [
+    rmenu.open(e, [
       { label: t("이 원격 Fetch"), icon: <ArrowDownToLine size={13} />, disabled: offline, onSelect: () => void fetchNow(r.name) },
       { kind: "sep" },
       { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => remoteForm("rename", r) },
@@ -1040,6 +1102,7 @@ export function RepoView({
       {
         label: t("주소 복사"),
         icon: <Copy size={13} />,
+        read: true,
         disabled: !r.url,
         // A token in the URL never reaches the clipboard.
         tip: urlHasSecret(r.url) ? t("주소에 든 비밀번호나 토큰은 빼고 복사합니다") : undefined,
@@ -1066,19 +1129,19 @@ export function RepoView({
   const copyShell = () => (isLocalTarget(target) ? copy(info.root, t("경로")) : copy(sshCommand(target, info.root), t("ssh 명령")));
 
   const repoMenu = useStable((el: HTMLElement) =>
-    menu.openAt(el, [
-      { label: t("다른 저장소 열기"), icon: <FolderOpen size={13} />, disabled: offline, onSelect: onOpenPicker },
+    rmenu.openAt(el, [
+      { label: t("다른 저장소 열기"), icon: <FolderOpen size={13} />, read: true, disabled: offline, onSelect: onOpenPicker },
       { label: t("VS Code로 열기"), icon: <Terminal size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: openVscode },
       { label: copyShellLabel, icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: copyShell },
       { kind: "sep" },
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
-      { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
+      { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, read: true, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
       { kind: "sep" },
       { kind: "header", label: "Gitflow" },
       ...extras.flowItems(),
       { kind: "sep" },
-      { label: t("명령 찾기"), kbd: "Ctrl P", onSelect: () => open((c) => <CommandPalette actions={actions} onClose={c} />) },
-      { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
+      { label: t("명령 찾기"), kbd: "Ctrl P", read: true, onSelect: () => open((c) => <CommandPalette actions={actions} onClose={c} />) },
+      { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", read: true, onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
     ]),
   );
 
@@ -1156,6 +1219,10 @@ export function RepoView({
   autoFetch.current = () => {
     if (busyRef.current || Date.now() - lastFetchAt.current < 50_000) return;
     lastFetchAt.current = Date.now();
+    if (ro) {
+      void viewFetch(true);
+      return;
+    }
     void call(sessionId, { type: "fetch", remote: null, prune }, "done")
       .then(() => {
         autoFetchErr.current = null;
@@ -1172,7 +1239,7 @@ export function RepoView({
       });
   };
   useEffect(() => {
-    if (!autoMin || offline || !(refs?.remotes.length ?? 0)) return;
+    if (!autoMin || offline || (!ro && !(refs?.remotes.length ?? 0))) return;
     const id = window.setInterval(() => autoFetch.current(), autoMin * 60_000);
     // Coming back to the window: fetch now if the last one is over a minute old.
     const onFocus = () => {
@@ -1185,11 +1252,14 @@ export function RepoView({
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
-  }, [autoMin, offline, refs?.remotes.length]);
+  }, [autoMin, offline, ro, refs?.remotes.length]);
 
   // ───────────── command palette ─────────────
 
   const actions: Action[] = useMemo(() => {
+    const all = buildActions();
+    return ro ? all.filter((a) => isReadOnlyAction(a.id)) : all;
+    function buildActions(): Action[] {
     const g = { repo: t("저장소"), branch: t("브랜치"), changes: t("변경"), view: t("보기"), app: "Ratatosk" };
     return [
       { id: "fetch", group: g.repo, label: t("Fetch"), disabled: offline, run: () => void fetchNow() },
@@ -1219,7 +1289,8 @@ export function RepoView({
       { id: "workspaces", group: g.app, label: t("작업 공간"), run: openLaunchpad },
       { id: "overlap", group: g.repo, label: t("다른 브랜치와 겹치는 파일 확인"), disabled: offline || bare, run: () => void overlap.refresh() },
     ];
-  }, [offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample]); // eslint-disable-line react-hooks/exhaustive-deps
+    }
+  }, [ro, offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global keys while this tab is visible.
   useEffect(() => {
@@ -1231,7 +1302,7 @@ export function RepoView({
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && e.key === "`") {
         e.preventDefault();
-        toggleTerm();
+        if (!ro) toggleTerm();
         return;
       }
       // Keys typed into the terminal belong to the shell.
@@ -1251,12 +1322,12 @@ export function RepoView({
         if (!document.querySelector(".scrim")) open((c) => <ShortcutsDialog onClose={c} />);
       } else if (e.key === "Escape" && !e.defaultPrevented && !isEditable(e.target) && !document.querySelector(".scrim, .ctx-menu") && !paneRef.current?.querySelector(".diff-pane, .sideview")) {
         // M6: overlays handle their own Esc first (and stop it). The diff pane closes on Esc first.
-        if (sel.kind !== "wip") setSel({ kind: "wip" });
+        if (!ro && sel.kind !== "wip") setSel({ kind: "wip" });
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, sel.kind, actions]);
+  }, [active, ro, sel.kind, actions]);
 
   // Dev presets.
   useEffect(() => {
@@ -1292,7 +1363,17 @@ export function RepoView({
     if (isDemo("mergeeditor") && firstTextConflict) setMergeReq({ path: firstTextConflict, nonce: 1 });
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const busyOp = api.busy ? (api.busy.label.toLowerCase() as "fetch" | "pull" | "push") : null;
+  const busyOp = viewBusy ? "fetch" : api.busy ? (api.busy.label.toLowerCase() as "fetch" | "pull" | "push") : null;
+  const askWeb = (url: string) =>
+    open((c) => (
+      <ConfirmDialog
+        title={t("브라우저에서 열기")}
+        message={t("기본 브라우저로 {url:을} 엽니다.", { url })}
+        confirmLabel={t("열기")}
+        onConfirm={() => void openExternal(url).catch(() => notify(t("브라우저를 열지 못했습니다"), "error"))}
+        onClose={c}
+      />
+    ));
   const conn = tab.conn === "ready" ? "ok" : tab.conn === "connecting" || tab.conn === "uploading" ? "wait" : "off";
 
   const searchFn = useCallback(
@@ -1318,7 +1399,7 @@ export function RepoView({
     <div className="main" ref={mainRef} style={{ ["--side-w" as string]: `${sideNow}px`, ["--panel-w" as string]: `${panelNow}px` }}>
       <Sidebar
         refs={refs}
-        hostLabel={isExample ? t("예제 저장소, 서버 없음") : (tab.hostLabel ?? tab.target ?? "")}
+        hostLabel={isExample ? t("예제 저장소, 서버 없음") : view ? view.repo.fullName : (tab.hostLabel ?? tab.target ?? "")}
         conn={conn}
         stalled={stalled}
         latency={api.latency ?? tab.latencyMs ?? null}
@@ -1342,7 +1423,8 @@ export function RepoView({
         onClearFilter={clearFilter}
         forgeSection={forgeUi.section}
         offline={offline}
-        extraSections={extras.sections}
+        readOnly={ro}
+        extraSections={ro ? undefined : extras.sections}
       />
       <Splitter
         className="side-split"
@@ -1371,7 +1453,8 @@ export function RepoView({
               busyOp={busyOp}
               offline={offline}
               canStash={hasWip && !bare}
-              hasRemote={(refs?.remotes.length ?? 0) > 0}
+              hasRemote={ro || (refs?.remotes.length ?? 0) > 0}
+              readOnly={ro}
               hasUpstream={!!status?.upstream && !bare}
               onOp={op}
               onPullMenu={pullMenu}
@@ -1403,6 +1486,7 @@ export function RepoView({
                 />
               )}
             />
+            {view && <ViewBar view={view} onClone={() => onCloneView?.()} onWeb={askWeb} />}
             {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
             {status?.operation && (
               <OpBanner
@@ -1427,7 +1511,7 @@ export function RepoView({
               onRowMenu={rowMenu}
               order={orderSupported ? graphOrder : "topo"}
               onOrderMenu={orderMenu}
-              dnd={graphDnd}
+              dnd={ro ? undefined : graphDnd}
               scrollTo={scrollTo}
               headSha={api.info.headSha}
               headRow={api.headRow}
@@ -1437,7 +1521,7 @@ export function RepoView({
                 <div className="empty-state">
                   <GitCommitHorizontal size={24} />
                   <b>{t("아직 커밋이 없습니다")}</b>
-                  <span className="dim">{t("파일을 스테이징하고 첫 커밋을 만드세요.")}</span>
+                  {!ro && <span className="dim">{t("파일을 스테이징하고 첫 커밋을 만드세요.")}</span>}
                 </div>
               }
             />
@@ -1450,8 +1534,9 @@ export function RepoView({
               compact={paneW < 640}
               offline={offline}
               stalled={stalled}
+              readOnly={ro}
             />
-            {term.mounted && target && (
+            {term.mounted && target && !ro && (
               <div className="term-dock" hidden={!term.open}>
                 <Suspense fallback={null}>
                   <TerminalPanel
@@ -1497,10 +1582,12 @@ export function RepoView({
 
           <div className="pane panel">
             <div className="ptabs" role="tablist">
-              <button type="button" role="tab" aria-selected={sel.kind === "wip"} className={cx("ptab", sel.kind === "wip" && "on")} onClick={() => setSel({ kind: "wip" })}>
-                {hasWip && <span className="live-dot" />}
-                {bare ? t("작업 폴더 없음") : t("작업 중인 변경")}
-              </button>
+              {!ro && (
+                <button type="button" role="tab" aria-selected={sel.kind === "wip"} className={cx("ptab", sel.kind === "wip" && "on")} onClick={() => setSel({ kind: "wip" })}>
+                  {hasWip && <span className="live-dot" />}
+                  {bare ? t("작업 폴더 없음") : t("작업 중인 변경")}
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
@@ -1522,6 +1609,13 @@ export function RepoView({
                 ) : (
                   <div className="panel-body" />
                 )
+              ) : ro ? (
+                <div className="panel-body">
+                  <div className="empty-state tall">
+                    <GitCommitHorizontal size={22} />
+                    <b>{t("그래프에서 커밋을 고르세요")}</b>
+                  </div>
+                </div>
               ) : bare ? (
                 <div className="panel-body">
                   <div className="empty-state tall">

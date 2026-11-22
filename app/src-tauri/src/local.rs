@@ -107,6 +107,20 @@ fn path_with_git_dirs() -> Option<OsString> {
     git_probe(Some(&joined)).map(|_| joined)
 }
 
+/// A `git` command for what the app runs itself (the read-only view's cache): the PATH the
+/// server would get, no console window, no repository environment inherited.
+pub fn git_command() -> Command {
+    let mut c = Command::new("git");
+    if let Some(p) = path_with_git_dirs() {
+        c.env("PATH", p);
+    }
+    for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        c.env_remove(v);
+    }
+    hide_window(&mut c);
+    c
+}
+
 /// `git --version` as the server would see it (`None`: no git found).
 pub fn git_version() -> Option<String> {
     git_probe(None).or_else(|| path_with_git_dirs().and_then(|p| git_probe(Some(&p))))

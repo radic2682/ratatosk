@@ -10,6 +10,7 @@ import { forge, toForgeError, type ForgeError, type ForgeKind, type PrDetail } f
 import { CheckDot } from "./ForgeSection";
 import { Markdown } from "./Markdown";
 import { CHECK_LABEL, errorLine, prRef, prWord } from "./util";
+import { hasOpenOverlay } from "../ui/overlays";
 
 const unix = (iso: string) => {
   const ms = Date.parse(iso);
@@ -21,6 +22,7 @@ export function PrDetailView({
   remoteUrl,
   number,
   canCheckout,
+  hideCheckout,
   checkoutTip,
   onCheckout,
   onOpenUrl,
@@ -30,6 +32,8 @@ export function PrDetailView({
   remoteUrl: string;
   number: number;
   canCheckout: boolean;
+  /** Read-only view: no way to check the PR out. */
+  hideCheckout?: boolean;
   checkoutTip?: string;
   onCheckout: (n: number) => void;
   /** Asks first, then opens the browser. */
@@ -62,7 +66,9 @@ export function PrDetailView({
   const close = useCallback(() => onClose(), [onClose]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !document.querySelector(".scrim, .diff-overlay, .ctx-menu")) {
+      const el = ref.current;
+      if (!el || el.closest("[hidden]")) return;
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !hasOpenOverlay(".scrim, .diff-overlay, .ctx-menu")) {
         e.preventDefault();
         close();
       }
@@ -190,10 +196,12 @@ export function PrDetailView({
             )}
 
             <div className="prv-actions">
-              <Button variant="primary" disabled={!canCheckout || pr.state !== "open"} tip={!canCheckout ? checkoutTip : pr.state !== "open" ? t("열린 {pr}만 받을 수 있습니다", { pr: word }) : undefined} onClick={() => onCheckout(pr.number)}>
-                <Download size={13} />
-                {t("로컬 브랜치로 받기")}
-              </Button>
+              {!hideCheckout && (
+                <Button variant="primary" disabled={!canCheckout || pr.state !== "open"} tip={!canCheckout ? checkoutTip : pr.state !== "open" ? t("열린 {pr}만 받을 수 있습니다", { pr: word }) : undefined} onClick={() => onCheckout(pr.number)}>
+                  <Download size={13} />
+                  {t("로컬 브랜치로 받기")}
+                </Button>
+              )}
               {pr.webUrl && (
                 <Button onClick={() => onOpenUrl(pr.webUrl!)}>
                   <ExternalLink size={13} />

@@ -1,6 +1,6 @@
 // Clone dialog: pick a repository from the connected accounts. `#demo=picker&repos` connects a
 // GitHub-style and a Forgejo-style mock account; `&repoerr` fails list reads until 다시 시도.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { dialog, expect, open, test } from "./fixtures";
 
 const picker = (page: Page) => page.locator(".picker");
@@ -18,7 +18,7 @@ test.describe("clone: my repositories", () => {
     await open(page, "picker", { flags: ["repos"] });
     const d = await openClone(page);
     await expect(d.getByText("내 저장소").first()).toBeVisible();
-    await expect(accountTab(page, "dev@github.com")).toHaveAttribute("aria-checked", "true");
+    await expect(accountTab(page, "^dev@github")).toHaveAttribute("aria-checked", "true");
     await expect(accountTab(page, "dev@forge.example.org")).toHaveAttribute("aria-checked", "false");
     await expect(rows(page)).toHaveCount(7);
     expect(await names(page)).toEqual(["dev/notes", "dev/dotfiles", "dev/sandbox", "dev/ratatosk-fork", "acme-labs/api-gateway", "acme-labs/web-client", "acme-labs/legacy-importer"]);
@@ -39,7 +39,7 @@ test.describe("clone: my repositories", () => {
     await expect(rows(page)).toHaveCount(6);
     expect((await names(page))[0]).toBe("dev/homelab");
     expect((await names(page)).at(-1)).toBe("club/old-site");
-    await accountTab(page, "dev@github.com").click();
+    await accountTab(page, "^dev@github").click();
     await expect(rows(page)).toHaveCount(7);
   });
 
@@ -134,12 +134,14 @@ test.describe("clone: my repositories", () => {
 
 test.describe("connect screen: my repositories", () => {
   const section = (page: Page) => page.getByRole("region", { name: "내 저장소" });
+  // A click opens the repository read-only (see view-repo.spec.ts); the row's Clone button asks where to clone it.
+  const cloneBtn = (page: Page, row: Locator) => row.getByRole("button", { name: /Clone/ });
 
   test("lists the repositories below the ssh servers in about five rows", async ({ page }) => {
     await open(page, null, { flags: ["repos"] });
     const s = section(page);
     await expect(s.getByRole("option")).toHaveCount(7);
-    await expect(s.getByRole("radio", { name: /dev@github.com/ })).toHaveAttribute("aria-checked", "true");
+    await expect(s.getByRole("radio", { name: /^dev@github/ })).toHaveAttribute("aria-checked", "true");
     const h = await s.locator(".clone-repos-list").evaluate((el) => el.getBoundingClientRect().height);
     expect(h).toBeLessThan(200);
     const hosts = (await page.locator("section[data-tour=hosts]").boundingBox())!;
@@ -157,7 +159,9 @@ test.describe("connect screen: my repositories", () => {
 
   test("pick a repository, choose 이 컴퓨터: the picker opens with Clone filled in", async ({ page }) => {
     await open(page, null, { flags: ["repos"] });
-    await section(page).getByRole("option").filter({ hasText: "dev/dotfiles" }).click();
+    const dotfiles = section(page).getByRole("option").filter({ hasText: "dev/dotfiles" });
+    await dotfiles.hover();
+    await cloneBtn(page, dotfiles).click();
     const d = dialog(page);
     await expect(d).toContainText("어디에 Clone할까요?");
     await expect(d).toContainText("dev/dotfiles");
@@ -175,7 +179,9 @@ test.describe("connect screen: my repositories", () => {
 
   test("a server works too, and https follows the saved preference", async ({ page }) => {
     await open(page, null, { flags: ["repos"], storage: { "ratatosk.cloneProto": '"https"' } });
-    await section(page).getByRole("option").filter({ hasText: "dev/notes" }).click();
+    const notes = section(page).getByRole("option").filter({ hasText: "dev/notes" });
+    await notes.hover();
+    await cloneBtn(page, notes).click();
     await dialog(page).getByRole("button", { name: /dev-server/ }).click();
     await expect(picker(page)).toBeVisible();
     await expect(dialog(page).getByLabel("저장소 주소")).toHaveValue("https://github.com/dev/notes.git");
@@ -183,7 +189,9 @@ test.describe("connect screen: my repositories", () => {
 
   test("취소 in the place chooser connects nothing", async ({ page }) => {
     await open(page, null, { flags: ["repos"] });
-    await section(page).getByRole("option").first().click();
+    const first = section(page).getByRole("option").first();
+    await first.hover();
+    await cloneBtn(page, first).click();
     await dialog(page).getByRole("button", { name: "취소" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(picker(page)).toHaveCount(0);

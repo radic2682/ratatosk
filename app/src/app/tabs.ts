@@ -1,5 +1,6 @@
 import type { HelloMsg, RepoInfo } from "../protocol";
 import type { ForgeRepo } from "../forge/api";
+import type { TabView } from "../core/viewMode";
 import { isDemoTarget, isLocalTarget, type ConnectionState, type HostEntry } from "../bridge";
 import { t } from "../i18n";
 
@@ -36,6 +37,12 @@ export interface Tab {
   born?: number;
   /** Opened from another repo tab (submodule, worktree): shows the repo frame while opening, and closing it goes back there. */
   openedFrom?: string;
+  /** A forge repository shown read-only from the app's bare copy ("그래프로 열기"). Such a tab is not remembered. */
+  view?: TabView;
+  /** The view's first step is running: cloning or fetching the copy, before the local session opens. */
+  viewSync?: boolean;
+  /** Repository the "어디에 Clone할까요?" chooser opens with (from a read-only tab's Clone button). */
+  choosePlace?: ForgeRepo;
 }
 
 let n = 0;
@@ -52,4 +59,17 @@ export function hostLabel(target: string, hosts: HostEntry[]): string {
 export function hostAddress(h: HostEntry): string {
   const host = h.hostname ?? h.alias;
   return `${h.user ? h.user + "@" : ""}${host}${h.port ? ":" + h.port : ""}`;
+}
+
+/** Applies a patch to one tab; returns the same array when nothing changed (so React skips the render). */
+export function patchTabs(ts: Tab[], id: string, p: Partial<Tab> | ((t: Tab) => Partial<Tab>)): Tab[] {
+  let changed = false;
+  const next = ts.map((t) => {
+    if (t.id !== id) return t;
+    const d = typeof p === "function" ? p(t) : p;
+    if ((Object.keys(d) as (keyof Tab)[]).every((k) => Object.is(t[k], d[k]))) return t;
+    changed = true;
+    return { ...t, ...d };
+  });
+  return changed ? next : ts;
 }

@@ -135,9 +135,18 @@ const REPOS: Record<string, ForgeRepo[]> = {
   ]),
 };
 
+// Read-only views (복사본 만들기): `&viewerr` makes the first read fail with a login error, `&viewslow` keeps it
+// running for ~20 s so the cancel button can be tried. The copy lives under a made-up view-cache folder.
+const viewErr = hashHas(/[#&]viewerr(?![a-z-])/);
+const viewSlow = hashHas(/[#&]viewslow(?![a-z-])/);
+export const MOCK_VIEW_ROOT = "C:\\Users\\dev\\AppData\\Local\\ratatosk\\view-cache";
+const viewKey = (accountId: string, fullName: string) => `${accountId}|${fullName}`;
+
 const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad)/.test(location.hash);
 
 export function createMockForge(): ForgeApi {
+  const viewCancelled = new Set<string>();
+  let viewFailed = false;
   let accounts: Account[] = withRepos
     ? [
         { id: "mock-gh", kind: "github", baseUrl: "https://github.com", login: "dev", hosts: [] },
@@ -226,6 +235,23 @@ export function createMockForge(): ForgeApi {
         fail({ code: "network", message: "서버에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.", detail: "error sending request for url (https://forge.example.org/api/v1/user/repos)" });
       }
       return (REPOS[accountId] ?? []).map((r) => ({ ...r }));
+    },
+    async openView(accountId, fullName) {
+      if (!accounts.some((a) => a.id === accountId)) fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
+      const key = viewKey(accountId, fullName);
+      viewCancelled.delete(key);
+      for (let i = 0; i < (viewSlow ? 200 : 3); i++) {
+        await wait(100);
+        if (viewCancelled.delete(key)) fail({ code: "cancelled", message: "취소했습니다." });
+      }
+      if (viewErr && !viewFailed) {
+        viewFailed = true;
+        fail({ code: "auth", message: "토큰이 맞지 않거나 만료되었습니다. 새 토큰으로 계정을 다시 연결하세요.", detail: "fatal: Authentication failed for 'https://github.com/dev/notes.git/'" });
+      }
+      return { path: `${MOCK_VIEW_ROOT}\\${accountId}\\${fullName.replace(/[^\w.-]/g, "_")}-0a1b2c3d.git` };
+    },
+    async cancelView(accountId, fullName) {
+      viewCancelled.add(viewKey(accountId, fullName));
     },
     async launchpad() {
       await wait(450);

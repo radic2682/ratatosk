@@ -117,6 +117,7 @@ export function Toolbar({
   redo,
   search,
   chip,
+  readOnly = false,
 }: {
   refs: Refs | null;
   headBranch: string | null;
@@ -147,6 +148,8 @@ export function Toolbar({
   search: (icon: boolean) => React.ReactNode;
   /** Warning chip before the search box (early conflict warning). */
   chip?: React.ReactNode;
+  /** A read-only view: only the branch picker (it jumps to a branch), Fetch and search remain. */
+  readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
@@ -178,7 +181,7 @@ export function Toolbar({
   const compact = tier >= 1;
   const folded = tier >= 2;
   const foldUndo = tier >= 4;
-  const foldSync = tier >= 5;
+  const foldSync = tier >= 5 && !readOnly;
   const detached = !headBranch;
   const busy = busyOp !== null;
   const noBranchTip = t("분리된 HEAD에서는 쓸 수 없습니다");
@@ -278,7 +281,7 @@ export function Toolbar({
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          data-tip={detached ? t("HEAD가 브랜치가 아닌 커밋을 가리킵니다") : (headBranch?.length ?? 0) > 22 ? headBranch! : t("브랜치 바꾸기")}
+          data-tip={detached ? t("HEAD가 브랜치가 아닌 커밋을 가리킵니다") : (headBranch?.length ?? 0) > 22 ? headBranch! : readOnly ? t("브랜치로 이동") : t("브랜치 바꾸기")}
         >
           {detached ? <Unlink size={14} /> : <GitBranch size={14} />}
           <span className="pick-t">{detached ? t("분리된 HEAD · {sha}", { sha: headSha?.slice(0, 7) ?? "" }) : headBranch}</span>
@@ -339,7 +342,7 @@ export function Toolbar({
         )}
       </div>
 
-      {!foldUndo && (
+      {!foldUndo && !readOnly && (
         <div className="grpb">
           <SoftTB icon={<Undo2 size={15} />} kbd="Ctrl Z" unavailable={offline || !!busy || !undo.label || !!undo.blocked} tip={undoTip} onClick={undo.onClick} />
           <SoftTB icon={<Redo2 size={15} />} kbd="Ctrl Shift Z" unavailable={offline || !!busy || !redo.label || !!redo.blocked} tip={redoTip} onClick={redo.onClick} />
@@ -349,17 +352,20 @@ export function Toolbar({
       {!foldSync && (
         <div className="grpb" data-tour="sync">
           <TB icon={<RefreshCw size={15} />} label="Fetch" showLabel={!compact} tip={fetchTip} busy={busyOp === "fetch"} disabled={offline || busy || !hasRemote} onClick={() => onOp("fetch")} />
-          <button
-            type="button"
-            className="tb split"
-            aria-label={t("Fetch 옵션")}
-            data-tip={t("Fetch 옵션")}
-            aria-haspopup="menu"
-            disabled={offline || busy || !hasRemote}
-            onClick={(e) => onFetchMenu(e.currentTarget)}
-          >
-            <ChevronDown size={12} />
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="tb split"
+              aria-label={t("Fetch 옵션")}
+              data-tip={t("Fetch 옵션")}
+              aria-haspopup="menu"
+              disabled={offline || busy || !hasRemote}
+              onClick={(e) => onFetchMenu(e.currentTarget)}
+            >
+              <ChevronDown size={12} />
+            </button>
+          )}
+          {!readOnly && (<>
           <span className="vsep" />
           <TB
             icon={<ArrowDownToLine size={15} />}
@@ -404,10 +410,11 @@ export function Toolbar({
           >
             <ChevronDown size={12} />
           </button>
+          </>)}
         </div>
       )}
 
-      {folded ? (
+      {readOnly ? null : folded ? (
         <div className="grpb">
           <IconButton tip={t("더 보기")} aria-haspopup="menu" aria-expanded={moreMenu.isOpen} active={moreMenu.isOpen} onClick={(e) => moreMenu.openAt(e.currentTarget, moreItems)}>
             <Ellipsis size={15} />
@@ -494,6 +501,9 @@ export const SearchBox = forwardRef<
       return;
     }
     const s = ++seq.current;
+    // Hits of the previous text or graph version would jump to the wrong rows.
+    setHits(null);
+    setCur(0);
     setLoading(true);
     const t = window.setTimeout(async () => {
       const rows = await search(term);

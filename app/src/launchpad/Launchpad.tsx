@@ -100,7 +100,7 @@ export function Launchpad({
   const leftFade = useScrollFade<HTMLDivElement>();
   const rightFade = useScrollFade<HTMLDivElement>();
 
-  const openTabs = useMemo(() => tabs.filter((x) => x.phase === "repo" && x.info && x.sessionId), [tabs]);
+  const openTabs = useMemo(() => tabs.filter((x) => x.phase === "repo" && x.info && x.sessionId && !x.view), [tabs]);
   const tabsKey = openTabs.map((x) => `${x.id}:${x.sessionId}:${x.conn}`).join(",");
 
   // Forge lists: only when an account exists (accounts() reads a local file).
@@ -195,7 +195,7 @@ export function Launchpad({
   const fromTabs = (): WorkspaceRepo[] => {
     const out: WorkspaceRepo[] = [];
     for (const x of tabs) {
-      if (x.demo || !x.target) continue;
+      if (x.demo || x.view || !x.target) continue;
       const path = x.info?.root ?? x.restorePath ?? x.pendingRepo;
       if (path && !out.some((r) => r.target === x.target && r.path === path)) out.push({ target: x.target, path });
     }
@@ -290,7 +290,7 @@ export function Launchpad({
     );
   };
 
-  const openKeys = new Set(tabs.filter((x) => x.target).map((x) => `${x.target}\n${x.info?.root ?? x.restorePath ?? x.pendingRepo ?? ""}`));
+  const openKeys = new Set(tabs.filter((x) => x.target && !x.view).map((x) => `${x.target}\n${x.info?.root ?? x.restorePath ?? x.pendingRepo ?? ""}`));
   const recent = recentRepos()
     .filter((r) => !openKeys.has(`${r.target}\n${r.path}`))
     .slice(0, 6);

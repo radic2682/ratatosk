@@ -61,7 +61,8 @@ export function createLocalFs() {
       const shown = p === DRIVES ? p : /^[A-Za-z]:\\?$/.test(p) ? p.slice(0, 1).toUpperCase() + ":\\" : p.replace(/\\+$/, "");
       return { path: shown, entries };
     },
-    kind: (path: string): RepoKind | undefined => kinds.get(key(norm(path))),
+    // A read-only view's copy (bridge/mock/forge.ts openView) exists wherever it is asked for.
+    kind: (path: string): RepoKind | undefined => kinds.get(key(norm(path))) ?? (/\\view-cache\\[^\\]+\\[^\\]+\.git$/i.test(norm(path)) ? "medium" : undefined),
     /** Repositories under `root`, at most `depth` levels down. */
     scan(root: string, depth: number): string[] {
       const base = key(norm(root));

@@ -38,6 +38,8 @@ export interface ForgeHost {
   menu: { open: (e: { clientX: number; clientY: number; preventDefault?: () => void; currentTarget?: EventTarget | null }, items: MenuItem[]) => void };
   /** Pushes a local branch (sets the upstream); used when a PR needs the branch on the remote first. */
   push: (branch: string) => Promise<boolean>;
+  /** A read-only view: PRs and issues are listed and read, nothing is created or checked out. */
+  readOnly?: boolean;
 }
 
 const idle = <T,>(): Loadable<T> => ({ data: null, loading: false, error: null });
@@ -301,7 +303,7 @@ export function useForge(h: ForgeHost) {
     (e: React.MouseEvent, pr: PrSummary) =>
       hRef.current.menu.open(e, [
         { label: t("자세히 보기"), icon: <PanelRight size={13} />, onSelect: () => setDetail(pr.number) },
-        { label: t("로컬 브랜치로 받기"), icon: <Download size={13} />, disabled: hRef.current.offline, onSelect: () => void checkout(pr.number) },
+        ...(hRef.current.readOnly ? [] : [{ label: t("로컬 브랜치로 받기"), icon: <Download size={13} />, disabled: hRef.current.offline, onSelect: () => void checkout(pr.number) }]),
         { label: t("브라우저에서 열기"), icon: <ExternalLink size={13} />, disabled: !pr.webUrl, onSelect: () => pr.webUrl && askOpen(pr.webUrl) },
         { kind: "sep" },
         {
@@ -320,7 +322,7 @@ export function useForge(h: ForgeHost) {
   );
 
   const headBranch = h.headBranch;
-  const canCreate = !!headBranch && !h.offline;
+  const canCreate = !!headBranch && !h.offline && !h.readOnly;
   const section: ReactNode = useMemo(() => {
     if (!h.enabled || (!target && !hint)) return null;
     return (
@@ -332,6 +334,7 @@ export function useForge(h: ForgeHost) {
         issues={issues}
         selected={detail}
         canCreate={canCreate}
+        hideCreate={h.readOnly}
         createTip={headBranch ? t("연결이 끊겨 쓸 수 없습니다") : t("분리된 HEAD에서는 쓸 수 없습니다")}
         onRefresh={() => void loadPrs()}
         onOpen={setDetail}
@@ -342,7 +345,7 @@ export function useForge(h: ForgeHost) {
         onConnect={() => openSettings("accounts")}
       />
     );
-  }, [h.enabled, target, hint, kind, prs, issues, detail, canCreate, headBranch, loadPrs, prMenu, createFor, loadIssues, askOpen]);
+  }, [h.enabled, h.readOnly, target, hint, kind, prs, issues, detail, canCreate, headBranch, loadPrs, prMenu, createFor, loadIssues, askOpen]);
 
   const overlay: ReactNode =
     detail !== null && targetUrl ? (
@@ -352,6 +355,7 @@ export function useForge(h: ForgeHost) {
         remoteUrl={targetUrl}
         number={detail}
         canCheckout={!h.offline}
+        hideCheckout={h.readOnly}
         checkoutTip={t("연결이 끊겨 쓸 수 없습니다")}
         onCheckout={(n) => void checkout(n)}
         onOpenUrl={askOpen}
@@ -361,7 +365,7 @@ export function useForge(h: ForgeHost) {
 
   /** "PR 만들기…" for a local branch's context menu; nothing when no account serves the repo. */
   const branchItems = (b: Branch, remote: boolean): MenuItem[] =>
-    target && !remote
+    target && !remote && !h.readOnly
       ? [
           { kind: "sep" },
           {

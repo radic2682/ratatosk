@@ -170,7 +170,8 @@ export type ForgeErrorCode =
   | "invalid"
   | "conflict"
   | "server"
-  | "storage";
+  | "storage"
+  | "cancelled";
 
 export interface ForgeError {
   code: ForgeErrorCode;
@@ -207,6 +208,15 @@ export interface ForgeApi {
   listRepos(accountId: string, refresh?: boolean): Promise<ForgeRepo[]>;
   /** A `data:` URL (or, in the mock, an image URL), or null for no photo. Never rejects for "no photo". */
   avatar(q: AvatarQuery): Promise<string | null>;
+  /** Clones the repository into the app's view cache (first time) or fetches it, and says where it is (read-only view). */
+  openView(accountId: string, fullName: string): Promise<ViewOpened>;
+  /** Stops a running openView of this repository; that call then rejects with code "cancelled". */
+  cancelView(accountId: string, fullName: string): Promise<void>;
+}
+
+/** Where a read-only view's bare copy is; open it with the local server's openRepo. */
+export interface ViewOpened {
+  path: string;
 }
 
 async function tauriApi(): Promise<ForgeApi> {
@@ -225,6 +235,8 @@ async function tauriApi(): Promise<ForgeApi> {
     launchpad: () => invoke("forge_launchpad"),
     listRepos: (accountId, refresh = false) => invoke("forge_list_repos", { accountId, refresh }),
     avatar: (q) => invoke("forge_avatar", { email: q.email, sha: q.sha, remoteUrls: q.remoteUrls, size: q.size }),
+    openView: (accountId, fullName) => invoke("forge_open_view", { accountId, fullName }),
+    cancelView: (accountId, fullName) => invoke("forge_cancel_view", { accountId, fullName }),
   };
 }
 
@@ -261,6 +273,8 @@ export const forge: ForgeApi = {
   launchpad: async () => (await get()).launchpad(),
   listRepos: async (...a) => (await get()).listRepos(...a),
   avatar: async (q) => (await get()).avatar(q),
+  openView: async (...a) => (await get()).openView(...a),
+  cancelView: async (...a) => (await get()).cancelView(...a),
 };
 
 /** Whatever a forge call rejected with, as a ForgeError. */

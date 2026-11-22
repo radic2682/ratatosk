@@ -23,6 +23,8 @@ export const DEMO_TARGET = "ratatosk:example";
 export const DEMO_REPO = "~/projects/ratatosk";
 const DEMO_PREFIX = "example:";
 export const isDemoSession = (sessionId: string | undefined | null) => !!sessionId && sessionId.startsWith(DEMO_PREFIX);
+/** A fresh session id for a connect, made by the caller so a cancel can name an attempt before it finishes. */
+export const newSessionId = (target: string | undefined | null) => (isDemoTarget(target) ? DEMO_PREFIX : "") + crypto.randomUUID();
 export const isDemoTarget = (target: string | undefined | null) => target === DEMO_TARGET;
 /** This computer (no ssh): see LOCAL_TARGET in protocol.ts. */
 export { LOCAL_TARGET };
@@ -64,12 +66,12 @@ function both<T>(set: Set<(p: T) => void>, rawOn: (cb: (p: T) => void) => Unlist
 export const bridge: Bridge = {
   ...raw,
   kind: raw.kind,
-  async connect(target, mode) {
+  async connect(target, mode, viewAccount, sessionId) {
     if (isDemoTarget(target)) {
-      const r = await (await loadDemo()).connect(target);
+      const r = await (await loadDemo()).connect(target, undefined, undefined, sessionId && isDemoSession(sessionId) ? inner(sessionId) : undefined);
       return { ...r, sessionId: DEMO_PREFIX + r.sessionId };
     }
-    const r = await raw.connect(target, mode);
+    const r = await raw.connect(target, mode, viewAccount, sessionId);
     live.add(r.sessionId);
     return r;
   },

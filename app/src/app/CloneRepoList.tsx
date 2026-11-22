@@ -1,7 +1,7 @@
 // "내 저장소": the repositories of the connected forge accounts, to pick one. Used in the Clone dialog
 // and on the connect screen (`compact`).
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { BookMarked, RefreshCw, Search } from "lucide-react";
+import { BookMarked, Download, RefreshCw, Search } from "lucide-react";
 import { t } from "../i18n";
 import { agoTime } from "../core/time";
 import { moveActive, repoForUrl, visibleRepos } from "../core/cloneRepos";
@@ -27,7 +27,25 @@ export function useConnectedAccounts(): Account[] | null {
 
 type Load = { state: "loading" } | { state: "ready"; repos: ForgeRepo[] } | { state: "error"; error: ForgeError };
 
-export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }: { accounts: Account[]; /** The address filled in so far: its repository is marked. */ url?: string; disabled: boolean; /** The connect screen's smaller list. */ compact?: boolean; onPick: (repo: ForgeRepo) => void }) {
+export function CloneRepoList({
+  accounts,
+  url = "",
+  disabled,
+  compact,
+  onPick,
+  onClone,
+}: {
+  accounts: Account[];
+  /** The address filled in so far: its repository is marked. */
+  url?: string;
+  disabled: boolean;
+  /** The connect screen's smaller list. */
+  compact?: boolean;
+  /** A click or Enter on a row. */
+  onPick: (repo: ForgeRepo, accountId: string) => void;
+  /** When given, each row also has a Clone button (Shift+Enter from the search box); the click then means "open", not "clone". */
+  onClone?: (repo: ForgeRepo, accountId: string) => void;
+}) {
   const [accountId, setAccountId] = useState(accounts[0].id);
   const [loads, setLoads] = useState<Record<string, Load>>({});
   const [query, setQuery] = useState("");
@@ -73,7 +91,9 @@ export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }:
       setActive((i) => moveActive(i, e.key === "ArrowDown" ? 1 : -1, shown.length));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (!disabled && shown[active]) onPick(shown[active]);
+      if (disabled || !shown[active]) return;
+      if (e.shiftKey && onClone) onClone(shown[active], account.id);
+      else onPick(shown[active], account.id);
     }
   };
 
@@ -98,6 +118,7 @@ export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }:
           </div>
         )}
       </div>
+      {onClone && <p className="clone-repos-hint">{t("저장소를 누르면 읽기 전용으로 엽니다.")}</p>}
       <div className="clone-repos-bar">
         <div className="clone-search">
           <Search size={13} aria-hidden="true" />
@@ -146,9 +167,9 @@ export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }:
               aria-selected={selected?.fullName === r.fullName}
               aria-disabled={disabled}
               data-tip={r.description ?? undefined}
-              className={cx("clone-repo", i === active && "act", selected?.fullName === r.fullName && "sel", r.archived && "archived")}
+              className={cx("clone-repo", i === active && "act", selected?.fullName === r.fullName && "sel", r.archived && "archived", onClone && "has-act")}
               onMouseMove={() => i !== active && setActive(i)}
-              onClick={() => !disabled && onPick(r)}
+              onClick={() => !disabled && onPick(r, account.id)}
             >
               <BookMarked size={14} />
               <span className="clone-repo-name mono">{r.fullName}</span>
@@ -156,6 +177,24 @@ export function CloneRepoList({ accounts, url = "", disabled, compact, onPick }:
               {r.fork && <span className="chip">{t("포크")}</span>}
               {r.archived && <span className="chip">{t("보관됨")}</span>}
               <span className="clone-repo-when">{Number.isFinite(Date.parse(r.updatedAt)) ? agoTime(Date.parse(r.updatedAt) / 1000) : ""}</span>
+              {onClone && (
+                <button
+                  type="button"
+                  className="clone-repo-act"
+                  tabIndex={-1}
+                  disabled={disabled}
+                  aria-label={t("{name:을} Clone", { name: r.fullName })}
+                  data-tip={t("Clone")}
+                  data-tip-kbd="Shift Enter"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClone(r, account.id);
+                  }}
+                >
+                  <Download size={13} />
+                  <span>Clone</span>
+                </button>
+              )}
             </div>
           ))
         )}

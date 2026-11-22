@@ -117,6 +117,9 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
 
     // Listen before opening so no output is lost; buffer until the id is known.
     const early: TerminalPayload[] = [];
+    // Buffering only lasts until terminalOpen answers; after that (or a failure, or the shell
+    // exiting) other terminals' output must not pile up here.
+    let opening = true;
     let alive = true;
     const handle = (p: TerminalPayload) => {
       if (p.data) term.write(unb64(p.data));
@@ -127,8 +130,9 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
       }
     };
     const off = bridge.onTerminal((p) => {
-      if (idRef.current === null) early.push(p);
-      else if (p.terminalId === idRef.current) handle(p);
+      if (idRef.current === null) {
+        if (opening && early.length < 500) early.push(p);
+      } else if (p.terminalId === idRef.current) handle(p);
     });
     bridge
       .terminalOpen(target, cwd, term.cols, term.rows)
@@ -138,9 +142,14 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
           return;
         }
         idRef.current = terminalId;
+        opening = false;
         for (const p of early.splice(0)) if (p.terminalId === terminalId) handle(p);
       })
-      .catch((e) => term.write(`\x1b[31m${t("터미널을 열지 못했습니다.")}\x1b[0m ${toRpcError(e).message}\r\n`));
+      .catch((e) => {
+        opening = false;
+        early.length = 0;
+        term.write(`\x1b[31m${t("터미널을 열지 못했습니다.")}\x1b[0m ${toRpcError(e).message}\r\n`);
+      });
 
     const data = term.onData((s) => idRef.current && void bridge.terminalWrite(idRef.current, b64(enc.encode(s))).catch(() => {}));
     const bin = term.onBinary((s) => idRef.current && void bridge.terminalWrite(idRef.current, btoa(s)).catch(() => {}));

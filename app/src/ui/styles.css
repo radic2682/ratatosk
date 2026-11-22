@@ -4092,6 +4092,11 @@ code,
   font-size: 11.5px;
   font-family: var(--mono);
 }
+.clone-repos-hint {
+  margin: 0 0 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
 .clone-repos-bar {
   display: flex;
   align-items: center;
@@ -4168,6 +4173,45 @@ code,
   white-space: nowrap;
   flex: none;
 }
+/* the connect screen's rows also have a Clone button, over the time while the row is active */
+.clone-repo {
+  position: relative;
+}
+.clone-repo-act {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  opacity: 0;
+}
+.clone-repo.act .clone-repo-act,
+.clone-repo:hover .clone-repo-act,
+.clone-repo-act:focus-visible {
+  opacity: 1;
+}
+.clone-repo-act:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.clone-repo-act:disabled {
+  cursor: default;
+}
+.clone-repo.has-act.act .clone-repo-when,
+.clone-repo.has-act:hover .clone-repo-when {
+  visibility: hidden;
+}
 .clone-repos-note {
   display: flex;
   flex-direction: column;
@@ -4194,6 +4238,36 @@ code,
 }
 .clone-repos.compact .clone-repos-list {
   height: 170px;
+}
+/* read-only tab: marker with the repository name, Clone and 웹에서 열기 */
+.view-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px 6px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12.5px;
+}
+.view-bar > svg {
+  color: var(--accent);
+  flex: none;
+}
+.view-bar .chip {
+  background: var(--paper);
+  color: var(--accent);
+}
+.view-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+}
+.view-bar .btn {
+  flex: none;
 }
 /* where to clone: this computer and the servers */
 .clone-place-repo {

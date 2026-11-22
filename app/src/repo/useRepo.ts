@@ -1,6 +1,6 @@
 // Data for one open repo: refs, status, paged graph rows, live events,
 // streaming operations and error reporting.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { bridge, call, toRpcError } from "../bridge";
 import type { GraphRow, Refs, RepoInfo, Request, RpcError, Status, UndoEntry } from "../protocol";
 import { errorHint } from "../core/changes";
@@ -69,7 +69,12 @@ export const REFS_BATCH_MS = 80;
 let clientSeq = 0;
 const newClientId = () => `ui-${Date.now().toString(36)}-${++clientSeq}`;
 
-export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean, onDisconnected: (detail: string) => void) {
+/**
+ * `readOnly`: a read-only view (nothing writes, so no undo history). A bare repository, read-only or
+ * not, has no work tree: its status and undo history are never asked for.
+ */
+export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean, onDisconnected: (detail: string) => void, readOnly = false) {
+  const noTree = readOnly || !!initial.bare;
   const [info, setInfo] = useState(initial);
   const [refs, setRefs] = useState<Refs | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -157,15 +162,28 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
       } catch (e) {
         if (g !== genRef.current) return;
         readError(t("커밋 기록을 읽지 못했습니다"), e);
+        // A dead connection won't answer a retry: the reconnect starts over.
+        if (toRpcError(e).code === "disconnected") {
+          pending.current.delete(p);
+          failures.current.delete(p);
+          return;
+        }
         // Retry on our own with backoff; scrolling no longer floods requests.
         const n = (failures.current.get(p) ?? 0) + 1;
         failures.current.set(p, n);
-        if (n <= 4)
-          window.setTimeout(() => {
+        window.setTimeout(
+          () => {
             if (!alive.current || g !== genRef.current) return;
             pending.current.delete(p);
+            if (n > 4) {
+              // Out of retries: the next scroll may try afresh.
+              failures.current.delete(p);
+              return;
+            }
             void loadPageRef.current(p);
-          }, 1000 * 2 ** (n - 1));
+          },
+          n <= 4 ? 1000 * 2 ** (n - 1) : 15000,
+        );
         return;
       } finally {
         if (pending.current.get(p) === g && !failures.current.has(p)) pending.current.delete(p);
@@ -204,13 +222,14 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   // ───────────── refresh ─────────────
 
   const refreshStatusNow = useCallback(async () => {
+    if (noTree) return;
     try {
       const res = await call(sessionId, { type: "status" }, "status");
       if (alive.current) setStatus(res.status);
     } catch (e) {
       readError(t("변경 목록을 읽지 못했습니다"), e);
     }
-  }, [sessionId, readError]);
+  }, [sessionId, readError, noTree]);
 
   const refreshRefsNow = useCallback(async () => {
     try {
@@ -238,6 +257,7 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   const reloadGraph = useCallback(
     (newTotal: number) => {
       genRef.current += 1;
+      failures.current.clear();
       setGen(genRef.current);
       setTotal(newTotal);
       setInfo((i) => ({ ...i, commitCount: newTotal }));
@@ -309,9 +329,11 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
   }, [sessionId, refreshStatus, refreshRefs, reloadGraph, toast]);
 
   useEffect(() => {
+    // Only lines of the busy request itself: the quiet auto-fetch has no client id and must not
+    // overwrite a push or pull's line.
     return bridge.onProgress(({ sessionId: sid, clientId, line }) => {
       if (sid !== sessionId) return;
-      setBusy((b) => (b && (!clientId || clientId === b.clientId) ? { ...b, line } : b));
+      setBusy((b) => (b && clientId === b.clientId && b.line !== line ? { ...b, line } : b));
     });
   }, [sessionId]);
 
@@ -354,13 +376,14 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
 
   const [undo, setUndo] = useState<{ undo: UndoEntry | null; redo: UndoEntry | null }>({ undo: null, redo: null });
   const refreshUndo = useCallback(async () => {
+    if (noTree) return;
     try {
       const r = await call(sessionId, { type: "undoInfo" }, "undo");
       if (alive.current) setUndo({ undo: r.undo, redo: r.redo });
     } catch {
       /* an older server has no undo history: the buttons stay off */
     }
-  }, [sessionId]);
+  }, [sessionId, noTree]);
   // Ask again after every refs change (mutations, RefsChanged) and on (re)connect.
   useEffect(() => {
     if (connected) void refreshUndo();
@@ -407,36 +430,40 @@ export function useRepo(sessionId: string, initial: RepoInfo, connected: boolean
     if (busy) void bridge.cancel(sessionId, busy.clientId);
   }, [busy, sessionId]);
 
-  return {
-    loadedRows,
-    info,
-    refs,
-    status,
-    total,
-    version,
-    gen,
-    get,
-    ensure,
-    findRow,
-    headRow,
-    toasts,
-    toast,
-    dismissToast,
-    flash,
-    busy,
-    cancelBusy,
-    error,
-    setError,
-    latency,
-    stalled,
-    watchMode,
-    run,
-    undo,
-    refreshUndo,
-    refreshStatus,
-    refreshRefs,
-    readError,
-  };
+  // One object per change, so memoized children that take `api` aren't re-rendered by every state update here.
+  return useMemo(
+    () => ({
+      loadedRows,
+      info,
+      refs,
+      status,
+      total,
+      version,
+      gen,
+      get,
+      ensure,
+      findRow,
+      headRow,
+      toasts,
+      toast,
+      dismissToast,
+      flash,
+      busy,
+      cancelBusy,
+      error,
+      setError,
+      latency,
+      stalled,
+      watchMode,
+      run,
+      undo,
+      refreshUndo,
+      refreshStatus,
+      refreshRefs,
+      readError,
+    }),
+    [loadedRows, info, refs, status, total, version, gen, get, ensure, findRow, headRow, toasts, toast, dismissToast, flash, busy, cancelBusy, error, setError, latency, stalled, watchMode, run, undo, refreshUndo, refreshStatus, refreshRefs, readError],
+  );
 }
 
 export type RepoApi = ReturnType<typeof useRepo>;

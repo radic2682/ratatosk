@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useScrollFade } from "../ui/useScrollFade";
 
@@ -24,6 +24,98 @@ import type { RepoApi } from "./useRepo";
 import { AiMessageButton } from "../ai/AiMessageButton";
 import { OverlapTag } from "./OverlapChip";
 import type { Touch } from "./overlap";
+
+type RowApi = {
+  select: (path: string, staged: boolean, via: "pointer" | "key" | "arrow") => void;
+  stage: (paths: string[]) => void;
+  unstage: (paths: string[]) => void;
+  menu: (e: React.MouseEvent, f: FileChange, isStaged: boolean) => void;
+  merge: (path: string) => void;
+  resolve: (path: string, side: "ours" | "theirs") => void;
+  discard: (paths: string[]) => void;
+};
+
+/** One row of the change lists. Memoized: a status refresh re-renders only the rows whose data changed. */
+const ChangeRow = memo(function ChangeRow({
+  f,
+  isStaged,
+  selected,
+  flashing,
+  flashKey,
+  busy,
+  offline,
+  agentless,
+  touches,
+  rowApi,
+}: {
+  f: FileChange;
+  isStaged: boolean;
+  selected: boolean;
+  flashing: boolean;
+  flashKey: number;
+  busy: boolean;
+  offline: boolean;
+  agentless: boolean;
+  touches: Touch[] | undefined;
+  rowApi: React.RefObject<RowApi>;
+}) {
+  const api = {
+    stage: (p: string[]) => rowApi.current.stage(p),
+    unstage: (p: string[]) => rowApi.current.unstage(p),
+    merge: (p: string) => rowApi.current.merge(p),
+    resolve: (p: string, s: "ours" | "theirs") => rowApi.current.resolve(p, s),
+    discard: (p: string[]) => rowApi.current.discard(p),
+  };
+  return (
+    <FileRow
+      f={f}
+      selected={selected}
+      flash={flashing}
+      flashKey={flashKey}
+      onClick={(via) => rowApi.current.select(f.path, isStaged, via)}
+      onDoubleClick={() => (isStaged ? api.unstage([f.path]) : api.stage([f.path]))}
+      onContextMenu={(e) => rowApi.current.menu(e, f, isStaged)}
+      marker={touches ? <OverlapTag touches={touches} /> : undefined}
+      actions={
+        busy ? (
+          <span className="f-busy">
+            <Spinner size={13} />
+          </span>
+        ) : isStaged ? (
+          <IconButton tip={t("빼기")} className="sm" disabled={offline} onClick={() => api.unstage([f.path])}>
+            <Minus size={14} />
+          </IconButton>
+        ) : f.kind === "conflicted" ? (
+          <>
+            {f.added !== null && !agentless && (
+              <IconButton tip={t("병합 편집기에서 풀기")} className="sm" disabled={offline} onClick={() => api.merge(f.path)}>
+                <GitMerge size={14} />
+              </IconButton>
+            )}
+            <button type="button" className="mini-btn" disabled={offline} onClick={() => api.resolve(f.path, "ours")} data-tip={t("우리 쪽 내용으로 해결하고 스테이징")}>
+              {t("우리 것")}
+            </button>
+            <button type="button" className="mini-btn" disabled={offline} onClick={() => api.resolve(f.path, "theirs")} data-tip={t("상대 쪽 내용으로 해결하고 스테이징")}>
+              {t("상대 것")}
+            </button>
+            <IconButton tip={t("해결한 것으로 스테이징")} className="sm" disabled={offline} onClick={() => api.stage([f.path])}>
+              <Check size={14} />
+            </IconButton>
+          </>
+        ) : (
+          <>
+            <IconButton tip={t("변경 버리기")} className="sm danger" disabled={offline} onClick={() => api.discard([f.path])}>
+              <Undo2 size={14} />
+            </IconButton>
+            <IconButton tip={t("스테이징")} className="sm" disabled={offline} onClick={() => api.stage([f.path])}>
+              <Plus size={14} />
+            </IconButton>
+          </>
+        )
+      }
+    />
+  );
+});
 
 type Sel = { path: string; staged: boolean } | null;
 
@@ -425,67 +517,39 @@ export function ChangesPanel({
   const branchLabel = status ? status.branch ?? t("분리된 HEAD · {sha}", { sha: api.info.headSha?.slice(0, 7) ?? "" }) : api.info.headBranch ?? "";
   const len = summary.length;
 
+  /** Always the latest handlers, so the memoized rows below never re-render for a new closure. */
+  const rowApi = useRef<RowApi>(null as unknown as RowApi);
+  rowApi.current = {
+    select: (path, isStaged, via) => {
+      setSel({ path, staged: isStaged });
+      // Enter asks the diff for focus; a click or ↑/↓ clears the request so a pane opened
+      // later doesn't take focus from the list.
+      setFocusNonce((x) => (via === "key" ? x + 1 : 0));
+    },
+    stage,
+    unstage,
+    menu: fileMenu,
+    merge: setMergePath,
+    resolve,
+    discard: setDiscard,
+  };
+
   const list = (files: FileChange[], isStaged: boolean) =>
-    files.map((f) => {
-      const isSel = sel?.path === f.path && sel.staged === isStaged;
-      const flashing = flash.paths.has(f.path);
-      const fbusy = busyPaths.has(f.path);
-      return (
-        <FileRow
-          key={f.path}
-          f={f}
-          selected={isSel}
-          flash={flashing}
-          flashKey={flash.nonce}
-          onClick={(via) => {
-            setSel({ path: f.path, staged: isStaged });
-            // Enter asks the diff for focus; a click or ↑/↓ clears the request so a pane opened
-            // later doesn't take focus from the list.
-            setFocusNonce((x) => (via === "key" ? x + 1 : 0));
-          }}
-          onDoubleClick={() => (isStaged ? unstage([f.path]) : stage([f.path]))}
-          onContextMenu={(e) => fileMenu(e, f, isStaged)}
-          marker={overlaps?.get(f.path) ? <OverlapTag touches={overlaps.get(f.path)!} /> : undefined}
-          actions={
-            fbusy ? (
-              <span className="f-busy">
-                <Spinner size={13} />
-              </span>
-            ) : isStaged ? (
-              <IconButton tip={t("빼기")} className="sm" disabled={offline} onClick={() => unstage([f.path])}>
-                <Minus size={14} />
-              </IconButton>
-            ) : f.kind === "conflicted" ? (
-              <>
-                {f.added !== null && !agentless && (
-                  <IconButton tip={t("병합 편집기에서 풀기")} className="sm" disabled={offline} onClick={() => setMergePath(f.path)}>
-                    <GitMerge size={14} />
-                  </IconButton>
-                )}
-                <button type="button" className="mini-btn" disabled={offline} onClick={() => resolve(f.path, "ours")} data-tip={t("우리 쪽 내용으로 해결하고 스테이징")}>
-                  {t("우리 것")}
-                </button>
-                <button type="button" className="mini-btn" disabled={offline} onClick={() => resolve(f.path, "theirs")} data-tip={t("상대 쪽 내용으로 해결하고 스테이징")}>
-                  {t("상대 것")}
-                </button>
-                <IconButton tip={t("해결한 것으로 스테이징")} className="sm" disabled={offline} onClick={() => stage([f.path])}>
-                  <Check size={14} />
-                </IconButton>
-              </>
-            ) : (
-              <>
-                <IconButton tip={t("변경 버리기")} className="sm danger" disabled={offline} onClick={() => setDiscard([f.path])}>
-                  <Undo2 size={14} />
-                </IconButton>
-                <IconButton tip={t("스테이징")} className="sm" disabled={offline} onClick={() => stage([f.path])}>
-                  <Plus size={14} />
-                </IconButton>
-              </>
-            )
-          }
-        />
-      );
-    });
+    files.map((f) => (
+      <ChangeRow
+        key={f.path}
+        f={f}
+        isStaged={isStaged}
+        selected={sel?.path === f.path && sel.staged === isStaged}
+        flashing={flash.paths.has(f.path)}
+        flashKey={flash.nonce}
+        busy={busyPaths.has(f.path)}
+        offline={offline}
+        agentless={agentless}
+        touches={overlaps?.get(f.path)}
+        rowApi={rowApi}
+      />
+    ));
 
   const fade = useScrollFade<HTMLDivElement>();
 

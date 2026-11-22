@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { IconButton } from "../ui/primitives";
 import { cx } from "../ui/util";
 import { DiffBody, MODE_KEY, WRAP_KEY, type DiffProps } from "./DiffView";
+import { hasOpenOverlay } from "../ui/overlays";
 
 export interface DiffPaneExtras {
   onClose: () => void;
@@ -74,7 +75,7 @@ export function DiffOverlay(p: DiffProps & DiffPaneExtras) {
       const el = ref.current;
       // A background tab keeps its pane mounted but hidden: only the shown one answers.
       if (e.isComposing || e.defaultPrevented || !el || el.closest("[hidden]")) return;
-      if (document.querySelector(".scrim, .ctx-menu") || el.parentElement?.querySelector(".sideview")) return;
+      if (hasOpenOverlay(".scrim, .ctx-menu") || el.parentElement?.querySelector(".sideview")) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest(".term-panel")) return;
       if (e.key === "Escape" && !editable(target)) {

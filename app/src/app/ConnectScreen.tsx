@@ -32,6 +32,8 @@ export function ConnectScreen({
   hosts,
   hostsError,
   onConnect,
+  onOpenView,
+  onPlaceShown,
   onCancel,
   onRetryHosts,
   onDemo,
@@ -44,6 +46,10 @@ export function ConnectScreen({
   hostsError: string | null;
   /** `cloneRepo`: connect, then open the repo picker with the Clone dialog filled in for it. */
   onConnect: (target: string, repoPath?: string, cloneRepo?: ForgeRepo) => void;
+  /** Opens a repository of a connected account read-only in this tab (no folder, nothing can change). */
+  onOpenView: (repo: ForgeRepo, accountId: string) => void;
+  /** The place chooser was opened from `tab.choosePlace`; the tab can forget it. */
+  onPlaceShown: () => void;
   onCancel: () => void;
   onRetryHosts: () => void;
   /** Opens the built-in example repo (no server). */
@@ -65,7 +71,11 @@ export function ConnectScreen({
   const shown = recentAll ? recents : recents.slice(0, collapsed);
   const freeValid = isSshTarget(free);
   const accounts = useConnectedAccounts();
-  const [cloneRepo, setCloneRepo] = useState<ForgeRepo | null>(null);
+  const [cloneRepo, setCloneRepo] = useState<ForgeRepo | null>(() => tab.choosePlace ?? null);
+  // A read-only tab's Clone button opens the chooser here; the hand-off is used up once it shows.
+  useEffect(() => {
+    if (tab.choosePlace) onPlaceShown();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // The address box doubles as a filter of the ssh host list; Up/Down then walk the rows.
   const [hostsAll, setHostsAll] = useState(() => readJson<unknown>(HOSTS_EXPANDED_KEY, false) === true);
   const [activeHost, setActiveHost] = useState(-1);
@@ -182,14 +192,22 @@ export function ConnectScreen({
               {tab.conn === "uploading" ? <UploadCloud size={16} /> : <Spinner size={16} />}
               <div className="connecting-text">
                 <b>
-                  {tab.conn === "uploading"
-                    ? t("서버에 ratatosk를 올리는 중")
-                    : tab.conn === "ready"
-                      ? t("저장소 여는 중")
-                      : t("{host}에 연결하는 중", { host: tab.hostLabel ?? tab.target ?? "" })}
+                  {tab.view
+                    ? tab.viewSync
+                      ? t("{name:을} 가져오는 중", { name: tab.view.repo.fullName })
+                      : t("{name:을} 여는 중", { name: tab.view.repo.fullName })
+                    : tab.conn === "uploading"
+                      ? t("서버에 ratatosk를 올리는 중")
+                      : tab.conn === "ready"
+                        ? t("저장소 여는 중")
+                        : t("{host}에 연결하는 중", { host: tab.hostLabel ?? tab.target ?? "" })}
                 </b>
                 <span>
-                  {(isLocalTarget(tab.target) ? null : tab.connDetail) ??
+                  {tab.view
+                    ? tab.viewSync
+                      ? t("처음 한 번은 시간이 걸립니다. 다음부터는 바뀐 것만 받습니다.")
+                      : t("이 컴퓨터에서 서버 프로그램을 시작합니다.")
+                    : (isLocalTarget(tab.target) ? null : tab.connDetail) ??
                     (tab.conn === "uploading"
                       ? t("처음 한 번만 올립니다.")
                       : tab.conn === "ready"
@@ -219,7 +237,7 @@ export function ConnectScreen({
               </button>
             </div>
             {tab.target && (
-              <Button onClick={() => onConnect(tab.target!, tab.pendingRepo)}>
+              <Button onClick={() => (tab.view ? onOpenView(tab.view.repo, tab.view.accountId) : onConnect(tab.target!, tab.pendingRepo))}>
                 <RotateCw size={13} />
                 {t("다시 시도")}
               </Button>
@@ -392,7 +410,9 @@ export function ConnectScreen({
           </p>
         </section>
 
-        {accounts && accounts.length > 0 && <CloneRepoList key={accounts.map((a) => a.id).join()} accounts={accounts} compact disabled={busy} onPick={setCloneRepo} />}
+        {accounts && accounts.length > 0 && (
+          <CloneRepoList key={accounts.map((a) => a.id).join()} accounts={accounts} compact disabled={busy} onPick={(repo, accountId) => onOpenView(repo, accountId)} onClone={(repo) => setCloneRepo(repo)} />
+        )}
 
         <button type="button" className="demo-row" onClick={onDemo} disabled={busy}>
           <BookOpen size={16} className="host-ic accent-ic" />

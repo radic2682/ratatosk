@@ -592,8 +592,8 @@ hint: its remote counterpart. Pull first, then push again.`);
       return HOSTS;
     },
 
-    async connect(target) {
-      const id = `s${++seq}`;
+    async connect(target, _mode, _viewAccount, sessionId) {
+      const id = sessionId && !sessions.has(sessionId) ? sessionId : `s${++seq}`;
       const alias = target.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
       const host = HOSTS.find((h) => h.alias === target || h.alias === alias);
       if (demoMode) {

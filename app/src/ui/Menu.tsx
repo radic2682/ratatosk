@@ -17,6 +17,8 @@ export type MenuItem =
       /** Shown as a tooltip, e.g. why it is disabled. */
       tip?: string;
       checked?: boolean;
+      /** Stays in a read-only tab's menu (core/viewMode.ts); every other item is left out there. */
+      read?: boolean;
       onSelect: () => void;
     }
   | { kind: "sep" }

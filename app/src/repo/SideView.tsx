@@ -10,6 +10,7 @@ import type { BlameLine, FileChange, FileDiff, HistoryEntry } from "../protocol"
 import { IconButton, Spinner } from "../ui/primitives";
 import { highlightLine, useSyntaxReady } from "../ui/syntax";
 import { cx } from "../ui/util";
+import { hasOpenOverlay } from "../ui/overlays";
 import { DiffView } from "./DiffView";
 import { FileRow } from "./FileRow";
 
@@ -18,22 +19,25 @@ export type Side =
   | { kind: "blame"; path: string; rev: string | null }
   | { kind: "compare"; from: string; to: string | null; fromLabel: string; toLabel: string };
 
-function useEsc(onClose: () => void) {
+function useEsc(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !document.querySelector(".scrim, .diff-overlay, .ctx-menu")) {
+      // A background tab keeps its side view mounted but hidden: only the shown one answers.
+      const el = ref.current;
+      if (!el || el.closest("[hidden]")) return;
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && !hasOpenOverlay(".scrim, .diff-overlay, .ctx-menu")) {
         e.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, [onClose, ref]);
 }
 
 function Frame({ icon, title, sub, onClose, children }: { icon: React.ReactNode; title: string; sub: string; onClose: () => void; children: React.ReactNode }) {
-  useEsc(onClose);
   const ref = useRef<HTMLDivElement>(null);
+  useEsc(onClose, ref);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>(".sv-close")?.focus();
   }, []);

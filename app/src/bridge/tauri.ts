@@ -38,7 +38,8 @@ export function createTauriBridge(): Bridge {
   return {
     kind: "tauri",
     listHosts: () => invoke<HostEntry[]>("list_hosts"),
-    connect: (target, mode) => invoke<ConnectResult>("connect", mode && mode !== "auto" ? { target, mode } : { target }),
+    connect: (target, mode, viewAccount, sessionId) =>
+      invoke<ConnectResult>("connect", { target, ...(mode && mode !== "auto" ? { mode } : {}), ...(viewAccount ? { viewAccount } : {}), ...(sessionId ? { sessionId } : {}) }),
     disconnect: (sessionId) => invoke<void>("disconnect", { sessionId }),
     rpc: (sessionId, req: Request, clientId?: string) => invoke<Response>("rpc", clientId ? { sessionId, req, clientId } : { sessionId, req }),
     cancel: (sessionId, clientId) => invoke<void>("cancel", { sessionId, clientId }),

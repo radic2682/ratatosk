@@ -73,6 +73,8 @@ export function CommitInfo({
   /** A stash's untracked files live in its third parent (`stash push -u`). */
   const [untracked, setUntracked] = useState<FileChange[] | null>(null);
   const seq = useRef(0);
+  /** Stepping through commits with the arrow keys: only the one that stays selected is fetched. */
+  const detailLoaded = useRef(false);
   const fileChange = file ? (detail?.files ?? []).concat(untracked ?? []).find((f) => f.path === file) : undefined;
   const isUntracked = (path: string | null) => !!path && !!untracked?.some((f) => f.path === path) && !detail?.files.some((f) => f.path === path);
 
@@ -82,7 +84,7 @@ export function CommitInfo({
     setErr(null);
     setFile(null);
     setUntracked(null);
-    call(sessionId, { type: "commitDetail", sha }, "commitDetail")
+    const load = () => call(sessionId, { type: "commitDetail", sha }, "commitDetail")
       .then((r) => {
         if (!alive) return;
         setDetail(r.detail);
@@ -92,8 +94,15 @@ export function CommitInfo({
             .catch(() => {});
       })
       .catch((e) => alive && setErr(toRpcError(e).message));
+    // The first selection loads at once; later ones wait a moment (a stale answer is dropped by `alive`).
+    const timer = detailLoaded.current ? window.setTimeout(load, 80) : undefined;
+    if (timer === undefined) {
+      detailLoaded.current = true;
+      void load();
+    }
     return () => {
       alive = false;
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [sessionId, sha]);
 

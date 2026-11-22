@@ -1359,3 +1359,41 @@ async fn repo_list_pages_never_leave_the_origin() {
     core.list_repos(&acct.id, false).await.unwrap();
     assert_eq!(mock.count("/api/v1/user/repos"), 1);
 }
+
+#[tokio::test]
+async fn a_view_gets_its_credentials_through_the_environment_only() {
+    let mock = Mock::start(|_| {
+        Box::new(move |r: &Req| match r.path.as_str() {
+            "/api/v1/user" => json(200, serde_json::json!({"login": "frank"})),
+            _ => json(404, serde_json::json!({})),
+        })
+    });
+    let (core, _) = core();
+    let acct = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let env = core.view_git_env(&acct.id).unwrap();
+    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let key = get("GIT_CONFIG_KEY_0").unwrap();
+    assert_eq!(key, format!("http.{}/.extraheader", mock.base));
+    let value = get("GIT_CONFIG_VALUE_0").unwrap();
+    assert!(value.starts_with("Authorization: Basic "));
+    // the token is only inside the base64, never plain
+    assert!(!key.contains(TOKEN) && !value.contains(TOKEN));
+    assert_eq!(get("GIT_TERMINAL_PROMPT").as_deref(), Some("0"));
+    assert_eq!(
+        core.view_git_env("nope").unwrap_err().code,
+        ErrCode::NoAccount
+    );
+    // no account, no clone; a bad name is refused before anything runs; no folder, no copy
+    assert_eq!(
+        core.open_view("nope", "o/r").await.unwrap_err().code,
+        ErrCode::NoAccount
+    );
+    assert_eq!(
+        core.open_view(&acct.id, "../x").await.unwrap_err().code,
+        ErrCode::Invalid
+    );
+    assert_eq!(
+        core.open_view(&acct.id, "o/r").await.unwrap_err().code,
+        ErrCode::Storage
+    );
+}

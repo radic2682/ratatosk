@@ -1,18 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { stepZoom } from "./ui/zoom";
-import { bridge, call, DEMO_REPO, DEMO_TARGET, isDemoTarget, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
+import { bridge, call, DEMO_REPO, DEMO_TARGET, isDemoTarget, newSessionId, LOCAL_TARGET, toRpcError, type HostEntry, type PromptPayload, type UpdateInfo } from "./bridge";
 import { onAppRequest, type SettingsSection } from "./app/appEvents";
 import { RestoreScreen } from "./app/RestoreScreen";
 import { TourHost } from "./app/Tour";
 import { modeFor, usePrefs } from "./core/prefs";
 import { loadSession, saveSession, sessionOf, type SavedSession } from "./core/session";
 import { GlobalNotices, UpdateNotice } from "./app/Notices";
-import type { ForgeRepo } from "./forge/api";
+import { forge, toForgeError, type ForgeRepo } from "./forge/api";
+import { errorLine } from "./forge/util";
+import { sameView, type TabView } from "./core/viewMode";
 import { ConnectScreen } from "./app/ConnectScreen";
 import { PromptDialog } from "./app/PromptDialog";
 import { RepoOpening } from "./app/RepoOpening";
 import { RepoPicker } from "./app/RepoPicker";
-import { hostLabel, newTab, type Tab } from "./app/tabs";
+import { hostLabel, newTab, patchTabs, type Tab } from "./app/tabs";
 import { TitleBar } from "./app/TitleBar";
 import { demo, isDemo } from "./demo";
 import type { RepoInfo } from "./protocol";
@@ -61,13 +63,14 @@ export default function App() {
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
   const hostsRef = useRef<HostEntry[]>([]);
-  /** Tabs waiting on `connect`, oldest first; connection events for unknown sessions go to the first. */
-  const pendingConnects = useRef<string[]>([]);
+  /** Session id of each tab's connect attempt in progress (made here, so cancel can stop ssh and events can be routed). */
+  const connectIds = useRef(new Map<string, string>());
   /** Bumped per connect attempt so a cancelled attempt's late result is dropped. */
   const attempt = useRef(new Map<string, number>());
 
   const patch = useCallback((id: string, p: Partial<Tab> | ((t: Tab) => Partial<Tab>)) => {
-    setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...(typeof p === "function" ? p(t) : p) } : t)));
+    // Same state when nothing changed (a periodic latency event), so no tab re-renders.
+    setTabs((ts) => patchTabs(ts, id, p));
   }, []);
 
   /** `quiet`: refresh in place (new tab) without the loading state. */
@@ -106,15 +109,17 @@ export default function App() {
     const offPromptClosed = bridge.onPromptClosed(({ promptId }) => setPrompts((q) => q.filter((x) => x.promptId !== promptId)));
     const offConn = bridge.onConnection((c) => {
       const owner = tabsRef.current.find((t) => t.sessionId === c.sessionId);
-      const id = owner?.id ?? pendingConnects.current[0];
+      const attemptTab = [...connectIds.current].find(([, sid]) => sid === c.sessionId)?.[0];
+      const id = owner?.id ?? attemptTab;
       if (!id) return;
       // While a connect is pending, "ready" waits for connect() itself (and openRepo on
       // reconnect), so the tab never shows "connected" against a session it doesn't own yet.
-      const pending = pendingConnects.current.includes(id) && c.sessionId !== tabsRef.current.find((t) => t.id === id)?.sessionId;
+      const pending = connectIds.current.get(id) === c.sessionId && c.sessionId !== owner?.sessionId;
       patch(id, (t) => ({
         conn: c.state === "ready" && pending ? t.conn : c.state,
         connDetail: c.detail ?? (c.state === "closed" ? t.connDetail : null),
-        latencyMs: c.latencyMs ?? t.latencyMs,
+        // The repo view measures its own round trip; this is only the first value.
+        latencyMs: t.latencyMs != null ? t.latencyMs : (c.latencyMs ?? t.latencyMs),
       }));
     });
     return () => {
@@ -124,18 +129,29 @@ export default function App() {
     };
   }, [patch]);
 
-  /** Sessions connected but not yet handed to their tab (cancel must close them). */
-  const inflight = useRef(new Map<string, string>());
-
   const connect = useCallback(
-    async (tabId: string, target: string, repoPath?: string, cloneRepo?: ForgeRepo) => {
+    async (tabId: string, target: string, repoPath?: string, cloneRepo?: ForgeRepo, view?: TabView) => {
       const n = (attempt.current.get(tabId) ?? 0) + 1;
       attempt.current.set(tabId, n);
       const live = () => attempt.current.get(tabId) === n && tabsRef.current.some((t) => t.id === tabId);
-      pendingConnects.current.push(tabId);
-      patch(tabId, { target, hostLabel: hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath, pendingClone: cloneRepo });
+      // A newer attempt replaces the older one: stop the old ssh.
+      const older = connectIds.current.get(tabId);
+      if (older) void bridge.disconnect(older).catch(() => {});
+      const sid = newSessionId(target);
+      connectIds.current.set(tabId, sid);
+      patch(tabId, { target, hostLabel: view ? view.repo.fullName : hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath, pendingClone: cloneRepo, view, viewSync: !!view });
+      let syncing = !!view;
       try {
-        const res = await bridge.connect(target, isDemoTarget(target) ? undefined : modeFor(target));
+        if (view) {
+          // A read-only view: the app's bare copy of the repository first (clone, or fetch), then the
+          // local server opens that folder.
+          const synced = await forge.openView(view.accountId, view.repo.fullName);
+          if (!live()) return;
+          repoPath = synced.path;
+          syncing = false;
+          patch(tabId, { viewSync: false, pendingRepo: repoPath });
+        }
+        const res = await bridge.connect(target, isDemoTarget(target) ? undefined : modeFor(target), view?.accountId, sid);
         if (!live()) {
           void bridge.disconnect(res.sessionId).catch(() => {});
           return;
@@ -146,44 +162,63 @@ export default function App() {
         }
         // Reopen first; the repo view only gets the new session once the server has the repo
         // open, otherwise its first reads race openRepo and fail with noRepo.
-        inflight.current.set(tabId, res.sessionId);
         try {
           const opened = await call(res.sessionId, { type: "openRepo", path: repoPath }, "repo");
           if (!live()) {
             void bridge.disconnect(res.sessionId).catch(() => {});
             return;
           }
-          if (!isDemoTarget(target)) rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
+          if (!isDemoTarget(target) && !view) rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
           patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "repo", info: opened.info, pendingRepo: undefined });
         } catch (e) {
-          if (!live()) return;
+          if (!live()) {
+            void bridge.disconnect(res.sessionId).catch(() => {});
+            return;
+          }
+          if (view) {
+            // No folder picker for a view: back to the connect screen, with a way to try again.
+            void bridge.disconnect(res.sessionId).catch(() => {});
+            patch(tabId, { conn: "idle", pendingRepo: undefined, viewSync: false, error: toRpcError(e).message });
+            return;
+          }
           patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "picker", pendingRepo: undefined, pickerPath: parentDir(repoPath), error: toRpcError(e).message });
-        } finally {
-          inflight.current.delete(tabId);
         }
       } catch (e) {
         if (attempt.current.get(tabId) !== n) return;
+        if (view && syncing) {
+          // The copy could not be made: say why on the connect screen (git's own words under 자세히).
+          const fe = toForgeError(e);
+          if (fe.code !== "cancelled") patch(tabId, { conn: "idle", viewSync: false, pendingRepo: undefined, error: errorLine(fe) + (fe.detail ? "\n\n" + fe.detail : "") });
+          else patch(tabId, { conn: "idle", viewSync: false, pendingRepo: undefined, view: undefined });
+          return;
+        }
         const err = toRpcError(e);
         // Cancelling an ssh prompt cancels the connect: no error to show (the backend says so in words).
         const cancelled = err.code === "cancelled" || /^(연결을 취소했습니다|Connection cancelled)\.?$/.test(err.message.trim()); // i18n-ignore
         patch(tabId, (t) => ({ conn: t.phase === "repo" ? "closed" : "idle", error: cancelled ? undefined : err.message, connDetail: t.phase === "repo" ? err.message : null }));
       } finally {
-        pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
+        if (connectIds.current.get(tabId) === sid) connectIds.current.delete(tabId);
       }
     },
     [patch],
   );
 
 
+  /** Stops the backend's clone or fetch of a read-only tab that is still making its copy. */
+  const stopViewSync = (t: Tab | undefined) => {
+    if (t?.view && t.viewSync) void forge.cancelView(t.view.accountId, t.view.repo.fullName).catch(() => {});
+  };
+
   const cancelConnect = (tabId: string) => {
     attempt.current.set(tabId, (attempt.current.get(tabId) ?? 0) + 1);
-    pendingConnects.current = pendingConnects.current.filter((x) => x !== tabId);
-    const sid = inflight.current.get(tabId);
+    // Stops ssh (or the repo open that follows it) for this attempt.
+    const sid = connectIds.current.get(tabId);
     if (sid) {
-      inflight.current.delete(tabId);
+      connectIds.current.delete(tabId);
       void bridge.disconnect(sid).catch(() => {});
     }
-    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined, pendingClone: undefined }));
+    stopViewSync(tabsRef.current.find((x) => x.id === tabId));
+    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined, pendingClone: undefined, view: undefined, viewSync: false }));
   };
 
   const addTab = useCallback((from?: string) => {
@@ -199,6 +234,12 @@ export default function App() {
     (id: string) => {
       const t = tabsRef.current.find((x) => x.id === id);
       if (t?.sessionId) void bridge.disconnect(t.sessionId);
+      const pendingSid = connectIds.current.get(id);
+      if (pendingSid) {
+        connectIds.current.delete(id);
+        void bridge.disconnect(pendingSid).catch(() => {});
+      }
+      stopViewSync(t);
       attempt.current.set(id, (attempt.current.get(id) ?? 0) + 1);
       const rest = tabsRef.current.filter((x) => x.id !== id);
       if (rest.length === 0) {
@@ -220,7 +261,22 @@ export default function App() {
 
   const leaveToConnect = (t: Tab) => {
     if (t.sessionId) void bridge.disconnect(t.sessionId);
-    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined, ...(t.demo ? { demo: false, target: undefined, hostLabel: undefined } : {}) });
+    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined, view: undefined, viewSync: false, ...(t.demo || t.view ? { demo: false, target: undefined, hostLabel: undefined } : {}) });
+  };
+
+  /** Opens a forge repository read-only in this tab (or goes to the tab that already shows it). */
+  const openView = (tabId: string, repo: ForgeRepo, accountId: string) => {
+    const view: TabView = { accountId, repo };
+    const open = tabsRef.current.find((x) => x.id !== tabId && x.view && sameView(x.view, view));
+    if (open) return setActive(open.id);
+    void connect(tabId, LOCAL_TARGET, undefined, undefined, view);
+  };
+
+  /** The Clone button of a read-only tab: the place chooser, on a new tab so the view stays open. */
+  const cloneFromView = (t: Tab) => {
+    if (!t.view) return;
+    const id = addTab(t.id);
+    patch(id, { choosePlace: t.view.repo });
   };
 
   /** Opens the example repo: its existing tab, else this blank tab, else a new one. */
@@ -281,7 +337,8 @@ export default function App() {
       return;
     }
     const s = sessionOf(
-      tabs.map((x) => ({ id: x.id, target: x.target, path: x.restore ? x.restorePath : (x.info?.root ?? x.pendingRepo), demo: x.demo })),
+      // A read-only view's folder is the app's own cache: such tabs are left out, like the example.
+      tabs.map((x) => ({ id: x.id, target: x.target, path: x.restore ? x.restorePath : (x.info?.root ?? x.pendingRepo), demo: x.demo || !!x.view })),
       active,
     );
     // Keep the last session until it is taken or something new replaces it.
@@ -328,6 +385,8 @@ export default function App() {
         e.preventDefault();
         return;
       }
+      // A dialog (or the tour) owns the keyboard: tab chords would leave it over another tab.
+      if ((k === "t" || k === "w" || e.key === "Tab") && document.querySelector(".scrim, .tour-layer")) return;
       if (k === "t") {
         e.preventDefault();
         addTab();
@@ -412,8 +471,9 @@ export default function App() {
               theme={theme.effective}
               onTheme={theme.set}
               onUpdate={setUpdate}
-              onReconnect={() => t.target && connect(t.id, t.target, t.info?.root)}
-              onOpenPicker={() => patch(t.id, { phase: "picker", pickerPath: t.info ? parentDir(t.info.root) : undefined })}
+              onReconnect={() => t.target && (t.view ? connect(t.id, t.target, undefined, undefined, t.view) : connect(t.id, t.target, t.info?.root))}
+              onOpenPicker={() => (t.view ? leaveToConnect(t) : patch(t.id, { phase: "picker", pickerPath: t.info ? parentDir(t.info.root) : undefined }))}
+              onCloneView={() => cloneFromView(t)}
               onDisconnected={(detail) => patch(t.id, (x) => (x.conn === "closed" ? {} : { conn: "closed", connDetail: detail }))}
               onStalled={(stalled) => patch(t.id, (x) => ((x.stalled ?? false) === stalled ? {} : { stalled }))}
               onOpenRepoTab={(path) => {
@@ -455,6 +515,8 @@ export default function App() {
                     hosts={hosts}
                     hostsError={hostsError}
                     onConnect={(target, repo, clone) => connect(t.id, target, repo, clone)}
+                    onOpenView={(repo, accountId) => openView(t.id, repo, accountId)}
+                    onPlaceShown={() => patch(t.id, { choosePlace: undefined })}
                     onCancel={() => cancelConnect(t.id)}
                     onRetryHosts={() => loadHosts()}
                     onDemo={openDemoTab}

@@ -207,6 +207,9 @@ pub struct ConnectOptions {
     pub attempt: Option<Arc<Attempt>>,
     /// The exe that answers `serve` for `:local` (default: this app; tests).
     pub local_exe: Option<PathBuf>,
+    /// Extra environment for the local server and the git it runs (the read-only view's
+    /// credentials for fetching missing file contents; never written to a file or a log).
+    pub local_env: Vec<(String, String)>,
     /// Agent, agentless or auto (see [`crate::agentless`]).
     pub mode: crate::agentless::ConnectMode,
 }
@@ -223,6 +226,7 @@ impl ConnectOptions {
             ssh_path: None,
             attempt: None,
             local_exe: None,
+            local_env: Vec::new(),
             mode: crate::agentless::ConnectMode::default(),
         }
     }
@@ -1286,6 +1290,9 @@ fn connect_local(
     });
     let mut cmd = crate::local::server_command(opts.local_exe.as_deref())
         .map_err(|e| msg_local_start_failed(&e))?;
+    for (k, v) in &opts.local_env {
+        cmd.env(k, v);
+    }
     configure_child(&mut cmd);
     let job = Arc::new(job::Job::new());
     if job.is_none() {

@@ -39,6 +39,8 @@ export const ForgeSection = memo(function ForgeSection(p: {
   issues: Loadable<Listed<Issue>>;
   selected: number | null;
   canCreate: boolean;
+  /** Read-only view: no create button at all. */
+  hideCreate?: boolean;
   createTip: string;
   onRefresh: () => void;
   onOpen: (n: number) => void;
@@ -69,9 +71,11 @@ export const ForgeSection = memo(function ForgeSection(p: {
         </button>
         {!p.connectHint && (
           <>
-            <IconButton tip={t("{pr} 만들기", { pr: word })} className="sm sh-act" disabled={!p.canCreate} data-tip={p.canCreate ? t("{pr} 만들기", { pr: word }) : p.createTip} onClick={p.onCreate}>
-              <GitPullRequestCreate size={13} />
-            </IconButton>
+            {!p.hideCreate && (
+              <IconButton tip={t("{pr} 만들기", { pr: word })} className="sm sh-act" disabled={!p.canCreate} data-tip={p.canCreate ? t("{pr} 만들기", { pr: word }) : p.createTip} onClick={p.onCreate}>
+                <GitPullRequestCreate size={13} />
+              </IconButton>
+            )}
             <IconButton tip={t("새로 고침")} className="sm sh-act" disabled={p.prs.loading} onClick={p.onRefresh}>
               {p.prs.loading && p.prs.data ? <Spinner size={13} /> : <RefreshCw size={13} />}
             </IconButton>

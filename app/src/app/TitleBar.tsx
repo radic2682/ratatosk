@@ -12,8 +12,10 @@ import { cx } from "../ui/util";
 import { usePlatform } from "../ui/platform";
 import type { Tab } from "./tabs";
 import { repoName } from "../core/session";
+import { viewTitle } from "../core/viewMode";
 
 export function tabTitle(tab: Tab): { name: string; host?: string } {
+  if (tab.view) return { name: viewTitle(tab.view) };
   if (tab.phase === "repo" && tab.info) return { name: tab.info.name, host: tab.demo ? undefined : tab.hostLabel };
   if (tab.restore && tab.target) return { name: tab.restorePath ? repoName(tab.restorePath) : tab.hostLabel ?? tab.target, host: tab.restorePath ? tab.hostLabel : undefined };
   if (tab.phase === "picker") return { name: t("저장소 고르기"), host: tab.hostLabel };
@@ -130,6 +132,7 @@ export function TitleBar({
               <span className={cx("st", dot)} />
               <span className="tab-name">{name}</span>
               {tab.demo && <span className="tab-badge">{t("예제")}</span>}
+              {tab.view && <span className="tab-badge">{t("읽기 전용")}</span>}
               {host && <span className="tab-host">{host}</span>}
               <button
                 type="button"
