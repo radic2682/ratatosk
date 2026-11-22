@@ -37,6 +37,7 @@ Your code lives on a build server, a lab machine or a cloud VM. Terminal git wor
 - **Live.** The server watches the working tree. Edit a file over SSH, in a terminal or from a build script, and Ratatosk updates the changes list and the graph on its own.
 - **A real graph.** Branches, merges and tags drawn as lanes with ref chips, not a list of commits.
 - **Your own PC too.** "This computer" opens repositories on the PC Ratatosk runs on, with the same graph and tools and no SSH. It uses the Git you already have installed.
+- **Your accounts, without cloning.** Connect a GitHub, GitLab or Forgejo account and your repositories are listed on the start screen. Click one and it opens read-only, with no folder to pick: the graph, commits, diffs, branches and pull requests. Clone it when you want to work on it.
 - **Built for closed networks.** Ratatosk uploads one static binary to your home folder on the server. It talks to the app over the SSH connection you already have. It opens no ports, needs no port forwarding, needs no Node or Python on the server, and makes no network connections of its own.
 
 ## How it works
@@ -78,6 +79,7 @@ When the file is already there, Ratatosk uses it and uploads nothing. See the [F
 
 - **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, passphrase, host key) come up as dialogs. Connecting can be cancelled.
 - **Open repositories:** browse folders on the server, find repositories under a folder, clone or create one on the server (cloning can pick from the repositories of your connected GitHub, GitLab and Forgejo accounts). Recent repositories are remembered per server. One tab per repository, with several servers open at once.
+- **Read-only view:** a repository of a connected account opens from the start screen without a folder. Ratatosk keeps a small copy in its own data folder (history first, file contents only when a diff needs them) and fetches only what changed the next time. Everything that writes is hidden; Fetch, the graph, commit details, diffs, branches, tags and pull requests stay. The token reaches git only through its environment, for the account's own server.
 - **Graph:** a virtualized commit graph with rounded lanes, branch and tag chips and a row for working changes on top. Hide branches or show only some. Optional Gravatar photos in the commit dots (off by default).
 - **Changes:** stage, unstage or discard whole files, single hunks or selected lines. Syntax highlighting, word-level changes, ignore whitespace, side-by-side or inline diffs, image diffs, and a large diff view.
 - **Commit:** amend, sign-off, skip hooks, co-authors, the server's commit template, and undo the last commit.
@@ -103,6 +105,9 @@ When the file is already there, Ratatosk uses it and uploads nothing. See the [F
 </p>
 <p align="center">
   <img src="design/screens/terminal-light.png" width="720" alt="The built-in terminal docked under the commit graph, in the repository folder on the server">
+</p>
+<p align="center">
+  <img src="design/screens/view-light.png" width="720" alt="A repository of a connected account opened read-only: the graph and commit details, with Open on the web and Clone above the graph">
 </p>
 <p align="center">
   <img src="design/screens/pr-panel-light.png" width="720" alt="A pull request open over the graph, with checks, review state and its description">
