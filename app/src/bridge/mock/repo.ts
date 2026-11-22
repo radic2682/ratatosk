@@ -27,7 +27,7 @@ import type {
   SubmoduleStatus,
   LfsLockInfo,
 } from "../../protocol";
-import { AUTHORS, commitMessage, countHunks, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
+import { AUTHORS, commitMessage, countHunks, demoText, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
 import { compactDowns, dateOrder, layoutRows, mockAuthorTime, type MockCommit } from "./lanes";
 
 interface Snap {
@@ -245,8 +245,8 @@ export class MockRepo {
     this.commits.reverse(); // newest first
 
     this.stashes = [
-      { message: "WIP on main: 실험용 레인 간격", sha: r.sha(), files: [this.modified("src/graph/lanes.ts", 2)] },
-      { message: "On fix/ssh-otp: 작업 중", sha: r.sha(), files: [this.modified("app/src-tauri/src/ssh.rs", 1)] },
+      { message: demoText("WIP on main: 실험용 레인 간격"), sha: r.sha(), files: [this.modified("src/graph/lanes.ts", 2)] },
+      { message: demoText("On fix/ssh-otp: 작업 중"), sha: r.sha(), files: [this.modified("app/src-tauri/src/ssh.rs", 1)] },
     ];
   }
 
