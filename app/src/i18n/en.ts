@@ -324,6 +324,7 @@ export const en: Record<string, string> = {
   "바뀐 파일을 덮어쓰게 되어 멈췄습니다. 먼저 커밋하거나 Stash하세요.": "Stopped because it would overwrite changed files. Commit or stash them first.",
   "작업 중인 변경이 있어 멈췄습니다. 먼저 커밋하거나 Stash하세요.": "Stopped because there are working changes. Commit or stash them first.",
   "Fast-forward할 수 없습니다. Merge나 Rebase 방식으로 Pull하세요.": "Can't fast-forward. Pull with merge or rebase instead.",
+  "git이 원격 서버의 키를 확인하지 못했습니다. 저장소가 있는 컴퓨터의 터미널에서 git fetch를 한 번 실행해 키를 받아들인 뒤 다시 시도하세요.": "git couldn't verify the remote server's key. In a terminal on the computer that has the repository, run git fetch once and accept the key, then try again.",
   "서버에서 원격 저장소 인증에 실패했습니다. 서버의 git 인증 설정을 확인하세요.": "The server couldn't sign in to the remote. Check git credentials on the server.",
   "서버에는 작은 실행 파일 하나만 올리고, 포트는 열지 않습니다.": "Ratatosk puts one small program on the server and opens no ports.",
   "줄 바꿈 끄기": "Turn off wrapping",

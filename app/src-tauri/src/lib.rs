@@ -210,12 +210,9 @@ async fn connect<R: Runtime>(
         Some(m) => agentless::ConnectMode::parse(m)
             .ok_or_else(|| generic_connect_error(format!("unknown connect mode {m:?}")))?,
     };
-    // Repositories on this computer need no ssh, so no askpass listener either.
-    let askpass = if local::is_local_target(&target) {
-        None
-    } else {
-        state.askpass(&app)
-    };
+    // Also for this computer: git runs ssh there too (a remote of the repository), and its
+    // prompts (host key, passphrase, password) need somewhere to be answered.
+    let askpass = state.askpass(&app);
     let askpass_env = match &askpass {
         Some(a) => Some(a.env().map_err(generic_connect_error)?),
         None => None,

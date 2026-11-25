@@ -83,6 +83,7 @@ describe("errorHint", () => {
     expect(errorHint("gitFailed", "fatal: Not possible to fast-forward, aborting.")).toContain("Fast-forward");
     expect(errorHint("gitFailed", "git push failed\n ! [rejected]        main -> main (stale info)\nerror: failed to push some refs")).toContain("Fetch");
     expect(errorHint("gitFailed", " ! [rejected]        main -> main (remote ref updated since checkout)")).toContain("Pull");
+    expect(errorHint("gitFailed", "git fetch failed\nHost key verification failed.\nfatal: Could not read from remote repository.")).toContain("git fetch를 한 번");
     const diverged = "hint: You have divergent branches and need to specify how to reconcile them.\nfatal: Need to specify how to reconcile divergent branches.";
     const { isDivergentPull } = await import("./changes");
     expect(isDivergentPull(diverged)).toBe(true);

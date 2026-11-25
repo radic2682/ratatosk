@@ -1220,6 +1220,8 @@ pub struct Session {
     meta: Mutex<SessionMeta>,
     /// Why the session ended (the `closed` event's detail), once it has.
     close_detail: Mutex<Option<String>>,
+    /// A local session keeps its askpass token until it ends (see `connect_local`).
+    prompts: Mutex<Option<AbandonPrompts>>,
 }
 
 impl std::fmt::Debug for Session {
@@ -1251,6 +1253,30 @@ impl Drop for AbandonPrompts {
     fn drop(&mut self) {
         if let Some(a) = &self.0 {
             a.abandon_session(&self.1);
+        }
+    }
+}
+
+/// Points the ssh that `cmd` runs (or that git runs under it) at the app's askpass relay.
+/// The token is registered for `session_id` and stays valid until
+/// [`askpass::Askpass::abandon_session`] for it.
+fn set_askpass_env(cmd: &mut Command, opts: &ConnectOptions, session_id: &str) {
+    for v in [
+        askpass::ENV_PORT,
+        askpass::ENV_TOKEN,
+        askpass::ENV_TARGET,
+        askpass::ENV_SESSION,
+    ] {
+        cmd.env_remove(v);
+    }
+    if let Some(ap) = &opts.askpass {
+        let token = opts
+            .askpass_server
+            .as_ref()
+            .map(|a| a.register_attempt(session_id))
+            .unwrap_or_else(|| ap.token.clone());
+        for (k, v) in askpass::ssh_env(ap, &token, opts.target.trim(), session_id) {
+            cmd.env(k, v);
         }
     }
 }
@@ -1293,6 +1319,10 @@ fn connect_local(
     for (k, v) in &opts.local_env {
         cmd.env(k, v);
     }
+    // The ssh that git starts (fetch, pull, push, clone) asks through the app. The token
+    // lives as long as the session, so it can ask at any time, and ends with the session.
+    let prompts = AbandonPrompts(opts.askpass_server.clone(), session_id.clone());
+    set_askpass_env(&mut cmd, &opts, &session_id);
     configure_child(&mut cmd);
     let job = Arc::new(job::Job::new());
     if job.is_none() {
@@ -1324,6 +1354,7 @@ fn connect_local(
             job,
             stderr: stderr_tail,
             stderr_thread,
+            prompts: Some(prompts),
         },
         Some(Box::new(stdin)),
         Box::new(BufReader::new(stdout)),
@@ -1382,25 +1413,7 @@ pub fn connect_with_id(
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for v in [
-        askpass::ENV_PORT,
-        askpass::ENV_TOKEN,
-        askpass::ENV_TARGET,
-        askpass::ENV_SESSION,
-    ] {
-        cmd.env_remove(v);
-    }
-    if let Some(ap) = &opts.askpass {
-        // A token for this attempt only; the listener rejects it once the attempt ends.
-        let token = opts
-            .askpass_server
-            .as_ref()
-            .map(|a| a.register_attempt(&session_id))
-            .unwrap_or_else(|| ap.token.clone());
-        for (k, v) in askpass::ssh_env(ap, &token, opts.target.trim(), &session_id) {
-            cmd.env(k, v);
-        }
-    }
+    set_askpass_env(&mut cmd, &opts, &session_id);
     configure_child(&mut cmd);
 
     // Created before the spawn so ssh joins it as early as std allows.
@@ -1597,6 +1610,7 @@ pub fn connect_with_id(
             job,
             stderr: stderr_tail,
             stderr_thread,
+            prompts: None,
         },
         writer,
         reader,
@@ -1607,6 +1621,8 @@ pub fn connect_with_id(
 /// What the framed phase needs from whichever process carries the protocol
 /// (ssh, or this app's own exe for repositories on this computer).
 struct SpawnedServer {
+    /// Closes the session's askpass prompts when it ends (local sessions only).
+    prompts: Option<AbandonPrompts>,
     child: Arc<Mutex<Child>>,
     job: Arc<Option<job::Job>>,
     stderr: StderrTail,
@@ -1631,6 +1647,7 @@ fn start_session(
         job,
         stderr: stderr_tail,
         stderr_thread,
+        prompts,
     } = server;
     let session = Arc::new(Session {
         id: session_id.clone(),
@@ -1646,6 +1663,7 @@ fn start_session(
         stderr: stderr_tail.clone(),
         meta: Mutex::new(SessionMeta::default()),
         close_detail: Mutex::new(None),
+        prompts: Mutex::new(prompts),
     });
 
     let (hello_tx, hello_rx) = mpsc::channel::<Result<ServerMsg, String>>();
@@ -1981,6 +1999,8 @@ impl Session {
     }
 
     fn mark_closed(&self) {
+        // Dropping the guard closes this session's open prompts and its askpass token.
+        drop(lock(&self.prompts).take());
         let drained: Vec<Pending> = {
             let mut pending = lock(&self.pending);
             self.closed.store(true, Ordering::SeqCst);
@@ -2284,6 +2304,33 @@ mod tests {
             bootstrap_command("1.0rm-rf", &[])
         );
         assert!(inner.ends_with("exec \"$B\" serve"));
+    }
+
+    #[test]
+    fn local_server_gets_askpass_and_view_env() {
+        let mut opts = ConnectOptions::new(crate::local::LOCAL_TARGET.to_string());
+        opts.askpass = Some(AskpassEnv {
+            exe: PathBuf::from("ratatosk-app"),
+            port: 4242,
+            token: "placeholder".into(),
+        });
+        opts.local_env = vec![("GIT_CONFIG_COUNT".into(), "1".into())];
+        let mut cmd = Command::new("serve");
+        for (k, v) in &opts.local_env {
+            cmd.env(k, v);
+        }
+        set_askpass_env(&mut cmd, &opts, "sess-1");
+        let envs: HashMap<String, String> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        assert_eq!(envs["SSH_ASKPASS_REQUIRE"], "force");
+        assert_eq!(envs["SSH_ASKPASS"], "ratatosk-app");
+        assert_eq!(envs[askpass::ENV_PORT], "4242");
+        assert_eq!(envs[askpass::ENV_SESSION], "sess-1");
+        assert_eq!(envs[askpass::ENV_TARGET], crate::local::LOCAL_TARGET);
+        assert_eq!(envs["GIT_CONFIG_COUNT"], "1");
+        assert!(!envs.contains_key("GIT_SSH_COMMAND"));
     }
 
     #[test]

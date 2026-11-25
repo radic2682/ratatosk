@@ -1,8 +1,13 @@
 import { useState } from "react";
 import { Eye, EyeOff, KeyRound, ShieldAlert, Smartphone } from "lucide-react";
-import type { PromptPayload } from "../bridge";
+import { isLocalTarget, type PromptPayload } from "../bridge";
 import { t } from "../i18n";
 import { Button, Details, Modal } from "../ui/primitives";
+
+/** Where the question comes from: the server's name, or this computer (git's own ssh). */
+function place(target: string): string {
+  return isLocalTarget(target) ? t("이 컴퓨터") : target;
+}
 
 function title(kind: PromptPayload["kind"]): string {
   switch (kind) {
@@ -49,7 +54,10 @@ export function PromptDialog({ prompt, retry = false, onAnswer }: { prompt: Prom
 
   if (prompt.kind === "hostKey") {
     const fp = fingerprint(prompt.text);
-    const host = /host '([^']+)'/.exec(prompt.text)?.[1] ?? prompt.sessionTarget;
+    // ssh writes "name (address)"; when both are the same (an IP, or "[ip]:port"), show it once.
+    const named = /host '([^']+)'/.exec(prompt.text)?.[1];
+    const pair = named && /^(.+) \((.+)\)$/.exec(named);
+    const host = (pair && pair[1] === pair[2] ? pair[1] : named) ?? place(prompt.sessionTarget);
     return (
       <Modal
         title={title("hostKey")}
@@ -105,7 +113,7 @@ export function PromptDialog({ prompt, retry = false, onAnswer }: { prompt: Prom
           )
         }
       >
-        <p className="dialog-sub">{prompt.sessionTarget}</p>
+        <p className="dialog-sub">{place(prompt.sessionTarget)}</p>
         <pre className="prompt-notice selectable">{prompt.text.trim()}</pre>
       </Modal>
     );
@@ -128,7 +136,7 @@ export function PromptDialog({ prompt, retry = false, onAnswer }: { prompt: Prom
         </>
       }
     >
-      <p className="dialog-sub">{prompt.sessionTarget}</p>
+      <p className="dialog-sub">{place(prompt.sessionTarget)}</p>
       {retry && (
         <p className="prompt-retry" role="alert">
           {retryText(prompt.kind)}
