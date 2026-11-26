@@ -25,8 +25,10 @@ use std::time::{Duration, Instant};
 /// rest neutralizes `~/.ssh/config` directives that would break or burden a
 /// Ratatosk session: a configured `RemoteCommand` (ssh refuses a command-line
 /// command next to it), forwards (bind conflicts with a terminal or a second
-/// session), agent/X11 forwarding (nothing to forward to a helper process)
-/// and TTY allocation (would mangle the binary stream).
+/// session), X11 forwarding and TTY allocation (would mangle the binary
+/// stream). Agent forwarding is left to the user's config: git on the server
+/// runs ssh for Fetch, Pull and Push, and with `ForwardAgent yes` it signs in
+/// to the remote with the keys on this computer, as in the user's terminal.
 pub const SSH_OPTIONS: &[&str] = &[
     "-T",
     "-o",
@@ -43,8 +45,6 @@ pub const SSH_OPTIONS: &[&str] = &[
     "RequestTTY=no",
     "-o",
     "ClearAllForwardings=yes",
-    "-o",
-    "ForwardAgent=no",
     "-o",
     "ForwardX11=no",
 ];

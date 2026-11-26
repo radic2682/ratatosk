@@ -64,7 +64,8 @@ export function errorHint(code: ErrorCode, message = ""): string {
   if (/transport .file. not allowed/.test(message)) return t("git이 서버 안의 경로에서 하위 모듈을 받지 못하게 막았습니다. 하위 모듈 주소를 원격 주소로 바꾸거나 서버의 protocol.file.allow 설정을 확인하세요.");
   if (/^signing failed/i.test(message.trim())) return t("커밋에 서명하지 못했습니다. 암호를 묻는 키는 쓸 수 없으니 gpg-agent나 ssh-agent에 키를 올려 두거나 서명을 끄세요.");
   if (/Host key verification failed/.test(message)) return t("git이 원격 서버의 키를 확인하지 못했습니다. 저장소가 있는 컴퓨터의 터미널에서 git fetch를 한 번 실행해 키를 받아들인 뒤 다시 시도하세요.");
-  if (/could not read Username|Authentication failed|Permission denied \(publickey/.test(message)) return t("서버에서 원격 저장소 인증에 실패했습니다. 서버의 git 인증 설정을 확인하세요.");
+  if (/Permission denied \(publickey/.test(message)) return t("원격 저장소가 ssh 키를 받지 않았습니다. ssh 서버의 저장소라면 내 컴퓨터의 ~/.ssh/config에서 그 서버 항목에 ForwardAgent yes를 넣고, ssh-agent에 키를 올린 뒤 다시 연결하세요.");
+  if (/could not read Username|Authentication failed/.test(message)) return t("서버에서 원격 저장소 인증에 실패했습니다. 서버의 git 인증 설정을 확인하세요.");
   switch (code) {
     case "conflict":
       return t("충돌을 먼저 풀고 다시 시도하세요.");
