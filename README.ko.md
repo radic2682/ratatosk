@@ -45,8 +45,8 @@
 ```
  내 PC (Windows)                                     SSH 서버 (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
-| Ratatosk 앱         | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
-| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve              |
+| Ratatosk 앱       | ---> | ssh.exe   | ==SSH==>  | sh (처음 한 번 준비 스크립트)  |
+| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve            |
 +-------------------+      +-----------+           |        저장소 읽기 (gix)       |
     ssh의 표준 입출력으로 길이가 붙은                |        쓰기는 git 실행         |
     JSON 프레임을 주고받습니다                       |        파일 감시 (inotify)     |
@@ -69,15 +69,16 @@ rm -rf ~/.ratatosk
 
 ```sh
 # x86_64 서버 기준입니다. ARM64 서버(uname -m이 aarch64)는 aarch64-unknown-linux-musl 파일을 씁니다.
-sha256sum -c ratatosk-0.1.0-x86_64-unknown-linux-musl.sha256
-install -D -m 755 ratatosk-0.1.0-x86_64-unknown-linux-musl ~/.ratatosk/bin/0.1.0/ratatosk
+V=0.2.7   # 사용자들이 쓰는 Ratatosk 버전
+sha256sum -c ratatosk-$V-x86_64-unknown-linux-musl.sha256
+install -D -m 755 ratatosk-$V-x86_64-unknown-linux-musl ~/.ratatosk/bin/$V/ratatosk
 ```
 
 파일이 이미 있으면 Ratatosk는 그것을 쓰고 아무것도 올리지 않습니다. 자세한 내용은 [FAQ](docs/FAQ.ko.md)에 있습니다.
 
 ## 기능
 
-- **연결:** `~/.ssh/config`의 서버 목록에서 고르거나 `user@host:port`를 직접 적습니다. ssh가 묻는 비밀번호, OTP, 암호 문구, 호스트 키는 창으로 뜹니다. 연결 중에 취소할 수 있습니다.
+- **연결:** `~/.ssh/config`의 서버 목록에서 고르거나 `user@host:port`를 직접 적습니다. ssh가 묻는 비밀번호, OTP, 암호 문구, 호스트 키는 창으로 뜹니다. 연결 중에 취소할 수 있습니다. ssh 설정에서 서버에 `ForwardAgent yes`를 넣으면 그 서버의 git이 내 ssh-agent의 키로 원격 저장소에 접속합니다.
 - **저장소 열기:** 서버의 폴더를 둘러보고, 폴더 아래의 저장소를 찾고, 서버에서 clone하거나 새로 만듭니다. clone할 때는 연결한 GitHub, GitLab, Forgejo 계정의 저장소 목록에서 고를 수 있습니다. 최근 저장소는 서버마다 기억합니다. 저장소마다 탭 하나를 쓰고, 여러 서버를 한꺼번에 열 수 있습니다.
 - **읽기 전용 보기:** 연결한 계정의 저장소를 시작 화면에서 폴더 없이 엽니다. 앱의 데이터 폴더에 작은 사본을 두고(이력을 먼저 받고, 파일 내용은 diff에 필요할 때만 받습니다), 다음에 열 때는 바뀐 것만 받습니다. 쓰는 기능은 모두 숨기고, Fetch, 그래프, 커밋 정보, diff, 브랜치, 태그, Pull Request는 그대로 둡니다. 토큰은 git의 환경 변수로만, 그 계정의 서버에만 보냅니다.
 - **그래프:** 둥글게 꺾이는 선, 브랜치와 태그 이름표, 맨 위의 작업 중인 변경 줄을 보여 주는 커밋 그래프입니다. 브랜치를 숨기거나 일부만 볼 수 있습니다. 커밋 점에 Gravatar 사진을 넣을 수 있습니다(기본은 꺼짐).
@@ -150,7 +151,7 @@ macOS와 Linux 데스크톱, 32비트 ARM 서버, Linux가 아닌 서버는 아�
 
 ## 설치
 
-설치 파일은 [Releases](https://github.com/radic2682/ratatosk/releases) 페이지에 있습니다.
+최신 설치 파일은 [Releases](https://github.com/radic2682/ratatosk/releases/latest) 페이지에서 받으세요.
 
 - `Ratatosk_<버전>_x64-setup.exe`: Windows 설치 파일입니다. 관리자 권한 없이 현재 사용자에게만 설치하고, 기본 위치는 `%LOCALAPPDATA%\Ratatosk`입니다. 설치 창에는 **설치** 단추, **설치 위치 바꾸기** 링크, 언어 메뉴(한국어 또는 English, 처음에는 Windows 언어)가 있습니다. Ratatosk는 설정에서 언어를 따로 고르기 전까지 여기서 고른 언어로 켜집니다. 시작 메뉴에 등록하고, 바탕화면 바로가기는 만들지 않습니다.
   - 앱 안에서 업데이트하면 같은 설치 창이 뜨고, 설정은 그대로 남습니다.
@@ -183,17 +184,7 @@ npm run tauri dev
 | `node scripts/release-scan.mjs` | 추적 파일에 개인 경로, 이메일, 금지어가 없는지 검사 |
 | `node scripts/bump-version.mjs --check` | 버전이 적힌 곳을 모두 보여 주고, 서로 다르면 실패 |
 | `node scripts/notices.mjs` | 의존성 목록으로 `THIRD_PARTY_NOTICES.md`를 다시 만듦 |
-| `node scripts/release-local.mjs` | 이 PC에서 릴리스 계획, 빌드, 게시 (아래 참고) |
-
-### 릴리스
-
-릴리스는 Windows PC에서 빌드하고 GitHub CLI로 올립니다. GitHub Actions의 릴리스 워크플로는 손으로 시작할 때만 돕니다.
-
-1. `node scripts/bump-version.mjs <버전>`을 실행하면 패키지 파일, `Cargo.lock`, README 배지의 버전이 모두 바뀌고 `docs/releases/v<버전>.md`가 생깁니다. 릴리스 노트를 영어로 채우고 커밋한 뒤, 태그는 직접 만들어 올립니다: `git tag v<버전>`, `git push origin v<버전>`. 릴리스 스크립트는 태그를 만들거나 올리지 않습니다.
-2. 서명용 비밀 값은 환경 변수나 저장소 밖의 env 파일(기본 `C:\Workspace\.ratatosk-release\release.env`, 다른 곳이면 `RATATOSK_RELEASE_ENV`)에 한 줄에 하나씩 `KEY=VALUE`로 둡니다: `TAURI_SIGNING_PRIVATE_KEY`(또는 `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`(비어 있어도 됩니다), `RATATOSK_UPDATER_PUBLIC_KEY`. 환경 변수에 이미 있는 값이 먼저입니다. 비밀 값은 출력하지 않습니다. 이름을 바꾸기 전의 설정도 그대로 씁니다. 새 이름이 없으면 `C:\Workspace\.strata-release\release.env`, `STRATA_RELEASE_ENV`, `STRATA_UPDATER_PUBLIC_KEY`를 읽습니다. GitHub Actions 워크플로는 공개 키를 지금도 저장소 시크릿 `STRATA_UPDATER_PUBLIC_KEY`에서 가져옵니다.
-3. `node scripts/release-local.mjs`는 실제로 빌드하지 않고 계획과 빠진 것만 보여 줍니다.
-4. `node scripts/release-local.mjs --build`는 시험, 린트, 배포 검사를 돌리고, 서버 실행 파일 두 개를 빌드하고(`scripts/build-server.sh` 또는 `--server-bin <arch>=<파일>`), 릴리스 설정을 확인하고, 업데이트 설정으로 설치 파일을 빌드해 `dist-release/v<버전>/`에 `latest.json`과 함께 모읍니다.
-5. `node scripts/release-local.mjs --build --publish`는 여기에 더해 `gh release create --verify-tag`로 GitHub 릴리스를 만들고, `docs/releases/v<버전>.md`를 노트로 씁니다. 먼저 살펴보려면 `--draft`를, 이미 있는 릴리스의 파일을 바꾸려면 `--clobber`를 붙입니다.
+| `node scripts/release-local.mjs` | 릴리스 계획, 빌드, 게시 ([docs/RELEASING.md](docs/RELEASING.md)) |
 
 ## 보안과 개인 정보
 

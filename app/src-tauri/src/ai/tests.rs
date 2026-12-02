@@ -425,10 +425,10 @@ fn endpoints() {
     assert_eq!(
         n(
             Provider::Openai,
-            "http://192.168.0.20:1234/v1/chat/completions"
+            "http://192.168.1.50:1234/v1/chat/completions"
         )
         .unwrap(),
-        "http://192.168.0.20:1234/v1"
+        "http://192.168.1.50:1234/v1"
     );
     assert_eq!(
         n(Provider::Openai, "http://10.1.2.3:8000/v1").unwrap(),

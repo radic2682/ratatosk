@@ -15,7 +15,7 @@ crates/server     library (`run_cli`) + `ratatosk` binary; `ratatosk serve` runs
                   and inside the app exe for repositories on this computer
 app/src-tauri     Tauri 2 backend: ssh.exe sessions, bootstrap, askpass, bridge, local server
 app/src           React + TypeScript UI
-design/           mockups; mockup-iwae.html is the chosen look
+design/           logo, README screenshots, sample avatars for the mock
 scripts/          build helpers (server musl build runs inside WSL)
 ```
 
@@ -723,10 +723,8 @@ what is sent where (or every time, with "보내기 전에 항상 확인"). Never
 
 ## UI (v1)
 
-Look: `design/mockup-iwae.html` (IWAE style: light, white rounded panes on #ececec,
-Pretendard, 36px bars, 28px buttons). Change from the mockup: the left sidebar uses
-the same light chrome as the rest, not dark. Logo is a placeholder until a real one
-arrives.
+Look: light, white rounded panes on #ececec, Pretendard, 36px bars, 28px buttons; the left
+sidebar uses the same light chrome as the rest. Colors live in `app/src/ui/tokens.css`.
 
 Screens/parts:
 1. Connect: host list from ssh config + free-form field; connecting state; prompt dialog.

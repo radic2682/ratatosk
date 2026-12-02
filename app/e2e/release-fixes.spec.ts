@@ -1,4 +1,4 @@
-// Fixes from the 0.2.0 release check (docs/design/release-check-0.2.md): terminal theme lag,
+// Fixes from the 0.2.0 release check: terminal theme lag,
 // toolbar overflow at high zoom, tour dim over the title bar, graph scroll anchoring.
 import type { Page } from "@playwright/test";
 import { test, expect, open, view, menu, rows } from "./fixtures";

@@ -45,8 +45,8 @@ Your code lives on a build server, a lab machine or a cloud VM. Terminal git wor
 ```
  Your PC (Windows)                                   SSH server (Linux x86_64/ARM64)
 +-------------------+      +-----------+           +--------------------------------+
-| Ratatosk app        | ---> | ssh.exe   | ==SSH==>  | sh (bootstrap, first time only)|
-| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve              |
+| Ratatosk app      | ---> | ssh.exe   | ==SSH==>  | sh (bootstrap, first time only)|
+| (Tauri + React)   | <--- | (OpenSSH) |           |   -> ratatosk serve            |
 +-------------------+      +-----------+           |        reads the repo (gix)    |
     stdin/stdout of ssh carries length-prefixed     |        runs git for writes     |
     JSON frames                                     |        watches files (inotify) |
@@ -69,15 +69,16 @@ rm -rf ~/.ratatosk
 
 ```sh
 # x86_64 server; on ARM64 (uname -m: aarch64) use the aarch64-unknown-linux-musl files
-sha256sum -c ratatosk-0.1.0-x86_64-unknown-linux-musl.sha256
-install -D -m 755 ratatosk-0.1.0-x86_64-unknown-linux-musl ~/.ratatosk/bin/0.1.0/ratatosk
+V=0.2.7   # the Ratatosk version your users run
+sha256sum -c ratatosk-$V-x86_64-unknown-linux-musl.sha256
+install -D -m 755 ratatosk-$V-x86_64-unknown-linux-musl ~/.ratatosk/bin/$V/ratatosk
 ```
 
 When the file is already there, Ratatosk uses it and uploads nothing. See the [FAQ](docs/FAQ.md) for more.
 
 ## Features
 
-- **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, passphrase, host key) come up as dialogs. Connecting can be cancelled.
+- **Connect:** hosts from your `~/.ssh/config`, or any `user@host:port`. Prompts from ssh (password, OTP, passphrase, host key) come up as dialogs. Connecting can be cancelled. With `ForwardAgent yes` for a server in your ssh config, git on that server signs in to its remotes with the keys in your ssh-agent.
 - **Open repositories:** browse folders on the server, find repositories under a folder, clone or create one on the server (cloning can pick from the repositories of your connected GitHub, GitLab and Forgejo accounts). Recent repositories are remembered per server. One tab per repository, with several servers open at once.
 - **Read-only view:** a repository of a connected account opens from the start screen without a folder. Ratatosk keeps a small copy in its own data folder (history first, file contents only when a diff needs them) and fetches only what changed the next time. Everything that writes is hidden; Fetch, the graph, commit details, diffs, branches, tags and pull requests stay. The token reaches git only through its environment, for the account's own server.
 - **Graph:** a virtualized commit graph with rounded lanes, branch and tag chips and a row for working changes on top. Hide branches or show only some. Optional Gravatar photos in the commit dots (off by default).
@@ -154,7 +155,7 @@ macOS and Linux desktops, 32-bit ARM and non-Linux servers are not supported yet
 
 ## Install
 
-Installers are published on the [Releases](https://github.com/radic2682/ratatosk/releases) page.
+Download the latest installer from the [Releases](https://github.com/radic2682/ratatosk/releases/latest) page.
 
 - `Ratatosk_<version>_x64-setup.exe`: the Windows installer. Installs for the current user (no administrator rights), by default into `%LOCALAPPDATA%\Ratatosk`. The setup window has one **Install** button, a **Change location** link and a language menu (Korean or English, following Windows at first). Ratatosk starts in the language you picked there until you choose another one in Settings. It adds a Start menu entry, no Desktop shortcut.
   - Updates from inside the app run the same setup and keep your settings.
@@ -187,17 +188,7 @@ npm run tauri dev
 | `node scripts/release-scan.mjs` | Check tracked files for personal paths, emails and denylisted words |
 | `node scripts/bump-version.mjs --check` | Show every place that carries the version; fail if they disagree |
 | `node scripts/notices.mjs` | Regenerate `THIRD_PARTY_NOTICES.md` from the dependency graphs |
-| `node scripts/release-local.mjs` | Plan, build and publish a release from this PC (see below) |
-
-### Releasing
-
-Releases are built on a Windows PC and uploaded with the GitHub CLI. The release workflow in GitHub Actions runs only when started by hand.
-
-1. `node scripts/bump-version.mjs <version>` sets the version in every package file, `Cargo.lock` and the README badges, and creates `docs/releases/v<version>.md`. Fill in the notes (English only), commit, then tag and push the tag yourself: `git tag v<version>` and `git push origin v<version>`. The release script never creates or pushes tags.
-2. Provide the signing secrets in the environment or in an env file outside the repository (default `C:\Workspace\.ratatosk-release\release.env`, or the path in `RATATOSK_RELEASE_ENV`), one `KEY=VALUE` per line: `TAURI_SIGNING_PRIVATE_KEY` (or `TAURI_SIGNING_PRIVATE_KEY_PATH`), `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (may be empty) and `RATATOSK_UPDATER_PUBLIC_KEY`. Values already in the environment win. Secrets are never printed. Setups from before the rename keep working: when the new names are missing, `C:\Workspace\.strata-release\release.env`, `STRATA_RELEASE_ENV` and `STRATA_UPDATER_PUBLIC_KEY` are read. The GitHub Actions workflow still takes the public key from the repository secret `STRATA_UPDATER_PUBLIC_KEY`.
-3. `node scripts/release-local.mjs` (a dry run) prints the plan and what is missing.
-4. `node scripts/release-local.mjs --build` runs the tests, lints and release scan, builds both server binaries (`scripts/build-server.sh`, or `--server-bin <arch>=<file>`), checks the release configuration, builds the installers with the updater configuration and collects everything into `dist-release/v<version>/` with `latest.json`.
-5. `node scripts/release-local.mjs --build --publish` also creates the GitHub release with `gh release create --verify-tag`, using `docs/releases/v<version>.md` as the notes. Add `--draft` to review it first, or `--clobber` to replace the files of an existing release.
+| `node scripts/release-local.mjs` | Plan, build and publish a release ([docs/RELEASING.md](docs/RELEASING.md)) |
 
 ## Security and privacy
 

@@ -585,7 +585,8 @@ mod tests {
 
     #[test]
     fn classifies_git_for_windows_host_key_prompt() {
-        let text = "The authenticity of host '[nas.example]:30143 ([192.0.2.7]:30143)' can't be established.
+        let text =
+            "The authenticity of host '[nas.example]:2222 ([192.0.2.7]:2222)' can't be established.
                     ED25519 key fingerprint is SHA256:abc.
                     This key is not known by any other names.
                     Are you sure you want to continue connecting (yes/no/[fingerprint])?";

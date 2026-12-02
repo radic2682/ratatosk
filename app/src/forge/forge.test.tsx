@@ -59,7 +59,7 @@ describe("forge helpers", () => {
     expect(serverUrl("gitlab", "git.example.com/gitlab/")).toBe("https://git.example.com/gitlab");
     expect(serverUrl("gitea", "http://git.example.com")).toBeNull();
     expect(serverUrl("gitea", "http://localhost:3000")).toBe("http://localhost:3000");
-    for (const lan of ["http://10.0.0.5:3000", "http://172.20.1.1", "http://192.168.0.13:30143", "http://forge.local"]) expect(serverUrl("gitea", lan)).toBe(lan);
+    for (const lan of ["http://10.0.0.5:3000", "http://172.20.1.1", "http://192.168.1.40:3022", "http://forge.local"]) expect(serverUrl("gitea", lan)).toBe(lan);
     expect(serverUrl("gitea", "http://172.32.0.1")).toBeNull();
     expect(serverUrl("gitea", "http://192.169.1.1")).toBeNull();
     expect(serverUrl("gitlab", "https://git.example.com/api/v4")).toBe("https://git.example.com");
