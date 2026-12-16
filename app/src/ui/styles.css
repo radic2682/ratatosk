@@ -1805,9 +1805,6 @@ code,
 .diff-body.wrap .diff-lines {
   min-width: 0;
 }
-.hunk + .hunk {
-  border-top: 1px solid var(--hairline);
-}
 .hunk-hd {
   position: sticky;
   left: 0;
@@ -1815,21 +1812,72 @@ code,
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: 30px;
   padding: 0 4px 0 10px;
   background: var(--hunk-bg);
+  border-block: 1px solid var(--hairline);
   color: var(--text-muted);
 }
+/* The first hunk sits right under the pane header's own border: no second line. */
+.hunk:first-child > .hunk-hd {
+  border-top: 0;
+}
 .hunk-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   flex: 1;
   min-width: 0;
   font-size: 11px;
 }
+.hunk-range {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+}
+.hunk-ctx {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+/* Unchanged lines between two hunks. */
+.hunk-gap {
+  position: sticky;
+  left: 0;
+  width: calc(100cqw - var(--sb, 0px));
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 14px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--text-faint);
+  background: var(--paper);
+}
+.hunk-gap::before,
+.hunk-gap::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--divider);
+}
 /* "줄 3개 선택함" is a sentence, not a hunk header: the UI font. */
 .hunk-title.picked-n {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 500;
@@ -1838,9 +1886,9 @@ code,
 .hunk-btn {
   height: 22px;
   padding: 0 8px 0 6px;
-  border-radius: var(--r-xs);
-  border: 1px solid var(--divider);
-  background: var(--paper);
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-dim);
   font-family: var(--font-ui);
   font-size: 11.5px;
@@ -1851,8 +1899,28 @@ code,
   flex: none;
 }
 .hunk-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  background: var(--chrome-hover);
+  color: var(--text-strong);
+}
+.hunk-btn.stage {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+.hunk-btn.stage:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+.hunk-btn.unstage {
+  background: var(--chrome-active);
+}
+.hunk-btn.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.hunk-btn.icon {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
 }
 .hunk-btn:disabled {
   opacity: 0.5;
@@ -1874,14 +1942,21 @@ code,
   display: flex;
   flex: none;
   background: var(--paper);
+  box-shadow: inset -1px 0 var(--gut-line);
   user-select: none;
   z-index: 1;
 }
 .dl.add .gut {
-  background: linear-gradient(var(--add-bg), var(--add-bg)), var(--paper);
+  background: linear-gradient(var(--add-gut), var(--add-gut)), var(--paper);
 }
 .dl.del .gut {
-  background: linear-gradient(var(--del-bg), var(--del-bg)), var(--paper);
+  background: linear-gradient(var(--del-gut), var(--del-gut)), var(--paper);
+}
+.dl.add .ln {
+  color: color-mix(in srgb, var(--add-fg) 75%, transparent);
+}
+.dl.del .ln {
+  color: color-mix(in srgb, var(--del-fg) 75%, transparent);
 }
 .dl .ln {
   width: calc(var(--ln, 4ch) + 8px);
@@ -1891,9 +1966,11 @@ code,
 }
 .dl .sg {
   width: 14px;
+  text-align: center;
   color: var(--text-faint);
 }
 .dl .cd {
+  padding-left: 6px;
   padding-right: 12px;
   min-width: 0;
 }
@@ -1927,7 +2004,7 @@ code,
   border-left: 1px solid var(--hairline);
 }
 .scell.empty {
-  background: var(--row-alt);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 7px), var(--row-alt);
 }
 
 /* Header of the views over the graph pane (the diff pane, history, blame, compare, PR) */
@@ -1941,9 +2018,16 @@ code,
   border-bottom: 1px solid var(--hairline);
   min-width: 0;
 }
-.dov-head > svg {
-  color: var(--text-muted);
+.dov-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--chrome);
+  color: var(--text-muted);
 }
 .dov-path {
   font-weight: 600;
@@ -1984,10 +2068,28 @@ code,
 }
 .dov-name {
   flex-shrink: 1;
+  font-size: 14px;
+  font-weight: 700;
 }
 .dov-state {
-  height: 20px;
-  padding: 0 7px;
+  height: 22px;
+  padding: 0 9px 0 8px;
+  gap: 6px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.dov-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.dov-state.unstaged {
+  background: color-mix(in srgb, var(--badge-m) 12%, transparent);
+  color: var(--badge-m);
 }
 .dov-state.staged {
   background: var(--accent-soft);
@@ -2000,6 +2102,35 @@ code,
 .dov-state.commit {
   font-family: var(--mono);
   font-weight: 500;
+}
+.dov-state.commit::before {
+  display: none;
+}
+.dov-pm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.dov-pm .pm {
+  font-size: 12px;
+  font-weight: 600;
+}
+.dstat {
+  display: inline-flex;
+  gap: 2px;
+}
+.dstat i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--divider);
+}
+.dstat i.a {
+  background: var(--success);
+}
+.dstat i.d {
+  background: var(--danger);
 }
 .dov-acts,
 .dov-nav {

@@ -44,7 +44,7 @@ function Frame({ icon, title, sub, onClose, children }: { icon: React.ReactNode;
   return (
     <div className="sideview" role="region" aria-label={title} ref={ref}>
       <div className="dov-head">
-        {icon}
+        <span className="dov-ic">{icon}</span>
         <b className="sv-title">{title}</b>
         <span className="sv-sub selectable" data-tip={sub}>
           {sub}

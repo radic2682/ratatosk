@@ -149,6 +149,11 @@
   /* Word-level highlight inside paired -/+ lines */
   --add-word: rgb(30 140 70 / 22%);
   --del-word: rgb(200 40 40 / 18%);
+  /* Diff gutters of add/del rows, empty split cells (hatch) and the gutter/code divider */
+  --add-gut: rgb(30 140 70 / 16%);
+  --del-gut: rgb(210 50 50 / 13%);
+  --hatch: rgb(0 0 0 / 4.5%);
+  --gut-line: rgb(0 0 0 / 6%);
   /* Line selection in the diff */
   --pick-bg: rgb(26 115 232 / 14%);
   --pick-edge: #1a73e8;
@@ -204,9 +209,9 @@
   --warn-soft: rgb(242 155 82 / 14%);
   --up: #5fc98b;
   --down: #f29b52;
-  --add-bg: rgb(76 186 120 / 16%);
+  --add-bg: rgb(63 185 80 / 13%);
   --add-fg: #8fe0b0;
-  --del-bg: rgb(255 107 118 / 15%);
+  --del-bg: rgb(255 95 120 / 13%);
   --del-fg: #ffadb3;
   --flash: rgb(95 201 139 / 30%);
   --hunk-bg: #3e4247;
@@ -243,8 +248,12 @@
   --chip-head-fg: #0e1116;
   --node-ink: #ffffff;
   --graph-sel: rgb(106 166 255 / 14%);
-  --add-word: rgb(76 186 120 / 30%);
-  --del-word: rgb(255 107 118 / 28%);
+  --add-word: rgb(63 185 80 / 30%);
+  --del-word: rgb(255 95 120 / 30%);
+  --add-gut: rgb(63 185 80 / 24%);
+  --del-gut: rgb(255 95 120 / 24%);
+  --hatch: rgb(255 255 255 / 4%);
+  --gut-line: rgb(255 255 255 / 6%);
   --pick-bg: rgb(138 180 248 / 18%);
   --pick-edge: #8ab4f8;
   --syn-kw: #d2a8ff;

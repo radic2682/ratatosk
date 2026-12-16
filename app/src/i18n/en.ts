@@ -126,6 +126,7 @@ export const en: Record<string, string> = {
   "브랜치를 만들지 못했습니다": "Couldn't create the branch",
   "비밀번호": "Password",
   "빈 폴더입니다": "This folder is empty",
+  "바뀌지 않은 줄 {n}개": "{n} unchanged lines",
   "빼기": "Unstage",
   "빼지 못했습니다": "Couldn't unstage",
   "삭제": "Deleted",

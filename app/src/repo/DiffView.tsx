@@ -1,4 +1,4 @@
-import { createContext, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import { emptyDiffMessage } from "../core/changes";
@@ -172,23 +172,33 @@ export function DiffBody(p: BodyProps) {
       aria-label={p.big ? t("바뀐 내용") : undefined}
     >
       <div className="diff-lines mono">
-        {diff.hunks.map((h, hi) => (
-          <HunkView
-            key={h.id || hi}
-            h={h}
-            hi={hi}
-            mode={p.mode}
-            twoCols={p.twoCols}
-            lang={ready ? lang : null}
-            side={interactive && h.complete ? p.side : null}
-            busy={p.busy}
-            sel={sel?.hunk === hi ? sel.lines : null}
-            onLineClick={interactive && h.complete ? onLineClick : null}
-            onHunk={p.onHunk}
-            onLines={p.onLines}
-            clearSel={() => setSel(null)}
-          />
-        ))}
+        {diff.hunks.map((h, hi) => {
+          const prev = diff.hunks[hi - 1];
+          const hidden = prev ? h.oldStart - (prev.oldStart + prev.oldLines) : 0;
+          return (
+            <Fragment key={h.id || hi}>
+              {hidden > 0 && (
+                <div className="hunk-gap" aria-hidden="true">
+                  <span>{t("바뀌지 않은 줄 {n}개", { n: hidden })}</span>
+                </div>
+              )}
+              <HunkView
+                h={h}
+                hi={hi}
+                mode={p.mode}
+                twoCols={p.twoCols}
+                lang={ready ? lang : null}
+                side={interactive && h.complete ? p.side : null}
+                busy={p.busy}
+                sel={sel?.hunk === hi ? sel.lines : null}
+                onLineClick={interactive && h.complete ? onLineClick : null}
+                onHunk={p.onHunk}
+                onLines={p.onLines}
+                clearSel={() => setSel(null)}
+              />
+            </Fragment>
+          );
+        })}
         {diff.truncated && (
           <div className="diff-msg trunc">
             <Scissors size={14} />
@@ -224,6 +234,20 @@ function wordRanges(h: Hunk): Map<number, Range[]> {
     }
   }
   return out;
+}
+
+/** "@@ -1,4 +1,4 @@ context": the range as a pill, the context beside it; the raw header stays in the tooltip. */
+function HunkTitle({ header, picked }: { header: string; picked: number | null }) {
+  if (picked !== null) return <span className="hunk-title picked-n">{t("줄 {n}개 선택함", { n: picked })}</span>;
+  // The range shows without git's @@ marks; the raw line stays in the tooltip.
+  const m = /^@@\s*([^@]*?)\s*@@\s*(.*)$/.exec(header);
+  if (!m) return <span className="hunk-title">{header}</span>;
+  return (
+    <span className="hunk-title" data-tip={header}>
+      <span className="hunk-range mono">{m[1]}</span>
+      {m[2] && <span className="hunk-ctx">{m[2]}</span>}
+    </span>
+  );
 }
 
 const HunkView = memo(function HunkView({
@@ -267,7 +291,7 @@ const HunkView = memo(function HunkView({
   return (
     <div className="hunk">
       <div className="hunk-hd">
-        <span className={cx("hunk-title", sel && "picked-n")}>{sel ? t("줄 {n}개 선택함", { n: sel.length }) : h.header}</span>
+        <HunkTitle header={h.header} picked={sel ? sel.length : null} />
         {side && sel && onLines && (
           <>
             <button type="button" className="hunk-btn" disabled={busy} onClick={() => onLines(hi, h, sel, stageKind)} data-tip={side === "staged" ? t("선택한 줄만 빼기") : t("선택한 줄만 스테이징")}>

@@ -84,7 +84,9 @@ export function PrDetailView({
   return (
     <div className="sideview prv" role="region" aria-label={`${word} ${prRef(kind, number)}`} ref={ref}>
       <div className="dov-head">
-        <GitPullRequest size={15} />
+        <span className="dov-ic">
+          <GitPullRequest size={15} />
+        </span>
         <b className="sv-title">{prRef(kind, number)}</b>
         <span className="prv-head-t" data-tip={pr && pr.title.length > 60 ? pr.title : undefined}>
           {pr?.title ?? ""}

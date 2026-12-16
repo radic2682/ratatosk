@@ -109,6 +109,9 @@ export function DiffOverlay(p: DiffProps & DiffPaneExtras) {
     for (const h of p.diff?.hunks ?? []) for (const l of h.lines) l.kind === "add" ? a.add++ : l.kind === "remove" ? a.del++ : 0;
     return a;
   }, [p.diff, p.counts]);
+  const sum = total.add + total.del;
+  const nAdd = sum ? Math.round((5 * total.add) / sum) : 0;
+  const nDel = sum ? Math.min(5 - nAdd, Math.round((5 * total.del) / sum)) : 0;
   const { dir, name } = splitPath(p.path);
   const oldPath = p.diff?.oldPath;
   /** Images, binaries, LFS pointers and empty diffs have no lines to lay out: no view options. */
@@ -117,7 +120,9 @@ export function DiffOverlay(p: DiffProps & DiffPaneExtras) {
   return (
     <div className="diff-pane" role="region" aria-label={p.title ?? t("바뀐 내용")} tabIndex={-1} ref={ref}>
       <div className="dov-head">
-        <FileDiffIcon size={15} />
+        <span className="dov-ic">
+          <FileDiffIcon size={15} />
+        </span>
         {/* The folder part gives way first, so the file name stays readable. */}
         <span className="dov-path selectable" data-tip={oldPath ? `${oldPath} → ${p.path}` : p.path}>
           {oldPath ? (
@@ -135,9 +140,18 @@ export function DiffOverlay(p: DiffProps & DiffPaneExtras) {
           </span>
         )}
         {!tiny && (
-          <span className="pm mono">
-            {total.add > 0 && <span className="plus">+{total.add}</span>}
-            {total.del > 0 && <span className="minus">-{total.del}</span>}
+          <span className="dov-pm">
+            <span className="pm mono">
+              {total.add > 0 && <span className="plus">+{total.add}</span>}
+              {total.del > 0 && <span className="minus">-{total.del}</span>}
+            </span>
+            {sum > 0 && !narrow && (
+              <span className="dstat" aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <i key={i} className={i < nAdd ? "a" : i < nAdd + nDel ? "d" : undefined} />
+                ))}
+              </span>
+            )}
           </span>
         )}
         <span className="flex1" />
