@@ -12,9 +12,10 @@ import { errorLine } from "./forge/util";
 import { sameView, type TabView } from "./core/viewMode";
 import { ConnectScreen } from "./app/ConnectScreen";
 import { PromptDialog } from "./app/PromptDialog";
+import { createPromptRetry } from "./app/promptRetry";
 import { RepoOpening } from "./app/RepoOpening";
 import { RepoPicker } from "./app/RepoPicker";
-import { hostLabel, newTab, patchTabs, type Tab } from "./app/tabs";
+import { cancelledTab, failedTab, hostLabel, newTab, patchTabs, type Tab } from "./app/tabs";
 import { TitleBar } from "./app/TitleBar";
 import { demo, isDemo } from "./demo";
 import type { RepoInfo } from "./protocol";
@@ -29,9 +30,6 @@ let demoStarted = false;
 
 const SettingsDialog = lazy(() => import("./app/Settings").then((m) => ({ default: m.SettingsDialog })));
 const LaunchpadView = lazy(() => import("./launchpad/Launchpad").then((m) => ({ default: m.Launchpad })));
-
-/** A wrong answer makes ssh ask the same question again; the dialog says so. */
-const RETRY_WINDOW_MS = 90_000;
 
 /** Dev preset (#demo=restore): a saved session to offer. */
 const SAMPLE_SESSION: SavedSession = {
@@ -57,8 +55,8 @@ export default function App() {
   const [launchpad, setLaunchpad] = useState(() => isDemo("launchpad", "workspaces"));
   // Session restore: offered on the connect screen until taken, dismissed, or replaced by new work.
   const [offer, setOffer] = useState<SavedSession | null>(() => (demo ? (isDemo("restore") ? SAMPLE_SESSION : null) : prefs.restoreSession ? loadSession() : null));
-  /** Last answered prompt per target and kind, to tell a re-ask (wrong password) from a first ask. */
-  const answered = useRef(new Map<string, number>());
+  /** A wrong answer makes ssh ask the same question again; the dialog says so. */
+  const promptRetry = useRef(createPromptRetry()).current;
   const [retryPrompts, setRetryPrompts] = useState<Set<string>>(new Set());
   const tabsRef = useRef(tabs);
   tabsRef.current = tabs;
@@ -102,8 +100,7 @@ export default function App() {
 
   useEffect(() => {
     const offPrompt = bridge.onPrompt((p) => {
-      const at = answered.current.get(`${p.sessionTarget}\n${p.kind}`);
-      if (at && Date.now() - at < RETRY_WINDOW_MS && p.kind !== "hostKey") setRetryPrompts((s) => new Set(s).add(p.promptId));
+      if (promptRetry.isRetry(p)) setRetryPrompts((s) => new Set(s).add(p.promptId));
       setPrompts((q) => [...q, p]);
     });
     const offPromptClosed = bridge.onPromptClosed(({ promptId }) => setPrompts((q) => q.filter((x) => x.promptId !== promptId)));
@@ -127,7 +124,7 @@ export default function App() {
       offPromptClosed();
       offConn();
     };
-  }, [patch]);
+  }, [patch, promptRetry]);
 
   const connect = useCallback(
     async (tabId: string, target: string, repoPath?: string, cloneRepo?: ForgeRepo, view?: TabView) => {
@@ -139,7 +136,21 @@ export default function App() {
       if (older) void bridge.disconnect(older).catch(() => {});
       const sid = newSessionId(target);
       connectIds.current.set(tabId, sid);
-      patch(tabId, { target, hostLabel: view ? view.repo.fullName : hostLabel(target, hostsRef.current), demo: isDemoTarget(target), restore: false, conn: "connecting", connDetail: null, error: undefined, pendingRepo: repoPath, pendingClone: cloneRepo, view, viewSync: !!view });
+      patch(tabId, (t) => ({
+        target,
+        hostLabel: view ? view.repo.fullName : hostLabel(target, hostsRef.current),
+        demo: isDemoTarget(target),
+        restore: false,
+        // Kept while this repository opens, so a cancel can wait for a click again; another choice drops it.
+        restorePath: repoPath && t.restorePath === repoPath ? repoPath : undefined,
+        conn: "connecting",
+        connDetail: null,
+        error: undefined,
+        pendingRepo: repoPath,
+        pendingClone: cloneRepo,
+        view,
+        viewSync: !!view,
+      }));
       let syncing = !!view;
       try {
         if (view) {
@@ -169,7 +180,7 @@ export default function App() {
             return;
           }
           if (!isDemoTarget(target) && !view) rememberRepo(target, repoPath, opened.info.name, opened.info.headBranch);
-          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "repo", info: opened.info, pendingRepo: undefined });
+          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "repo", info: opened.info, pendingRepo: undefined, restorePath: undefined });
         } catch (e) {
           if (!live()) {
             void bridge.disconnect(res.sessionId).catch(() => {});
@@ -178,24 +189,23 @@ export default function App() {
           if (view) {
             // No folder picker for a view: back to the connect screen, with a way to try again.
             void bridge.disconnect(res.sessionId).catch(() => {});
-            patch(tabId, { conn: "idle", pendingRepo: undefined, viewSync: false, error: toRpcError(e).message });
+            patch(tabId, failedTab(toRpcError(e).message));
             return;
           }
-          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "picker", pendingRepo: undefined, pickerPath: parentDir(repoPath), error: toRpcError(e).message });
+          patch(tabId, { sessionId: res.sessionId, hello: res.hello, conn: "ready", phase: "picker", pendingRepo: undefined, restorePath: undefined, pickerPath: parentDir(repoPath), error: toRpcError(e).message });
         }
       } catch (e) {
         if (attempt.current.get(tabId) !== n) return;
         if (view && syncing) {
           // The copy could not be made: say why on the connect screen (git's own words under 자세히).
           const fe = toForgeError(e);
-          if (fe.code !== "cancelled") patch(tabId, { conn: "idle", viewSync: false, pendingRepo: undefined, error: errorLine(fe) + (fe.detail ? "\n\n" + fe.detail : "") });
-          else patch(tabId, { conn: "idle", viewSync: false, pendingRepo: undefined, view: undefined });
+          patch(tabId, fe.code === "cancelled" ? cancelledTab : failedTab(errorLine(fe) + (fe.detail ? "\n\n" + fe.detail : "")));
           return;
         }
         const err = toRpcError(e);
         // Cancelling an ssh prompt cancels the connect: no error to show (the backend says so in words).
         const cancelled = err.code === "cancelled" || /^(연결을 취소했습니다|Connection cancelled)\.?$/.test(err.message.trim()); // i18n-ignore
-        patch(tabId, (t) => ({ conn: t.phase === "repo" ? "closed" : "idle", error: cancelled ? undefined : err.message, connDetail: t.phase === "repo" ? err.message : null }));
+        patch(tabId, cancelled ? cancelledTab : failedTab(err.message));
       } finally {
         if (connectIds.current.get(tabId) === sid) connectIds.current.delete(tabId);
       }
@@ -209,7 +219,8 @@ export default function App() {
     if (t?.view && t.viewSync) void forge.cancelView(t.view.accountId, t.view.repo.fullName).catch(() => {});
   };
 
-  const cancelConnect = (tabId: string) => {
+  /** Drops the connect attempt in progress, if any: its late result no longer touches the tab. */
+  const stopAttempt = (tabId: string) => {
     attempt.current.set(tabId, (attempt.current.get(tabId) ?? 0) + 1);
     // Stops ssh (or the repo open that follows it) for this attempt.
     const sid = connectIds.current.get(tabId);
@@ -218,7 +229,11 @@ export default function App() {
       void bridge.disconnect(sid).catch(() => {});
     }
     stopViewSync(tabsRef.current.find((x) => x.id === tabId));
-    patch(tabId, (t) => (t.phase === "repo" ? { conn: "closed", pendingRepo: undefined } : { conn: "idle", connDetail: null, pendingRepo: undefined, pendingClone: undefined, view: undefined, viewSync: false }));
+  };
+
+  const cancelConnect = (tabId: string) => {
+    stopAttempt(tabId);
+    patch(tabId, cancelledTab);
   };
 
   const addTab = useCallback((from?: string) => {
@@ -260,8 +275,9 @@ export default function App() {
   );
 
   const leaveToConnect = (t: Tab) => {
+    stopAttempt(t.id);
     if (t.sessionId) void bridge.disconnect(t.sessionId);
-    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", info: undefined, error: undefined, view: undefined, viewSync: false, ...(t.demo || t.view ? { demo: false, target: undefined, hostLabel: undefined } : {}) });
+    patch(t.id, { phase: "connect", sessionId: undefined, conn: "idle", connDetail: null, info: undefined, pendingRepo: undefined, error: undefined, view: undefined, viewSync: false, ...(t.demo || t.view ? { demo: false, target: undefined, hostLabel: undefined } : {}) });
   };
 
   /** Opens a forge repository read-only in this tab (or goes to the tab that already shows it). */
@@ -545,9 +561,8 @@ export default function App() {
           retry={retryPrompts.has(prompts[0].promptId)}
           onAnswer={(a) => {
             const id = prompts[0].promptId;
-            const key = `${prompts[0].sessionTarget}\n${prompts[0].kind}`;
-            if (a === null) answered.current.delete(key);
-            else answered.current.set(key, Date.now());
+            if (a === null) promptRetry.cancelled(prompts[0]);
+            else promptRetry.answered(prompts[0]);
             void bridge.answerPrompt(id, a).catch(() => {});
             setPrompts((q) => q.filter((x) => x.promptId !== id));
           }}

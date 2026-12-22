@@ -372,6 +372,17 @@ test.describe("sync: fetch, pull, push", () => {
     await expect(localRow(page, "main").locator(".up")).toHaveCount(0);
   });
 
+  test("a push refused by a protected branch says so, without Pull or 강제 Push", async ({ page }) => {
+    await openPlain(page, ["push-protected"]);
+    await tb(page, /올릴 커밋 3개 올리기/).click();
+    const d = errorDialog(page);
+    await expect(d).toContainText("Push하지 못했습니다");
+    await expect(d).not.toContainText("먼저 Pull하세요");
+    await expect(d.getByRole("button", { name: /Pull|강제/ })).toHaveCount(0);
+    await d.getByRole("button", { name: "자세히" }).click();
+    await expect(d).toContainText("protected branch hook declined");
+  });
+
   test("push-error preset: rejected push offers Pull and 강제 Push…; the options menu forces", async ({ page }) => {
     await open(page, "push-error");
     const e = errorDialog(page);

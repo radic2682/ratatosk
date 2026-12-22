@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { changedCount } from "./changes";
 import { chipsOf, columnsFor, graphWidth } from "./graph";
-import { fmtBytes, initials, isSshTarget, maskUrl, maskUrlsInText, parentDir, splitPath, urlHasSecret } from "./text";
+import { fmtBytes, initials, isSshTarget, maskUrl, maskUrlsInText, parentDir, splitPath, splitTail, urlHasSecret } from "./text";
 import { relTime } from "./time";
 
 describe("relTime", () => {
@@ -23,6 +23,13 @@ describe("relTime", () => {
 });
 
 describe("text", () => {
+  it("splitTail keeps the end of a long name", () => {
+    expect(splitTail("main")).toEqual(["", "main"]);
+    expect(splitTail("feature/graph-canvas")).toEqual(["feature/", "graph-canvas"]);
+    expect(splitTail("feature/search-21")).toEqual(["feature/", "search-21"]);
+    expect(splitTail("averyverylongname")).toEqual(["avery", "verylongname"]);
+    expect(splitTail("release/2026-12-22-x").join("")).toBe("release/2026-12-22-x");
+  });
   it("initials", () => {
     expect(initials("Alex Kim")).toBe("AK");
     expect(initials("robin")).toBe("RO");
@@ -68,6 +75,30 @@ describe("graph helpers", () => {
   it("counts distinct changed paths", () => {
     const f = (path: string) => ({ path, oldPath: null, kind: "modified" as const, added: 1, removed: 0 });
     expect(changedCount([f("a"), f("b")], [f("a"), f("c")])).toBe(3);
+  });
+});
+
+describe("needsPrompt", () => {
+  it("is a question git was not allowed to ask, not any failed fetch", async () => {
+    const { needsPrompt } = await import("./changes");
+    expect(needsPrompt("fatal: could not read Username for 'https://git.example.com': terminal prompts disabled")).toBe(true);
+    expect(needsPrompt("Host key verification failed.\nfatal: Could not read from remote repository.")).toBe(true);
+    expect(needsPrompt("git@git.example.com: Permission denied (publickey,password).")).toBe(true);
+    expect(needsPrompt("git@git.example.com: Permission denied (publickey).")).toBe(false);
+    expect(needsPrompt("fatal: unable to access 'https://git.example.com/': Could not resolve host")).toBe(false);
+  });
+});
+
+describe("isPushBehind", () => {
+  it("is only git's own rejection, not a hook's or a protected branch's", async () => {
+    const { isPushBehind } = await import("./changes");
+    const tail = "\nerror: failed to push some refs to 'git.example.com:team/repo.git'";
+    expect(isPushBehind(" ! [rejected]        main -> main (non-fast-forward)" + tail)).toBe(true);
+    expect(isPushBehind(" ! [rejected]        main -> main (fetch first)" + tail)).toBe(true);
+    expect(isPushBehind(" ! [rejected]        main -> main (stale info)" + tail)).toBe(true);
+    expect(isPushBehind(" ! [remote rejected] main -> main (protected branch hook declined)" + tail)).toBe(false);
+    expect(isPushBehind(" ! [remote rejected] main -> main (pre-receive hook declined)" + tail)).toBe(false);
+    expect(isPushBehind(" ! [rejected]        v1 -> v1 (already exists)" + tail)).toBe(false);
   });
 });
 

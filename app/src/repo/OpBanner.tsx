@@ -26,11 +26,12 @@ export function OpBanner({
       <span className="op-bar-d">{conflicts ? t("충돌 파일 {n}개. 고친 뒤 스테이징하거나 우리 것/상대 것을 고르세요.", { n: conflicts }) : t("충돌을 모두 풀었습니다. 계속하면 끝납니다.")}</span>
       <span className="flex1" />
       {onMergeEditor && (
-        <Button className="xs" disabled={busy} onClick={onMergeEditor}>
+        <Button variant="primary" className="xs" disabled={busy} onClick={onMergeEditor}>
           {t("병합 편집기")}
         </Button>
       )}
-      <Button variant="primary" className="xs" disabled={busy || conflicts > 0} tip={conflicts ? t("충돌을 먼저 푸세요") : undefined} onClick={() => onAction("continue")}>
+      {/* Solving comes first: Continue is the main button once nothing is in conflict. */}
+      <Button variant={conflicts ? "default" : "primary"} className="xs" disabled={busy || conflicts > 0} tip={conflicts ? t("충돌을 먼저 푸세요") : undefined} onClick={() => onAction("continue")}>
         {t("계속")}
       </Button>
       {canSkip && (

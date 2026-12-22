@@ -167,7 +167,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
   const emitConn = (p: ConnectionPayload) => connL.forEach((l) => l(p));
   const emitRepo = (sessionId: string, event: Event) => repoL.forEach((l) => l({ sessionId, event }));
 
-  function ask(sessionTarget: string, kind: PromptPayload["kind"], text: string, secret: boolean): Promise<string | null> {
+  function ask(sessionId: string, sessionTarget: string, kind: PromptPayload["kind"], text: string, secret: boolean): Promise<string | null> {
     const promptId = `p${++seq}`;
     return new Promise((resolve) => {
       prompts.set(promptId, resolve);
@@ -177,7 +177,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         closedL.forEach((l) => l({ promptId }));
         resolve(null);
       }, 120000);
-      setTimeout(() => promptL.forEach((l) => l({ promptId, sessionTarget, kind, text, secret })), 0);
+      setTimeout(() => promptL.forEach((l) => l({ promptId, sessionId, sessionTarget, kind, text, secret })), 0);
     });
   }
 
@@ -316,7 +316,10 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         await sleep(slow ? 1500 : 240);
         const id = `${s.target}:${abs}`;
         let rp = repos.get(id);
-        if (!rp) repos.set(id, (rp = new MockRepo(abs, kind)));
+        if (!rp) {
+          repos.set(id, (rp = new MockRepo(abs, kind)));
+          if (location.hash.includes("&rebasing")) rp.asRebase();
+        }
         s.repo = rp;
         startWatcher(s);
         if (rp.watchMode === "poll")
@@ -349,15 +352,18 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         if (req.rev === ":1" || req.rev === ":2" || req.rev === ":3") {
           const text = repo().conflictStage(req.path, req.rev);
           if (text === null) throw err("notFound", `no stage ${req.rev} for ${req.path}`);
-          const data = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
-          return { type: "blob", data, size: text.length, truncated: false };
+          // `&bom`: the file starts with a byte order mark. `&euckr`: it is EUC-KR text. `&bigfile`: over the limit.
+          const lead = location.hash.includes("&bom") ? "\xef\xbb\xbf" : location.hash.includes("&euckr") ? "// \xc7\xd1\xb1\xdb\n" : "";
+          const data = btoa(lead + String.fromCharCode(...new TextEncoder().encode(text)));
+          return { type: "blob", data, size: text.length, truncated: location.hash.includes("&bigfile") };
         }
-        if (req.path === ".git/MERGE_MSG") {
-          const msg = repo().mergeMessage();
-          if (msg === null) throw err("notFound", "cannot read file\n.git/MERGE_MSG: No such file or directory");
-          const data = btoa(String.fromCharCode(...new TextEncoder().encode(msg)));
-          return { type: "blob", data, size: msg.length, truncated: false };
+        if (req.rev === null) {
+          const text = req.path.startsWith(".git/") ? repo().gitFile(req.path) : repo().conflictText(req.path);
+          if (text !== null) return { type: "blob", data: btoa(String.fromCharCode(...new TextEncoder().encode(text))), size: text.length, truncated: false };
+          if (req.path.startsWith(".git/")) throw err("notFound", `cannot read file\n${req.path}: No such file or directory`);
         }
+        // An image the index doesn't have (`&newimg`).
+        if (req.rev === ":" && req.path === "assets/logo.png" && location.hash.includes("&newimg")) throw err("notFound", `${req.path} is not in the index`);
         // An LFS image (`&lfsimg`): the index has its object, the work tree's isn't on the server.
         if (req.path === "assets/hero.png" && location.hash.includes("lfsimg")) {
           const smudged = req.rev === ":";
@@ -468,6 +474,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         await stream(s, cid, ["Merge made by the 'ort' strategy."]);
         return done(repo().merge(req.branch));
       case "fetch":
+        // A remote that wants a password: a background fetch may not ask for it.
+        if (location.hash.includes("fetch-prompt") && req.background) throw err("gitFailed", "fatal: could not read Username for 'https://git.example.com': terminal prompts disabled");
         if (location.hash.includes("fetch-error"))
           throw err("gitFailed", "git@git.example.com: Permission denied (publickey).\nfatal: Could not read from remote repository.");
         await stream(s, cid, repo().fetchLines());
@@ -484,6 +492,11 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
 error: failed to push some refs to 'git.example.com:team/${rp.name}.git'
 hint: Updates were rejected because the tip of your current branch is behind
 hint: its remote counterpart. Pull first, then push again.`);
+        if (location.hash.includes("push-protected"))
+          throw err("gitFailed", `remote: error: GH006: Protected branch update failed for refs/heads/main.
+To git.example.com:team/${rp.name}.git
+ ! [remote rejected] main -> main (protected branch hook declined)
+error: failed to push some refs to 'git.example.com:team/${rp.name}.git'`);
         const ev = rp.push(req.force, req.setUpstream, !!req.tags, req.branch ?? null);
         await stream(s, cid, [`To git.example.com:team/${rp.name}.git`]);
         return done(ev);
@@ -619,6 +632,7 @@ hint: its remote counterpart. Pull first, then push again.`);
 
       if (!host && !knownHosts.has(alias)) {
         const ans = await ask(
+          id,
           target,
           "hostKey",
           `The authenticity of host '${alias} (192.0.2.44)' can't be established.\nED25519 key fingerprint is SHA256:Xq3c9mJ1T0pE8yqzS3d7kVbN2wH5uLfR6aYgC4oKjQs.\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?`,
@@ -633,7 +647,7 @@ hint: its remote counterpart. Pull first, then push again.`);
       }
       if (host?.alias === "gpu-box") {
         for (;;) {
-          const ans = await ask(target, "otp", "Verification code:", true);
+          const ans = await ask(id, target, "otp", "Verification code:", true);
           if (ans === null) throw err("cancelled", "인증을 취소했습니다");
           if (/^\d{6}$/.test(ans.trim())) break;
         }
@@ -643,20 +657,20 @@ hint: its remote counterpart. Pull first, then push again.`);
       // banner (notice, dismissing it doesn't cancel) and then a yes/no question.
       if (alias === "passphrase.example.com") {
         for (;;) {
-          const ans = await ask(target, "passphrase", "Enter passphrase for key '/home/dev/.ssh/id_ed25519':", true);
+          const ans = await ask(id, target, "passphrase", "Enter passphrase for key '/home/dev/.ssh/id_ed25519':", true);
           if (ans === null) throw err("cancelled", "인증을 취소했습니다");
           if (ans === "correct horse") break;
         }
       }
       if (alias === "banner.example.com") {
-        await ask(target, "notice", "Authorized use only.\nThis system is monitored.", false);
-        const ans = await ask(target, "confirm", "Allow use of key /home/dev/.ssh/id_ed25519?\nKey fingerprint SHA256:Xq3c9mJ1T0pE8yqzS3d7kVbN2wH5uLfR6aYgC4oKjQs.", false);
+        await ask(id, target, "notice", "Authorized use only.\nThis system is monitored.", false);
+        const ans = await ask(id, target, "confirm", "Allow use of key /home/dev/.ssh/id_ed25519?\nKey fingerprint SHA256:Xq3c9mJ1T0pE8yqzS3d7kVbN2wH5uLfR6aYgC4oKjQs.", false);
         if (ans !== "yes") throw err("cancelled", "인증을 취소했습니다");
       }
       if (host?.alias === "legacy-nas") {
         // "wrong" is refused, so ssh asks again (the dialog's retry note).
         for (;;) {
-          const ans = await ask(target, "password", `${host.user}@${host.hostname}'s password:`, true);
+          const ans = await ask(id, target, "password", `${host.user}@${host.hostname}'s password:`, true);
           if (ans === null) throw err("cancelled", "인증을 취소했습니다");
           if (ans !== "wrong") break;
         }

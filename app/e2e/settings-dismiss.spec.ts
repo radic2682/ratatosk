@@ -23,4 +23,17 @@ test.describe("settings dialog dismissal", () => {
     await page.locator(".scrim").click({ position: { x: 4, y: 4 } });
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
+
+  test("in a small window the rows below fade out and can be scrolled to", async ({ page }) => {
+    await page.setViewportSize({ width: 960, height: 640 });
+    await page.emulateMedia({ colorScheme: "light" });
+    await open(page, "main", { storage: { "ratatosk.lang": "en" } });
+    await page.keyboard.press("Control+,");
+    const body = dialog(page).locator(".set-body");
+    await expect(body).toHaveClass(/fade-b/);
+    await body.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect(body).not.toHaveClass(/fade-b/);
+    await expect(body.locator(".set-row").last()).toBeInViewport({ ratio: 1 });
+  });
 });

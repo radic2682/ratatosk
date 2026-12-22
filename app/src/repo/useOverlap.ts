@@ -99,6 +99,13 @@ export function useOverlap({
     setMeta({ compared: out.length, total, running: false, at: Date.now(), failed });
   }, []);
 
+  // A run right after new refs were set: the effect waits for the render that carries them.
+  const [asked, setAsked] = useState(0);
+  const refreshSoon = useCallback(() => setAsked((n) => n + 1), []);
+  useEffect(() => {
+    if (asked) void refresh();
+  }, [asked, refresh]);
+
   // Once after the repo opens (when refs and HEAD are known).
   // (The timer outlives later refs updates; only unmounting cancels it.)
   const started = useRef(false);
@@ -127,5 +134,5 @@ export function useOverlap({
   const own = useMemo(() => ownPaths(status), [status]);
   const files = useMemo(() => overlaps(own, branches), [own, branches]);
   const state: OverlapState = { files, compared: meta.compared, total: meta.total, running: meta.running, at: meta.at, failed: meta.failed };
-  return { state, refresh };
+  return { state, refresh, refreshSoon };
 }

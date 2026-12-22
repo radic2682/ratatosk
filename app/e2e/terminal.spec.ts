@@ -222,4 +222,56 @@ test.describe("terminal", () => {
     await panel(page).getByRole("button", { name: "새 터미널" }).click();
     await shows(page, /\$$/, 1);
   });
+
+  for (const chord of ["Control+v", "Control+Shift+V"]) {
+    test(`${chord} pastes once, and brackets the paste when the shell asks for it`, async ({ page, context }) => {
+      // Reading the clipboard is allowed here, so a second paste through navigator.clipboard would show.
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await open(page, "terminal");
+      await shows(page, /\$/);
+      const copy = (text: string) => page.evaluate((s) => navigator.clipboard.writeText(s), text);
+      await copy("PASTEME");
+      await focusTerm(page);
+      await page.keyboard.press(chord);
+      await shows(page, /\$ PASTEME$/);
+      await page.waitForTimeout(200);
+      expect(await screen(page)).toMatch(/\$ PASTEME$/);
+
+      await page.evaluate(async () => {
+        const w = window as unknown as { __sent: string; __ratatoskTerms: { write(s: string, done: () => void): void; onData(f: (s: string) => void): void }[] };
+        w.__sent = "";
+        w.__ratatoskTerms[0].onData((s) => (w.__sent += s));
+        await new Promise<void>((done) => w.__ratatoskTerms[0].write("\x1b[?2004h", done));
+      });
+      await copy("one\ntwo");
+      await page.keyboard.press(chord);
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __sent: string }).__sent)).toBe("\x1b[200~one\rtwo\x1b[201~");
+    });
+  }
+
+  test("opening it again after closing the last tab starts a new shell", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$/);
+    await panel(page).getByRole("button", { name: "터미널 닫기" }).click();
+    await expect(panel(page)).toBeHidden();
+    await view(page).getByRole("button", { name: "터미널", exact: true }).click();
+    await expect(panel(page).getByRole("tab")).toHaveCount(1);
+    await shows(page, /\$/);
+    // Hiding and showing keeps that one.
+    await page.keyboard.press("Control+`");
+    await page.keyboard.press("Control+`");
+    await expect(panel(page).getByRole("tab")).toHaveCount(1);
+  });
+
+  test("opening it throws nothing", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await open(page, "terminal");
+    await shows(page, /\$/);
+    // Closed right after it opened: xterm is disposed while it still starts.
+    await panel(page).getByRole("button", { name: "새 터미널" }).click();
+    await panel(page).getByRole("tab").nth(1).getByRole("button", { name: "터미널 닫기" }).click();
+    await page.waitForTimeout(300);
+    expect(errors).toEqual([]);
+  });
 });

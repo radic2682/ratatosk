@@ -51,9 +51,19 @@ export function isDivergentPull(message: string): boolean {
   return /Need to specify how to reconcile divergent branches/.test(message);
 }
 
+/**
+ * A push git itself refused because the remote branch has commits ours lacks, the one case where
+ * Pull (or a forced push) is the way on. A hook or a protected branch answers "[remote rejected]".
+ */
+export const isPushBehind = (message: string) => /\[rejected\][^\n]*\((non-fast-forward|fetch first|stale info)\)/.test(message);
+
+/** A background fetch that failed only because git may not ask for a password, a passphrase or a host key. */
+export const needsPrompt = (message: string) =>
+  /could not read (Username|Password|Passphrase)|terminal prompts disabled|user interactivity has been disabled|Host key verification failed|Permission denied \([^)]*(password|keyboard-interactive)/i.test(message);
+
 /** What to do next, by error code. */
 export function errorHint(code: ErrorCode, message = ""): string {
-  if (/\[rejected\][\s\S]*(non-fast-forward|fetch first)/.test(message)) return t("원격에 새 커밋이 있습니다. 먼저 Pull하세요.");
+  if (/\[rejected\][^\n]*\((non-fast-forward|fetch first)\)/.test(message)) return t("원격에 새 커밋이 있습니다. 먼저 Pull하세요.");
   if (/\[rejected\].*\(stale info\)/.test(message)) return t("마지막으로 Fetch한 뒤 원격이 바뀌어 강제 Push를 멈췄습니다. Fetch해서 원격 커밋을 확인한 뒤 다시 시도하세요.");
   if (/\[rejected\].*\(remote ref updated since checkout\)/.test(message)) return t("원격에 아직 합치지 않은 커밋이 있어 강제 Push를 멈췄습니다. Pull로 합치거나 그 커밋을 먼저 확인하세요.");
   if (isDivergentPull(message)) return t("로컬과 원격 브랜치가 갈라졌습니다. Merge나 Rebase 중 하나를 골라 Pull하세요.");

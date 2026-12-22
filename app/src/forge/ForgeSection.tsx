@@ -1,7 +1,7 @@
 // Sidebar section "Pull Request" / "Merge Request": open PRs with CI dots, and a read-only
 // issues group. Same row metrics as the branch lists (Sidebar.tsx).
 import { memo, useState } from "react";
-import { ChevronDown, ChevronRight, CircleDot, GitPullRequest, GitPullRequestCreate, GitPullRequestDraft, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleDot, Clock, GitPullRequest, GitPullRequestCreate, GitPullRequestDraft, RefreshCw, X } from "lucide-react";
 import { t } from "../i18n";
 import { IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
@@ -14,11 +14,18 @@ export interface Loadable<T> {
   error: ForgeError | null;
 }
 
-/** CI state as a small dot; `null` (not looked up) draws nothing. */
+const CHECK_ICON = { success: Check, failure: X, pending: Clock } as const;
+
+/** CI state as a small check, cross or clock (a dot when there are none); `null` (not looked up) draws nothing. */
 export function CheckDot({ state }: { state: PrSummary["checks"] }) {
   if (!state) return <span className="pr-dot blank" aria-hidden="true" />;
   const label = CHECK_LABEL()[state];
-  return <span className={cx("pr-dot", state)} role="img" aria-label={label} data-tip={label} />;
+  const Icon = state === "none" ? null : CHECK_ICON[state];
+  return (
+    <span className={cx("pr-dot", state)} role="img" aria-label={label} data-tip={label}>
+      {Icon && <Icon size={12} strokeWidth={2.5} aria-hidden="true" />}
+    </span>
+  );
 }
 
 function keyMenu(e: React.KeyboardEvent, open: (ev: React.MouseEvent) => void) {
@@ -123,7 +130,6 @@ export const ForgeSection = memo(function ForgeSection(p: {
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onMenu(ev, pr))) return;
                     if (e.key === "Enter") {
-                      // The detail moves focus to its close button: without this, the same Enter would click it.
                       e.preventDefault();
                       p.onOpen(pr.number);
                     }

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { Branch, GraphRow, Refs } from "../protocol";
 import { laneVar } from "../core/graph";
+import { splitTail } from "../core/text";
 import { relTime } from "../core/time";
 import { t } from "../i18n";
 import { useMenu, type MenuItem } from "../ui/Menu";
@@ -82,14 +83,17 @@ function TB({
 }
 
 /**
- * How much of the toolbar to keep, from everything (0) to the least (5). Each step drops the
- * least needed part: 1 button labels, 2 the new-branch / stash / terminal group goes into the ⋯
- * menu, 3 the search box shrinks to an icon, 4 undo and redo go into the menu and the branch
- * picker may shrink more, 5 Fetch / Pull / Push go into the menu too and the conflict chip is
- * left out (only a very narrow pane, e.g. 150 % zoom in a small window, gets this far).
+ * How much of the toolbar to keep, from everything (0) to the least (7). Each step drops the
+ * least needed part: 1 the search box gets shorter, 2 button labels, 3 the new-branch / stash /
+ * terminal group goes into the ⋯ menu, 4 the search box shrinks to an icon, 5 undo and redo go
+ * into the menu, 6 the branch picker shows only its icon, 7 Fetch / Pull / Push go into the menu
+ * too and the conflict chip is left out (only a very narrow pane, e.g. 150 % zoom in a small
+ * window, gets this far). Until 6 the picker keeps room for the end of the branch name.
  * Starts from 0 whenever the width changes and steps up until the content fits, before paint.
  */
-const MAX_TIER = 5;
+const MAX_TIER = 7;
+
+export type SearchSize = "full" | "compact" | "icon";
 
 export function Toolbar({
   refs,
@@ -144,8 +148,8 @@ export function Toolbar({
   onTerminal: () => void;
   undo: UndoButton;
   redo: UndoButton;
-  /** The search box; `icon` asks for the one-button form when there is no room. */
-  search: (icon: boolean) => React.ReactNode;
+  /** The search box: `icon` asks for the one-button form when there is no room; `onWide` reports it is in use. */
+  search: (size: SearchSize, onWide: (wide: boolean) => void) => React.ReactNode;
   /** Warning chip before the search box (early conflict warning). */
   chip?: React.ReactNode;
   /** A read-only view: only the branch picker (it jumps to a branch), Fetch and search remain. */
@@ -163,6 +167,8 @@ export function Toolbar({
   const rootRef = useRef<HTMLDivElement>(null);
   const [tier, setTier] = useState(0);
   const [boxW, setBoxW] = useState(0);
+  // A search box in use takes more room.
+  const [searching, setSearching] = useState(false);
   const moreMenu = useMenu();
   useEffect(() => {
     const el = rootRef.current;
@@ -172,17 +178,22 @@ export function Toolbar({
     return () => ro.disconnect();
   }, []);
   // New width or branch name: try the full toolbar again.
-  useLayoutEffect(() => setTier(0), [boxW, headBranch]);
+  useLayoutEffect(() => setTier(0), [boxW, headBranch, searching]);
   // Still too wide: take the next step.
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (el && tier < MAX_TIER && el.scrollWidth > el.clientWidth) setTier(tier + 1);
   });
-  const compact = tier >= 1;
-  const folded = tier >= 2;
-  const foldUndo = tier >= 4;
-  const foldSync = tier >= 5 && !readOnly;
+  const compact = tier >= 2;
+  const folded = tier >= 3;
+  const foldUndo = tier >= 5;
+  const pickIcon = tier >= 6;
+  const foldSync = tier >= 7 && !readOnly;
   const detached = !headBranch;
+  // The end of the name (or the commit) says the most: the start gives way first.
+  const shortSha = headSha?.slice(0, 7) ?? "";
+  const pickText = detached ? t("분리된 HEAD · {sha}", { sha: shortSha }) : headBranch;
+  const [pickHead, pickTail] = detached ? [pickText.slice(0, pickText.length - shortSha.length), shortSha] : splitTail(pickText);
   const busy = busyOp !== null;
   const noBranchTip = t("분리된 HEAD에서는 쓸 수 없습니다");
   const match = (b: Branch) => b.name.toLowerCase().includes(filter.toLowerCase());
@@ -274,17 +285,31 @@ export function Toolbar({
 
   return (
     <div className="toolbar" ref={rootRef}>
-      <div className={cx("pick-wrap", foldUndo && "narrow")} ref={menuRef}>
+      <div className={cx("pick-wrap", pickIcon && "narrow")} style={{ ["--tail" as string]: `${pickTail.length + (pickHead ? 2 : 0)}` }} ref={menuRef}>
         <button
           type="button"
           className={cx("pick", detached && "detached")}
+          aria-label={pickIcon ? pickText : undefined}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          data-tip={detached ? t("HEAD가 브랜치가 아닌 커밋을 가리킵니다") : (headBranch?.length ?? 0) > 22 ? headBranch! : readOnly ? t("브랜치로 이동") : t("브랜치 바꾸기")}
+          data-tip={
+            detached
+              ? pickIcon
+                ? `${pickText} · ${t("HEAD가 브랜치가 아닌 커밋을 가리킵니다")}`
+                : t("HEAD가 브랜치가 아닌 커밋을 가리킵니다")
+              : pickIcon || pickHead
+                ? headBranch
+                : readOnly
+                  ? t("브랜치로 이동")
+                  : t("브랜치 바꾸기")
+          }
         >
           {detached ? <Unlink size={14} /> : <GitBranch size={14} />}
-          <span className="pick-t">{detached ? t("분리된 HEAD · {sha}", { sha: headSha?.slice(0, 7) ?? "" }) : headBranch}</span>
+          <span className="pick-t">
+            {pickHead && <span className="pick-h">{pickHead}</span>}
+            <span className="pick-e">{pickTail}</span>
+          </span>
           <ChevronDown size={13} className="cv" />
         </button>
         {open && (
@@ -431,7 +456,7 @@ export function Toolbar({
 
       <span className="flex1" />
       {!foldSync && chip}
-      {search(tier >= 3)}
+      {search(tier >= 4 ? "icon" : tier >= 1 ? "compact" : "full", setSearching)}
       {moreMenu.node}
     </div>
   );
@@ -456,9 +481,11 @@ export const SearchBox = forwardRef<
     /** Graph generation: hits are row indexes, so a rebuilt graph re-runs the search. */
     gen: number;
     onJump: (row: number) => void;
+    /** The box is in use (focus or text in it), so it is wider. */
+    onWide?: (wide: boolean) => void;
     initialQuery?: string;
   }
->(function SearchBox({ compact, iconOnly, search, get, ensure, version, gen, onJump, initialQuery }, ref) {
+>(function SearchBox({ compact, iconOnly, search, get, ensure, version, gen, onJump, onWide, initialQuery }, ref) {
   const [q, setQ] = useState(initialQuery ?? "");
   const [open, setOpen] = useState(!!initialQuery);
   const [hits, setHits] = useState<number[] | null>(null);
@@ -475,6 +502,11 @@ export const SearchBox = forwardRef<
     setExpanded(false);
   }, []);
   useDismiss(open, wrapRef, close);
+  const [focused, setFocused] = useState(false);
+  const blurTimer = useRef(0);
+  useEffect(() => () => clearTimeout(blurTimer.current), []);
+  const wide = focused || q !== "";
+  useLayoutEffect(() => onWide?.(wide), [wide]); // eslint-disable-line react-hooks/exhaustive-deps
   const wantFocus = useRef(false);
   useEffect(() => {
     if (!shut && wantFocus.current) {
@@ -557,7 +589,7 @@ export const SearchBox = forwardRef<
     );
   }
   return (
-    <div className={cx("search-wrap", compact && "compact", iconOnly && "icon")} ref={wrapRef}>
+    <div className={cx("search-wrap", compact && "compact", iconOnly && "icon", wide && "wide")} ref={wrapRef}>
       <div className="search" onClick={() => inputRef.current?.focus()}>
         <Search size={14} />
         <input
@@ -569,7 +601,20 @@ export const SearchBox = forwardRef<
             setQ(e.target.value);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            clearTimeout(blurTimer.current);
+            setFocused(true);
+            setOpen(true);
+            // The wider box may push the toolbar down to its icon form: the field stays then.
+            setExpanded(true);
+          }}
+          onBlur={() => {
+            // The toolbar moves back only after the click that took the focus has landed.
+            blurTimer.current = window.setTimeout(() => {
+              setFocused(false);
+              if (!iconOnly) setExpanded(false);
+            }, 200);
+          }}
           onKeyDown={onKey}
           spellCheck={false}
         />
@@ -578,7 +623,7 @@ export const SearchBox = forwardRef<
             <X size={13} />
           </button>
         ) : (
-          !compact && <kbd>Ctrl K</kbd>
+          (wide || !compact) && <kbd>Ctrl K</kbd>
         )}
       </div>
       {open && q.trim() && (

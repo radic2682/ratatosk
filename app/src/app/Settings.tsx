@@ -11,6 +11,7 @@ import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { Modal, Switch } from "../ui/primitives";
 import { Select } from "../ui/Select";
 import type { ThemePref } from "../ui/theme";
+import { useScrollFade } from "../ui/useScrollFade";
 import { cx } from "../ui/util";
 import { setZoom, useZoom, ZOOMS, zoomLabel } from "../ui/zoom";
 import { AccountsSettings } from "../forge/AccountsSettings";
@@ -86,10 +87,7 @@ export function SettingsDialog({
   }, []);
   const [autoMin, setAutoMin] = useState(() => readJson<number>(AUTO_FETCH_KEY, AUTO_FETCH_DEFAULT));
   const navRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [section]);
+  const fade = useScrollFade<HTMLDivElement>();
 
   const sections: { id: SettingsSection; label: string; icon: ReactNode }[] = [
     { id: "general", label: t("일반"), icon: <SlidersHorizontal size={14} /> },
@@ -169,7 +167,12 @@ export function SettingsDialog({
             onChange={(m) => setPref("defaultPull", m)}
           />
         </Row>
-        <Row label={t("기본 연결 방식")} desc={t("서버마다 따로 고르지 않았을 때 씁니다. 서버별 방식은 연결 화면의 서버 메뉴에서 바꿉니다.")}>
+        <Row label={t("기본 연결 방식")} desc={
+            <>
+              <span className="set-desc">{modeTip(prefs.connectMode)}</span>
+              <span className="set-desc">{t("서버별 방식은 연결 화면의 서버 메뉴에서 바꿉니다.")}</span>
+            </>
+          }>
           <Select<ConnectMode>
             label={t("기본 연결 방식")}
             value={prefs.connectMode}
@@ -272,7 +275,8 @@ export function SettingsDialog({
             </button>
           ))}
         </div>
-        <div className="set-body" role="tabpanel" aria-label={sections.find((s) => s.id === section)?.label} ref={bodyRef}>
+        {/* A new box per section, so each starts at the top. */}
+        <div key={section} className={cx("set-body panel-scroll", fade.cls)} role="tabpanel" aria-label={sections.find((s) => s.id === section)?.label} ref={fade.ref}>
           <h3 className="set-h">{sections.find((s) => s.id === section)?.label}</h3>
           {body}
         </div>

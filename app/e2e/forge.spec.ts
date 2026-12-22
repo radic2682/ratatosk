@@ -489,10 +489,15 @@ test.describe("Launchpad", () => {
     const ml = mine.filter({ hasText: "Cache tokenizer downloads" });
     await expect(ml).toContainText("team/ml-pipeline#7");
     await expect(ml.locator(".lp-review")).toHaveText("변경 요청");
-    await expect(ml.locator(".pr-dot")).toHaveAttribute("aria-label", "검사 실패");
+    await expect(ml.locator(".lp-check")).toHaveAttribute("aria-label", "검사 실패");
     const draft = mine.filter({ hasText: "WIP: Blame view" });
     await expect(draft.locator(".lp-pill", { hasText: "초안" })).toBeVisible();
-    await expect(mine.filter({ hasText: "Keep the selected row" }).locator(".lp-review")).toHaveText("승인");
+    const kept = mine.filter({ hasText: "Keep the selected row" });
+    await expect(kept.locator(".lp-review")).toHaveText("승인");
+    // The badges line up whether or not the row has a 탭으로 button.
+    await expect(ml.getByRole("button", { name: "탭으로" })).toHaveCount(0);
+    await expect(kept.getByRole("button", { name: "탭으로" })).toBeVisible();
+    expect((await ml.locator(".lp-check").boundingBox())!.x).toBe((await kept.locator(".lp-check").boundingBox())!.x);
     // Newest first: #7 (77 min), #36 (396 min), then the draft #39.
     await expect(mine.nth(0)).toContainText("#7");
     await expect(mine.nth(1)).toContainText("#36");
@@ -576,6 +581,15 @@ test.describe("Launchpad", () => {
     await expect(empty).toContainText("연결된 계정이 없습니다");
     await empty.getByRole("button", { name: "계정 연결" }).click();
     await expect(page.getByRole("dialog", { name: /설정|Settings/ }).or(page.getByRole("dialog").last())).toContainText("계정을 연결하면 Pull Request와 이슈를 봅니다.");
+    // Once one is connected the lists show without reopening Launchpad.
+    const form = dialog(page).locator(".acct-form");
+    await dialog(page).getByRole("button", { name: "계정 연결" }).click();
+    await form.getByRole("textbox", { name: "토큰" }).fill("good-token");
+    await form.getByRole("button", { name: "연결", exact: true }).click();
+    await expect(dialog(page).locator(".acct-row")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(empty).toHaveCount(0);
+    await expect(items(page).first()).toBeVisible();
   });
 
   test("refresh reloads", async ({ page }) => {

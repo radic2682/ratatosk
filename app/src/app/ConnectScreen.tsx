@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, BookOpen, ChevronDown, ChevronUp, Ellipsis, CircleAlert, Download, FileCode2, FolderGit2, GitBranch, History, Lock, Monitor, Pin, PinOff, RotateCw, Server, UploadCloud, X } from "lucide-react";
+import pkg from "../../package.json";
 import type { SavedSession } from "../core/session";
 import { repoName } from "../core/session";
 import { isLocalTarget, LOCAL_TARGET, type HostEntry } from "../bridge";
 import { copyDiagnostics } from "./AppMenu";
+import { openSettings } from "./appEvents";
+import { connectError } from "./connectError";
 import { forgetRepo, homeRepos, readJson, setPinned, writeJson } from "../core/storage";
 import { filterHosts, HOSTS_EXPANDED_KEY, HOSTS_SHOWN } from "../core/hostFilter";
 import { moveActive } from "../core/cloneRepos";
 import type { ForgeRepo } from "../forge/api";
-import { isSshTarget, splitDetails } from "../core/text";
+import { isSshTarget } from "../core/text";
 import { agoTime } from "../core/time";
 import { t } from "../i18n";
 import { Logo } from "../ui/Logo";
@@ -119,7 +122,8 @@ export function ConnectScreen({
     setCloneRepo(null);
     if (repo) onConnect(target, undefined, repo);
   };
-  const errParts = tab.error ? splitDetails(tab.error) : null;
+  const err = tab.error ? connectError(tab.error) : null;
+  const [aboutServer, setAboutServer] = useState(false);
 
   const status = (target: string) => {
     if (!busy || tab.target !== target) return null;
@@ -168,7 +172,7 @@ export function ConnectScreen({
         >
           <input
             className="input"
-            placeholder="user@host:port"
+            placeholder={t("서버 이름 또는 user@host:port")}
             value={free}
             onChange={(e) => {
               setFree(e.target.value);
@@ -225,19 +229,20 @@ export function ConnectScreen({
           </div>
         )}
 
-        {tab.error && !busy && (
+        {err && !busy && (
           <div className="alert error" role="alert">
             <CircleAlert size={16} />
             <div>
-              <b>{errParts?.summary ?? t("서버에 연결하지 못했습니다.")}</b>
-              {!errParts?.summary && <span className="alert-text">{t("주소와 포트를 확인하세요.")}</span>}
-              <Details text={errParts?.detail ?? ""} />
+              <b>{tab.view ? t("{name:을} 열지 못했습니다.", { name: tab.view.repo.fullName }) : tab.target ? t("{host}에 연결하지 못했습니다.", { host: tab.hostLabel ?? tab.target }) : t("서버에 연결하지 못했습니다.")}</b>
+              {err.advice && <span className="alert-text">{err.advice}</span>}
+              {err.last && <span className="alert-last mono selectable">{err.last}</span>}
+              <Details text={err.detail} />
               <button type="button" className="link-btn" onClick={() => copyDiagnostics(tab.error)}>
                 {t("진단 정보 복사")}
               </button>
             </div>
             {tab.target && (
-              <Button onClick={() => (tab.view ? onOpenView(tab.view.repo, tab.view.accountId) : onConnect(tab.target!, tab.pendingRepo))}>
+              <Button onClick={() => (tab.view ? onOpenView(tab.view.repo, tab.view.accountId) : onConnect(tab.target!, tab.pendingRepo, tab.pendingClone))}>
                 <RotateCw size={13} />
                 {t("다시 시도")}
               </Button>
@@ -407,7 +412,32 @@ export function ConnectScreen({
           <p className="connect-note">
             <Lock size={12} />
             {t("서버에는 작은 실행 파일 하나만 올리고, 포트는 열지 않습니다.")}
+            <button type="button" className="link-btn inline" aria-expanded={aboutServer} onClick={() => setAboutServer(!aboutServer)}>
+              {aboutServer ? t("접기") : t("자세히")}
+            </button>
           </p>
+          {aboutServer && (
+            <dl className="connect-about">
+              <dt>{t("위치")}</dt>
+              <dd>
+                <code className="selectable">{`~/.ratatosk/bin/${pkg.version}/ratatosk`}</code>
+              </dd>
+              <dt>{t("실행")}</dt>
+              <dd>{t("연결되어 있는 동안만 돌고, 연결이 끊기면 끝납니다.")}</dd>
+              <dt>{t("지우는 법")}</dt>
+              <dd>
+                <code className="selectable">rm -rf ~/.ratatosk</code>
+                <span>{t("서버에서 실행하세요. 다시 연결하면 또 올립니다.")}</span>
+              </dd>
+              <dt>{t("올리지 않으려면")}</dt>
+              <dd>
+                {t("연결 방식에서 '설치 없이'를 고르면 프로그램을 올리지 않고 서버의 sh와 git만 씁니다. 서버별로는 목록의 서버 메뉴에서, 기본값은 설정에서 고릅니다.")}{" "}
+                <button type="button" className="link-btn inline" onClick={() => openSettings("general")}>
+                  {t("설정 열기")}
+                </button>
+              </dd>
+            </dl>
+          )}
         </section>
 
         {accounts && accounts.length > 0 && (

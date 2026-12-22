@@ -40,6 +40,8 @@ export type PromptKind = "password" | "otp" | "hostKey" | "passphrase" | "other"
 
 export interface PromptPayload {
   promptId: string;
+  /** The connection attempt that asks (the id given to `connect`). */
+  sessionId?: string;
   sessionTarget: string;
   kind: PromptKind;
   text: string;

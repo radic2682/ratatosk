@@ -184,7 +184,7 @@ test.describe("hunks and lines", () => {
 
     // 선택 해제 clears.
     await hunks(page).first().getByRole("button", { name: "선택 해제" }).click();
-    await expect(hunks(page).first().locator(".hunk-title")).toContainText("@@");
+    await expect(hunks(page).first().locator(".hunk-title")).toContainText(/-\d+(,\d+)? \+\d+/);
 
     const rowBefore = await file(st, "lanes.ts").locator(".pm").innerText();
     await lines.first().click();
@@ -353,6 +353,19 @@ test.describe("diff views", () => {
     const staged = diff(page).locator(".imgdiff");
     await expect(staged.getByRole("img", { name: "이후" })).toBeVisible();
     expect(await staged.getByRole("img", { name: "이전" }).getAttribute("src")).not.toBe(await staged.getByRole("img", { name: "이후" }).getAttribute("src"));
+  });
+
+  test("image diff: a side that doesn't exist says 없음, and a changed image loads again", async ({ page }) => {
+    await open(page, "binary", { flags: ["newimg"] });
+    const imgs = diff(page).locator(".imgdiff");
+    await expect(imgs.locator("figure").first()).toContainText("없음");
+    await expect(imgs.getByRole("img", { name: "이후" })).toBeVisible();
+    const reads = async () => (await sent(page, "blob")).filter((b) => b.path === "assets/logo.png" && b.rev === null).length;
+    const before = await reads();
+    await file(unstagedList(page), "canvas.ts").click();
+    await file(unstagedList(page), "logo.png").click();
+    await expect(imgs.getByRole("img", { name: "이후" })).toBeVisible();
+    expect(await reads()).toBeGreaterThan(before);
   });
 
   test("LFS file: badge and pointer summary with sizes", async ({ page }) => {

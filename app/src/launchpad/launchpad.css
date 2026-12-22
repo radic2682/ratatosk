@@ -352,6 +352,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: var(--text-faint);
+}
+.lp-check.success {
+  color: var(--success);
+}
+.lp-check.failure {
+  color: var(--danger);
+}
+.lp-check.pending {
+  color: var(--warn);
 }
 .lp-tabbtn.btn {
   height: 26px;
@@ -359,8 +369,8 @@
   font-size: 12px;
   margin-right: 8px;
 }
-.lp-tabbtn-space {
-  width: 0;
+.lp-tabbtn-space.btn {
+  visibility: hidden;
 }
 .lp-err {
   display: flex;

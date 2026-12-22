@@ -181,6 +181,8 @@ function HostsDialog({ account, onClose }: { account: Account; onClose: () => vo
 export function AccountsSettings() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [adding, setAdding] = useState(false);
+  /** Said under the list after a token of another login took the place of the server's old account. */
+  const [replaced, setReplaced] = useState<{ now: string; old: string } | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "remove"; account: Account } | { kind: "url"; url: string } | { kind: "hosts"; account: Account } | null>(null);
   const reload = () =>
     void forge
@@ -226,11 +228,20 @@ export function AccountsSettings() {
           );
         })
       )}
+      {replaced && !adding && (
+        <p className="set-desc acct-replaced" role="status">
+          {t("이 서버에서는 {old} 대신 {now} 계정을 씁니다. 계정은 서버마다 하나만 연결합니다.", replaced)}
+        </p>
+      )}
       {adding ? (
         <div className="set-row acct-add">
           <AddAccount
             onDone={(a) => {
               setAdding(false);
+              const old = accounts?.find((x) => x.id === a.id && x.login !== a.login);
+              setReplaced(old ? { now: accountLabel(a), old: accountLabel(old) } : null);
+              // Those repositories were the old login's.
+              if (old) forgetRepos(a.id);
               reload();
               notify(t("{account} 계정을 연결했습니다", { account: accountLabel(a) }));
             }}
@@ -257,6 +268,7 @@ export function AccountsSettings() {
               .removeAccount(confirm.account.id)
               .then(() => {
                 forgetRepos(confirm.account.id);
+                setReplaced(null);
                 reload();
               })
               .catch((e) => notify(errorLine(toForgeError(e)), "error"))

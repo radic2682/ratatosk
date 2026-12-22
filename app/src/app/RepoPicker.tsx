@@ -147,7 +147,11 @@ export function RepoPicker({
     if (ev.nativeEvent.isComposing) return;
     if (ev.key === "ArrowDown") setCursor((c) => Math.min(n - 1, c + 1));
     else if (ev.key === "ArrowUp") setCursor((c) => Math.max(0, c - 1));
-    else if (ev.key === "Enter" && entries[cursor]) activate(entries[cursor]);
+    else if (ev.key === "Enter") {
+      // Enter on a button inside the list (열기, 닫기, a found repository) is that button's own.
+      if (!entries[cursor] || (ev.target as Element).closest("button")) return;
+      activate(entries[cursor]);
+    }
     else if (ev.key === "Backspace") up();
     else return;
     ev.preventDefault();

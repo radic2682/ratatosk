@@ -61,6 +61,26 @@ export function hostAddress(h: HostEntry): string {
   return `${h.user ? h.user + "@" : ""}${host}${h.port ? ":" + h.port : ""}`;
 }
 
+/**
+ * Where a tab goes when its connect is cancelled: an open repository or folder list stays, offline; a
+ * restored tab waits for a click again and keeps its repository; any other goes back to the connect screen.
+ */
+export function cancelledTab(tab: Tab): Partial<Tab> {
+  if (tab.phase !== "connect") return { conn: "closed", pendingRepo: undefined, viewSync: false };
+  return { conn: "idle", connDetail: null, error: undefined, pendingRepo: undefined, pendingClone: undefined, view: undefined, viewSync: false, restore: !!tab.restorePath };
+}
+
+/**
+ * Where a tab goes when its connect fails: the connect screen says why and can try again; an open
+ * repository or folder list stays, offline, with the reason on its banner.
+ */
+export const failedTab =
+  (message: string) =>
+  (tab: Tab): Partial<Tab> => {
+    const rest = { viewSync: false, pendingRepo: tab.view ? undefined : tab.pendingRepo };
+    return tab.phase === "connect" ? { ...rest, conn: "idle", error: message, connDetail: null } : { ...rest, conn: "closed", connDetail: message };
+  };
+
 /** Applies a patch to one tab; returns the same array when nothing changed (so React skips the render). */
 export function patchTabs(ts: Tab[], id: string, p: Partial<Tab> | ((t: Tab) => Partial<Tab>)): Tab[] {
   let changed = false;

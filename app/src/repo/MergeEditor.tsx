@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, GitMerge, Pencil, RotateCcw, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
+import { opFilePaths, sideNames, type OpFiles, type OpHead, type SideNames } from "../core/conflict";
 import { base64Utf8, conflictCount, merge3, mergedText, resolvedLines, splitText, unresolvedCount, utf8Base64, type Choice, type Chunk } from "../core/merge";
 import { t } from "../i18n";
 import { useMenu } from "../ui/Menu";
@@ -14,18 +15,39 @@ import { cx } from "../ui/util";
 type Conflict = Extract<Chunk, { kind: "conflict" }>;
 const MAX = 2 * 1024 * 1024;
 
+/** A version the editor can't hold without changing it: saving would damage the file. */
+class Refused extends Error {}
+
 async function stage(sessionId: string, rev: ":1" | ":2" | ":3", path: string): Promise<string | null> {
+  let r;
   try {
-    const r = await call(sessionId, { type: "blob", rev, path, maxBytes: MAX, raw: true }, "blob");
-    return base64Utf8(r.data);
+    r = await call(sessionId, { type: "blob", rev, path, maxBytes: MAX, raw: true }, "blob");
   } catch (e) {
     if (toRpcError(e).code === "notFound") return null;
     throw e;
   }
+  if (r.truncated) throw new Refused(t("2MB가 넘는 파일은 병합 편집기에서 풀 수 없습니다."));
+  try {
+    return base64Utf8(r.data);
+  } catch {
+    throw new Refused(t("UTF-8이 아닌 파일은 병합 편집기에서 풀 수 없습니다."));
+  }
+}
+
+/** One of git's own files while an operation runs; null when it isn't there (or can't be read). */
+async function gitFile(sessionId: string, paths: string[] = []): Promise<string | null> {
+  for (const path of paths) {
+    try {
+      return base64Utf8((await call(sessionId, { type: "blob", rev: null, path, maxBytes: 64 * 1024 }, "blob")).data);
+    } catch {
+      /* try the next place */
+    }
+  }
+  return null;
 }
 
 /** One side's whole file, conflict regions tinted, the current one ringed. */
-function SidePane({ title, sub, lines, ranges, cur, side }: { title: string; sub?: string; lines: string[]; ranges: { start: number; len: number }[]; cur: number; side: "base" | "ours" | "theirs" }) {
+function SidePane({ title, sub, lines, ranges, cur, side }: { title: string; sub: string | null | undefined; lines: string[]; ranges: { start: number; len: number }[]; cur: number; side: "base" | "ours" | "theirs" }) {
   const mark = new Map<number, number>();
   ranges.forEach((r, i) => {
     for (let k = 0; k < Math.max(1, r.len); k++) mark.set(r.start + k, i);
@@ -35,7 +57,11 @@ function SidePane({ title, sub, lines, ranges, cur, side }: { title: string; sub
     <div className={cx("me-pane", side)}>
       <div className="me-h">
         <b>{title}</b>
-        {sub && <span className="mono">{sub}</span>}
+        {sub && (
+          <span className="me-of ellipsis" data-tip={sub}>
+            · <span className="mono">{sub}</span>
+          </span>
+        )}
       </div>
       <div className="me-code selectable" data-side={side}>
         {lines.map((l, i) => {
@@ -54,9 +80,26 @@ function SidePane({ title, sub, lines, ranges, cur, side }: { title: string; sub
   );
 }
 
-export function MergeEditor({ sessionId, path, onSave, onClose }: { sessionId: string; path: string; onSave: (contentBase64: string) => Promise<boolean>; onClose: () => void }) {
+export function MergeEditor({
+  sessionId,
+  path,
+  head,
+  onSave,
+  onResolve,
+  onClose,
+}: {
+  sessionId: string;
+  path: string;
+  /** What is checked out and which operation is running, to name the sides. */
+  head: OpHead;
+  onSave: (contentBase64: string) => Promise<boolean>;
+  /** Takes one side whole: the way out when the editor can't open the file. */
+  onResolve: (side: "ours" | "theirs") => void;
+  onClose: () => void;
+}) {
   const [state, setState] = useState<{ base: string[]; ours: string[]; theirs: string[]; eol: "\n" | "\r\n"; finalEol: boolean } | null>(null);
-  const [err, setErr] = useState<{ text: string; detail?: string } | null>(null);
+  const [err, setErr] = useState<{ text: string; detail?: string; resolve?: boolean } | null>(null);
+  const [names, setNames] = useState<SideNames | null>(null);
   const [chunks, setChunks] = useState<Chunk[]>([]);
   const [cur, setCur] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -69,7 +112,7 @@ export function MergeEditor({ sessionId, path, onSave, onClose }: { sessionId: s
       .then(([b, o, th]) => {
         if (!alive) return;
         if (o === null || th === null) {
-          setErr({ text: t("한쪽에서 파일을 지워 병합 편집기를 쓸 수 없습니다. 우리 것이나 상대 것으로 해결하세요.") });
+          setErr({ text: t("한쪽에서 파일을 지워 병합 편집기를 쓸 수 없습니다. 우리 것이나 상대 것으로 해결하세요."), resolve: true });
           return;
         }
         const so = splitText(o);
@@ -77,11 +120,32 @@ export function MergeEditor({ sessionId, path, onSave, onClose }: { sessionId: s
         setState(s);
         setChunks(merge3(s.base, s.ours, s.theirs));
       })
-      .catch((e) => alive && setErr({ text: t("충돌한 파일의 세 버전을 읽지 못했습니다."), detail: toRpcError(e).message }));
+      .catch(
+        (e) =>
+          alive &&
+          setErr(
+            e instanceof Refused
+              ? { text: `${e.message} ${t("우리 것이나 상대 것을 고르거나, 다른 편집기에서 고친 뒤 스테이징하세요.")}`, resolve: true }
+              : { text: t("충돌한 파일의 세 버전을 읽지 못했습니다."), detail: toRpcError(e).message },
+          ),
+      );
     return () => {
       alive = false;
     };
   }, [sessionId, path]);
+
+  // Which branch or commit each side is. The protocol has no field for it, so read git's own files.
+  useEffect(() => {
+    let alive = true;
+    const paths = opFilePaths(head.operation);
+    const keys = Object.keys(paths) as (keyof OpFiles)[];
+    void Promise.all(keys.map((k) => gitFile(sessionId, paths[k]))).then((texts) => {
+      if (alive) setNames(sideNames(head, { head: null, ...Object.fromEntries(keys.map((k, i) => [k, texts[i]])) }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, head.operation, head.branch, head.headSha]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Esc closes (menus first); stays above the app's own shortcuts.
   useEffect(() => {
@@ -193,9 +257,9 @@ export function MergeEditor({ sessionId, path, onSave, onClose }: { sessionId: s
         ) : (
           <div className="me-body" ref={bodyRef}>
             <div className="me-sides">
-              <SidePane title={t("기준")} sub=":1" lines={state.base} ranges={ranges("b")} cur={cur} side="base" />
-              <SidePane title={t("우리 것")} sub="HEAD" lines={state.ours} ranges={ranges("o")} cur={cur} side="ours" />
-              <SidePane title={t("상대 것")} sub=":3" lines={state.theirs} ranges={ranges("t")} cur={cur} side="theirs" />
+              <SidePane title={t("기준")} sub={names?.base} lines={state.base} ranges={ranges("b")} cur={cur} side="base" />
+              <SidePane title={t("우리 것")} sub={names?.ours} lines={state.ours} ranges={ranges("o")} cur={cur} side="ours" />
+              <SidePane title={t("상대 것")} sub={names?.theirs} lines={state.theirs} ranges={ranges("t")} cur={cur} side="theirs" />
             </div>
             <div className="me-result">
               <div className="me-h">
@@ -289,13 +353,21 @@ export function MergeEditor({ sessionId, path, onSave, onClose }: { sessionId: s
         )}
 
         <div className="dialog-foot">
-          <Button onClick={onClose}>{t("취소")}</Button>
-          <span className="tip-wrap" data-tip={text === null && state ? t("충돌 {n}개를 먼저 고르세요", { n: left }) : undefined}>
-            <Button variant="primary" disabled={text === null || saving} onClick={() => void save()}>
-              {saving && <Spinner />}
-              {t("저장하고 스테이징")}
-            </Button>
-          </span>
+          <Button onClick={onClose}>{err ? t("닫기") : t("취소")}</Button>
+          {err?.resolve && (
+            <>
+              <Button onClick={() => onResolve("ours")}>{t("우리 것으로 해결")}</Button>
+              <Button onClick={() => onResolve("theirs")}>{t("상대 것으로 해결")}</Button>
+            </>
+          )}
+          {!err && (
+            <span className="tip-wrap" data-tip={text === null && state ? t("충돌 {n}개를 먼저 고르세요", { n: left }) : undefined}>
+              <Button variant="primary" disabled={text === null || saving} onClick={() => void save()}>
+                {saving && <Spinner />}
+                {t("저장하고 스테이징")}
+              </Button>
+            </span>
+          )}
         </div>
       </div>
       {menu.node}

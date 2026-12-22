@@ -1,6 +1,17 @@
 import { parentPath } from "./paths";
 const HANGUL = /[가-힣]/; // i18n-ignore
 
+/**
+ * Splits a long name so that its end can stay visible while the start is cut: the end is what
+ * follows a separator, at most `max` characters ("feature/graph-canvas" → "feature/", "graph-canvas").
+ */
+export function splitTail(name: string, max = 12): [head: string, tail: string] {
+  if (name.length <= max) return ["", name];
+  const rest = name.slice(-max);
+  const m = /[/._-]/.test(name[name.length - max - 1]) ? rest : (/[/._-](.{5,})$/.exec(rest)?.[1] ?? rest);
+  return [name.slice(0, name.length - m.length), m];
+}
+
 /** Two letters for an avatar: "Alex Kim" → "AK", "김민준" → "민준". */
 export function initials(name: string): string {
   const n = name.trim();

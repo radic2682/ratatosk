@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { bridge, call, isLocalTarget, toRpcError, type UpdateInfo } from "../bridge";
 import type { Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
-import { changedCount, errorHint, isDivergentPull } from "../core/changes";
+import { changedCount, errorHint, isDivergentPull, isPushBehind, needsPrompt } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
 import { PANEL_KEY, PANEL_MIN, SIDE_KEY, SIDE_MIN, paneWidths } from "../core/layout";
@@ -258,8 +258,8 @@ export function RepoView({
   }, [graphOrder, info, orderSupported]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectRow = useCallback(
-    (index: number, scroll: boolean) => {
-      const s: Sel = { kind: "row", index, sha: null };
+    (index: number, scroll: boolean, sha: string | null = null) => {
+      const s: Sel = { kind: "row", index, sha };
       setSel(s);
       setLastRow(s);
       if (scroll) setScrollTo({ index: index + wipOff, nonce: Date.now() });
@@ -279,7 +279,10 @@ export function RepoView({
   useEffect(() => {
     if (sel.kind === "row" && !sel.sha) {
       const sha = api.get(sel.index)?.sha;
-      if (sha) setSel((cur) => (cur.kind === "row" && cur.index === sel.index && !cur.sha ? { ...cur, sha } : cur));
+      if (!sha) return;
+      const named = (cur: Sel | null) => (cur?.kind === "row" && cur.index === sel.index && !cur.sha ? { ...cur, sha } : cur);
+      setSel((cur) => named(cur) ?? cur);
+      setLastRow(named);
     }
   }, [api.version, sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -305,7 +308,19 @@ export function RepoView({
     setSide(null);
     const row = await api.findRow(sha);
     if (row === null) api.toast({ kind: "info", text: t("그래프에 없는 커밋입니다"), sub: sha.slice(0, 7) });
-    else selectRow(row, true);
+    else selectRow(row, true, sha);
+  });
+
+  // The 커밋 정보 tab: back to the last picked commit, wherever its row is now.
+  const openLastRow = useStable(async () => {
+    if (lastRow?.kind !== "row") return;
+    const sha = lastRow.sha;
+    if (!sha || offline) return setSel(lastRow);
+    const from = sel;
+    const row = await api.findRow(sha);
+    if (row !== null) return setSel((cur) => (cur === from ? { kind: "row", index: row, sha } : cur));
+    api.toast({ kind: "info", text: t("그래프에 없는 커밋입니다"), sub: sha.slice(0, 7) });
+    setLastRow(null);
   });
 
   // ───────────── actions ─────────────
@@ -351,7 +366,7 @@ export function RepoView({
     (ro ? viewFetch() : run({ type: "fetch", remote, prune }, t("Fetch하지 못했습니다"), { label: "Fetch" })).then((ok) => {
       if (ok) lastFetchAt.current = Date.now();
       // Early conflict warning: compare again with the branches the fetch brought in.
-      if (ok) void overlap.refresh();
+      if (ok && !ro) void api.refreshRefs().then(overlap.refreshSoon);
       return ok;
     });
   const pullNow = (mode = pullMode): Promise<boolean> =>
@@ -381,14 +396,14 @@ export function RepoView({
       label: "Push",
       onError: (err) => {
         // Rejected as non-fast-forward: offer --force-with-lease with a warning.
-        if (force || !/\[rejected\][\s\S]*(non-fast-forward|fetch first)|failed to push some refs/.test(err.message)) return false;
+        if (force || !isPushBehind(err.message)) return false;
         api.setError({
           title: t("Push하지 못했습니다"),
           hint: t("원격에 새 커밋이 있습니다. 먼저 Pull하세요."),
           detail: err.message,
           actions: [
-            ...(other ? [] : [{ label: t("Pull"), run: () => void pullNow() }]),
-            { label: t("강제 Push…"), danger: true, run: () => open((c) => <ForcePushDialog branch={name} onConfirm={() => void pushNow(true, other, tags)} onClose={c} />) },
+            ...(other ? [] : [{ label: t("Pull"), primary: true, run: () => void pullNow() }]),
+            { label: t("강제 Push…"), danger: true, quiet: true, run: () => open((c) => <ForcePushDialog branch={name} onConfirm={() => void pushNow(true, other, tags)} onClose={c} />) },
           ],
         });
         return true;
@@ -743,6 +758,11 @@ export function RepoView({
     if (why === "pushed") return t("Push한 커밋은 옮길 수 없습니다.");
     return headBranch ? t("{branch}의 Push하지 않은 커밋끼리만 옮길 수 있습니다.", { branch: headBranch }) : t("분리된 HEAD에서는 쓸 수 없습니다");
   });
+  /** A drop has no dialog left to show why git refused, so it goes in the error dialog. */
+  const rebaseDrop = async (onto: string, rows: PlanRow[]) => {
+    const err = await startRebase(onto, rows);
+    if (err && err.code !== "cancelled") api.setError({ title: t("커밋 정리를 하지 못했습니다"), hint: errorHint(err.code, err.message), detail: err.message });
+  };
   const planOf = (range: MoveRange, plan: DropPlan): PlanRow[] =>
     plan.steps.map((s) => {
       const row = api.get(range.start + range.shas.indexOf(s.sha) - wipOff)!;
@@ -774,7 +794,7 @@ export function RepoView({
             </ol>
           </>
         }
-        onConfirm={() => void startRebase(plan.onto, rows)}
+        onConfirm={() => void rebaseDrop(plan.onto, rows)}
         onClose={c}
       />
     ));
@@ -787,7 +807,7 @@ export function RepoView({
     if (!src || !dst) return;
     const go = (action: "squash" | "fixup") => {
       const plan = meldPlan(range, from, into, action);
-      if (plan) void startRebase(plan.onto, planOf(range, plan));
+      if (plan) void rebaseDrop(plan.onto, planOf(range, plan));
     };
     menu.open({ clientX: at.x, clientY: at.y }, [
       { kind: "header", label: t("{src:을} {dst}에", { src: src.short, dst: dst.short }) },
@@ -1217,28 +1237,32 @@ export function RepoView({
   const autoFetchErr = useRef<string | null>(null);
   const busyRef = useRef(false);
   busyRef.current = !!api.busy;
+  // The automatic fetch isn't in `busy`: a slow one must not get a second one beside it.
+  const autoFetching = useRef(false);
   const autoFetch = useRef<() => void>(() => {});
   autoFetch.current = () => {
-    if (busyRef.current || Date.now() - lastFetchAt.current < 50_000) return;
+    if (busyRef.current || autoFetching.current || Date.now() - lastFetchAt.current < 50_000) return;
     lastFetchAt.current = Date.now();
     if (ro) {
       void viewFetch(true);
       return;
     }
-    void call(sessionId, { type: "fetch", remote: null, prune }, "done")
+    autoFetching.current = true;
+    void call(sessionId, { type: "fetch", remote: null, prune, background: true }, "done")
       .then(() => {
         autoFetchErr.current = null;
         // Like a fetch by hand: read the refs now instead of waiting for the server's watcher
         // (agentless mode polls, and a missed event would leave the new commits hidden).
-        void api.refreshRefs();
-        void overlap.refresh();
+        void api.refreshRefs().then(overlap.refreshSoon);
       })
       .catch((e: unknown) => {
         const msg = toRpcError(e).message;
-        if (autoFetchErr.current === msg) return;
+        // It would have asked for a password, and nobody is there to answer: Fetch by hand asks.
+        if (autoFetchErr.current === msg || needsPrompt(msg)) return;
         autoFetchErr.current = msg;
         api.toast({ kind: "error", text: t("자동 Fetch하지 못했습니다"), sub: msg.split("\n").find((l) => l.trim())?.trim().slice(0, 160) }, 8000);
-      });
+      })
+      .finally(() => (autoFetching.current = false));
   };
   useEffect(() => {
     if (!autoMin || offline || (!ro && !(refs?.remotes.length ?? 0))) return;
@@ -1283,7 +1307,7 @@ export function RepoView({
       { id: "keys", group: g.view, label: t("단축키"), kbd: "Ctrl /", run: () => open((c) => <ShortcutsDialog onClose={c} />) },
       { id: "undo", group: g.repo, label: api.undo.undo ? undoLabel(api.undo.undo) : t("되돌릴 작업이 없습니다"), kbd: "Ctrl Z", disabled: offline || !api.undo.undo || !!api.undo.undo.blocked, run: () => void doUndo(false) },
       { id: "redo", group: g.repo, label: api.undo.redo ? redoLabel(api.undo.redo) : t("다시 실행할 작업이 없습니다"), kbd: "Ctrl Shift Z", disabled: offline || !api.undo.redo || !!api.undo.redo.blocked, run: () => void doUndo(true) },
-      ...ZOOMS.map((z) => ({ id: `zoom:${z}`, group: g.view, label: t("화면 크기 {z}", { z: zoomLabel(z) }), run: () => setZoom(z) })),
+      ...ZOOMS.map((z) => ({ id: `zoom:${z}`, group: g.view, label: t("화면 크기 {z}", { z: zoomLabel(z) }), kbd: z === 1 ? "Ctrl 0" : undefined, run: () => setZoom(z) })),
       { id: "settings", group: g.app, label: t("설정…"), kbd: "Ctrl ,", run: () => openSettings() },
       { id: "tour", group: g.app, label: t("화면 안내 다시 보기"), run: startTour },
       { id: "example", group: g.app, label: t("예제 저장소로 둘러보기"), run: openDemo },
@@ -1472,12 +1496,13 @@ export function RepoView({
               undo={undoBtn}
               redo={redoBtn}
               chip={<OverlapChip state={overlap.state} compact={paneW < 900} onRefresh={() => void overlap.refresh()} onPick={() => setSel({ kind: "wip" })} />}
-              search={(iconOnly) => (
+              search={(size, onWide) => (
                 <SearchBox
                   ref={searchRef}
-                  iconOnly={iconOnly}
+                  iconOnly={size === "icon"}
                   // The overlap chip takes its room from the search box, not the branch picker.
-                  compact={paneW < 640 || (overlap.state.files.size > 0 && paneW < 900)}
+                  compact={size !== "full" || paneW < 640 || (overlap.state.files.size > 0 && paneW < 900)}
+                  onWide={onWide}
                   search={searchFn}
                   get={api.get}
                   ensure={api.ensure}
@@ -1519,6 +1544,7 @@ export function RepoView({
               headRow={api.headRow}
               theme={theme}
               loading={api.total === null}
+              offline={offline}
               empty={
                 <div className="empty-state">
                   <GitCommitHorizontal size={24} />
@@ -1534,6 +1560,7 @@ export function RepoView({
               commits={api.total}
               latency={api.latency ?? tab.latencyMs ?? null}
               compact={paneW < 640}
+              width={paneW}
               offline={offline}
               stalled={stalled}
               readOnly={ro}
@@ -1560,9 +1587,9 @@ export function RepoView({
               </div>
             )}
             <Suspense fallback={null}>
-            {side?.kind === "history" && <HistoryView sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
-            {side?.kind === "blame" && <BlameView sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
-            {side?.kind === "compare" && <CompareView sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
+            {side?.kind === "history" && <HistoryView key={side.path} sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
+            {side?.kind === "blame" && <BlameView key={`${side.rev ?? ""}:${side.path}`} sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
+            {side?.kind === "compare" && <CompareView key={`${side.from}..${side.to ?? ""}`} sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
             {forgeUi.overlay}
             </Suspense>
           </div>
@@ -1586,7 +1613,7 @@ export function RepoView({
             <div className="ptabs" role="tablist">
               {!ro && (
                 <button type="button" role="tab" aria-selected={sel.kind === "wip"} className={cx("ptab", sel.kind === "wip" && "on")} onClick={() => setSel({ kind: "wip" })}>
-                  {hasWip && <span className="live-dot" />}
+                  {hasWip && <span className={cx("live-dot", offline && "off")} />}
                   {bare ? t("작업 폴더 없음") : t("작업 중인 변경")}
                 </button>
               )}
@@ -1597,7 +1624,7 @@ export function RepoView({
                 className={cx("ptab", sel.kind !== "wip" && "on")}
                 disabled={!lastRow && sel.kind !== "stash"}
                 data-tip={lastRow || sel.kind === "stash" ? undefined : t("그래프에서 커밋을 고르세요")}
-                onClick={() => lastRow && setSel(lastRow)}
+                onClick={() => void openLastRow()}
               >
                 {sel.kind === "stash" ? "Stash" : t("커밋 정보")}
               </button>
@@ -1626,8 +1653,22 @@ export function RepoView({
                     <span className="dim">{t("bare 저장소라 스테이징과 커밋은 할 수 없습니다. 기록 보기, 브랜치와 태그 관리는 됩니다.")}</span>
                   </div>
                 </div>
-              ) : (
-                <ChangesPanel api={api} sessionId={sessionId} offline={offline} draftKey={repoKey} onHistory={onHistory} onBlame={onBlame} restoreMessage={restoreMsg} openMerge={mergeReq} example={isExample} overlaps={overlap.state.files} />
+              ) : null}
+              {/* Stays mounted behind the other panels: the commit box, its options and a commit in progress live here. */}
+              {!ro && !bare && (
+                <ChangesPanel
+                  api={api}
+                  sessionId={sessionId}
+                  offline={offline}
+                  draftKey={repoKey}
+                  onHistory={onHistory}
+                  onBlame={onBlame}
+                  restoreMessage={restoreMsg}
+                  openMerge={mergeReq}
+                  example={isExample}
+                  overlaps={overlap.state.files}
+                  hidden={sel.kind !== "wip"}
+                />
               )}
             </DiffHost.Provider>
           </div>

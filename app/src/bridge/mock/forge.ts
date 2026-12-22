@@ -173,7 +173,9 @@ export function createMockForge(): ForgeApi {
       if (!token.trim()) fail({ code: "invalid", message: "토큰을 넣으세요." });
       if (token.trim() === "bad") fail({ code: "auth", message: "토큰이 맞지 않거나 만료되었습니다. 새 토큰으로 계정을 다시 연결하세요.", detail: "HTTP 401: Bad credentials" });
       const old = accounts.find((a) => a.kind === kind && a.baseUrl === url);
-      const a: Account = { id: old?.id ?? `mock-${Date.now()}`, kind, baseUrl: url, login: "dev", hosts: hosts.map((h) => h.trim().toLowerCase()).filter(Boolean) };
+      // Connecting a server again keeps its host names unless new ones are given.
+      const given = hosts.map((h) => h.trim().toLowerCase()).filter(Boolean);
+      const a: Account = { id: old?.id ?? `mock-${Date.now()}`, kind, baseUrl: url, login: "dev", hosts: old && !given.length ? old.hosts : given };
       accounts = old ? accounts.map((x) => (x.id === a.id ? a : x)) : [...accounts, a];
       return { ...a };
     },

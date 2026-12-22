@@ -145,12 +145,12 @@ export function DiffBody(p: BodyProps) {
             ? t("Git LFS 파일 {a}에서 {b}로 바뀜", { a: fmtBytes(before), b: fmtBytes(after) })
             : t("Git LFS 파일 ({size})", { size: fmtBytes(after ?? before ?? 0) })}
         </div>
-        {imageMime(p.path) && p.sessionId && p.revs && <ImageDiff path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />}
+        {imageMime(p.path) && p.sessionId && p.revs && <ImageDiff diff={diff} path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />}
       </>
     );
   }
   if (diff.binary) {
-    if (imageMime(p.path) && p.sessionId && p.revs) return <ImageDiff path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />;
+    if (imageMime(p.path) && p.sessionId && p.revs) return <ImageDiff diff={diff} path={p.path} sessionId={p.sessionId} revs={p.revs} big={p.big} />;
     return (
       <div className="diff-msg">
         <FileWarning size={15} />
@@ -453,11 +453,14 @@ function LfsBox({ size }: { size: number }) {
 }
 
 function ImageDiff({
+  diff,
   path,
   sessionId,
   revs,
   big,
 }: {
+  /** A new diff object means the file was read again: load the images again too. */
+  diff: FileDiff;
   path: string;
   sessionId: string;
   revs: { before: string | null | undefined; after: string | null | undefined };
@@ -467,21 +470,28 @@ function ImageDiff({
   const [imgs, setImgs] = useState<{ before?: string | null; after?: string | null; error?: string; tooBig?: boolean }>({});
   useEffect(() => {
     let alive = true;
-    const get = async (rev: string | null | undefined) => {
+    const get = async (rev: string | null | undefined, path: string) => {
       if (rev === undefined) return null;
-      const r = await call(sessionId, { type: "blob", rev, path, maxBytes: IMAGE_MAX }, "blob");
+      let r;
+      try {
+        r = await call(sessionId, { type: "blob", rev, path, maxBytes: IMAGE_MAX }, "blob");
+      } catch (e) {
+        // Not there on this side (an added or deleted file).
+        if (toRpcError(e).code === "notFound") return null;
+        throw e;
+      }
       // An LFS pointer whose object isn't on the server: say so instead of a broken image.
       if (r.lfs && !r.lfs.smudged) return `lfs:${r.lfs.size}`;
       if (r.truncated) throw { tooBig: true };
       return `data:${mime};base64,${r.data}`;
     };
-    Promise.all([get(revs.before), get(revs.after)])
+    Promise.all([get(revs.before, diff.oldPath ?? path), get(revs.after, path)])
       .then(([before, after]) => alive && setImgs({ before, after }))
       .catch((e) => alive && setImgs(e?.tooBig ? { tooBig: true } : { error: toRpcError(e).message }));
     return () => {
       alive = false;
     };
-  }, [sessionId, path, revs.before, revs.after, mime]);
+  }, [sessionId, path, revs.before, revs.after, mime, diff]);
   if (imgs.tooBig) return <div className="diff-msg">{t("이미지가 5MB보다 커서 보여 줄 수 없습니다.")}</div>;
   if (imgs.error) return <div className="diff-msg err">{imgs.error}</div>;
   if (imgs.before === undefined && imgs.after === undefined)

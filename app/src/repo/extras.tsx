@@ -313,7 +313,7 @@ export function useExtras(c: ExtrasCtx) {
                   c.openMenu({ clientX: r.left + 24, clientY: r.bottom }, worktreeItems(w));
                 }
               }}
-              data-tip={[w.path, w.prunable ? t("폴더가 없어 정리할 수 있습니다") : null, w.locked ? t("잠김{why}", { why: w.lockReason ? `: ${w.lockReason}` : "" }) : null].filter(Boolean).join(" · ")}
+              data-tip={[w.path, w.branch, w.prunable ? t("폴더가 없어 정리할 수 있습니다") : null, w.locked ? t("잠김{why}", { why: w.lockReason ? `: ${w.lockReason}` : "" }) : null].filter(Boolean).join(" · ")}
             >
               <FolderGit2 size={13} className="row-ic" />
               <span className="row-t">{baseName(w.path)}</span>

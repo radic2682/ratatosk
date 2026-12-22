@@ -98,6 +98,8 @@ export interface GraphProps {
   theme: string;
   empty: React.ReactNode;
   loading: boolean;
+  /** Not connected: the work-in-progress row is what was last seen, not live. */
+  offline?: boolean;
 }
 
 export function Graph(p: GraphProps) {
@@ -703,8 +705,8 @@ export function Graph(p: GraphProps) {
             <b>{t("작업 중")}</b> · {p.wipLabel}
           </div>
           <div className="c-auth" style={{ width: cols.author }} />
-          <div className="c-date live" style={{ width: cols.date }}>
-            {t("실시간")}
+          <div className={cx("c-date", !p.offline && "live")} style={{ width: cols.date }}>
+            {p.offline ? t("끊김") : t("실시간")}
           </div>
           {cols.sha > 0 && <div className="c-sha" style={{ width: cols.sha }} />}
         </div>,

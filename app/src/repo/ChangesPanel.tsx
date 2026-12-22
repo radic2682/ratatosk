@@ -7,6 +7,7 @@ import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, Histo
 import { call, toRpcError } from "../bridge";
 import type { FileChange, FileDiff, Hunk, LfsLockInfo, Request, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
+import { hasConflictMarkers } from "../core/conflict";
 import { ignoreOptions, parseTemplate, recentAuthors, splitMessage, withCoAuthors, type Person } from "../core/commit";
 import { getPrefs } from "../core/prefs";
 import { coversHunk } from "../core/lines";
@@ -28,6 +29,7 @@ import type { Touch } from "./overlap";
 type RowApi = {
   select: (path: string, staged: boolean, via: "pointer" | "key" | "arrow") => void;
   stage: (paths: string[]) => void;
+  stageResolved: (path: string) => void;
   unstage: (paths: string[]) => void;
   menu: (e: React.MouseEvent, f: FileChange, isStaged: boolean) => void;
   merge: (path: string) => void;
@@ -61,11 +63,14 @@ const ChangeRow = memo(function ChangeRow({
 }) {
   const api = {
     stage: (p: string[]) => rowApi.current.stage(p),
+    stageResolved: (p: string) => rowApi.current.stageResolved(p),
     unstage: (p: string[]) => rowApi.current.unstage(p),
     merge: (p: string) => rowApi.current.merge(p),
     resolve: (p: string, s: "ours" | "theirs") => rowApi.current.resolve(p, s),
     discard: (p: string[]) => rowApi.current.discard(p),
   };
+  const conflict = f.kind === "conflicted";
+  const canMerge = conflict && f.added !== null && !agentless;
   return (
     <FileRow
       f={f}
@@ -73,7 +78,12 @@ const ChangeRow = memo(function ChangeRow({
       flash={flashing}
       flashKey={flashKey}
       onClick={(via) => rowApi.current.select(f.path, isStaged, via)}
-      onDoubleClick={() => (isStaged ? api.unstage([f.path]) : api.stage([f.path]))}
+      onDoubleClick={() => {
+        if (isStaged) api.unstage([f.path]);
+        // A conflicted file still holds the markers: never staged by a double-click.
+        else if (!conflict) api.stage([f.path]);
+        else if (canMerge && !busy && !offline) api.merge(f.path);
+      }}
       onContextMenu={(e) => rowApi.current.menu(e, f, isStaged)}
       marker={touches ? <OverlapTag touches={touches} /> : undefined}
       actions={
@@ -85,20 +95,15 @@ const ChangeRow = memo(function ChangeRow({
           <IconButton tip={t("빼기")} className="sm" disabled={offline} onClick={() => api.unstage([f.path])}>
             <Minus size={14} />
           </IconButton>
-        ) : f.kind === "conflicted" ? (
+        ) : conflict ? (
           <>
-            {f.added !== null && !agentless && (
-              <IconButton tip={t("병합 편집기에서 풀기")} className="sm" disabled={offline} onClick={() => api.merge(f.path)}>
-                <GitMerge size={14} />
-              </IconButton>
-            )}
             <button type="button" className="mini-btn" disabled={offline} onClick={() => api.resolve(f.path, "ours")} data-tip={t("우리 쪽 내용으로 해결하고 스테이징")}>
               {t("우리 것")}
             </button>
             <button type="button" className="mini-btn" disabled={offline} onClick={() => api.resolve(f.path, "theirs")} data-tip={t("상대 쪽 내용으로 해결하고 스테이징")}>
               {t("상대 것")}
             </button>
-            <IconButton tip={t("해결한 것으로 스테이징")} className="sm" disabled={offline} onClick={() => api.stage([f.path])}>
+            <IconButton tip={t("해결한 것으로 스테이징")} className="sm" disabled={offline} onClick={() => api.stageResolved(f.path)}>
               <Check size={14} />
             </IconButton>
           </>
@@ -112,6 +117,13 @@ const ChangeRow = memo(function ChangeRow({
             </IconButton>
           </>
         )
+      }
+      pinned={
+        canMerge ? (
+          <button type="button" className="mini-btn" disabled={offline || busy} onClick={() => api.merge(f.path)}>
+            {t("병합 편집기")}
+          </button>
+        ) : undefined
       }
     />
   );
@@ -145,6 +157,7 @@ export function ChangesPanel({
   openMerge,
   example = false,
   overlaps,
+  hidden = false,
 }: {
   api: RepoApi;
   sessionId: string;
@@ -160,6 +173,8 @@ export function ChangesPanel({
   example?: boolean;
   /** Early conflict warning: files also changed on other branches. */
   overlaps?: Map<string, Touch[]>;
+  /** Another panel is shown: draws nothing but keeps the commit box and what is running. */
+  hidden?: boolean;
 }) {
   const { status, flash } = api;
   const [sel, setSel] = useState<Sel>(null);
@@ -189,6 +204,8 @@ export function ChangesPanel({
   const [showOpts, setShowOpts] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [discard, setDiscard] = useState<string[] | null>(null);
+  /** Conflicted file to stage as it is: its text still has markers, or couldn't be checked. */
+  const [unresolved, setUnresolved] = useState<{ path: string; checked: boolean } | null>(null);
   const [unlockPath, setUnlockPath] = useState<string | null>(null);
   const [confirmHunk, setConfirmHunk] = useState<{ index: number; hunk: Hunk; lines: number[] | null } | null>(null);
   /** Bumped when a file is opened from the keyboard: focus goes into its diff. */
@@ -215,9 +232,14 @@ export function ChangesPanel({
     if (openMerge) setMergePath(openMerge.path);
   }, [openMerge]);
 
-  const unstaged = status?.unstaged ?? [];
+  const conflicted = useMemo(() => (status?.unstaged ?? []).filter((f) => f.kind === "conflicted"), [status]);
+  const unstaged = useMemo(() => (status?.unstaged ?? []).filter((f) => f.kind !== "conflicted"), [status]);
   const staged = status?.staged ?? [];
-  const conflicted = unstaged.filter((f) => f.kind === "conflicted");
+
+  // Its diff covers the graph: gone while another panel is shown.
+  useEffect(() => {
+    if (hidden) setSel(null);
+  }, [hidden]);
 
   // Commit draft survives tab switches, remounts and reconnects.
   useEffect(() => {
@@ -296,7 +318,7 @@ export function ChangesPanel({
     else setSel(null);
   }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const selChange = sel ? (sel.staged ? staged : unstaged).find((f) => f.path === sel.path) : undefined;
+  const selChange = sel ? (sel.staged ? staged : (status?.unstaged ?? [])).find((f) => f.path === sel.path) : undefined;
   const selSig = sig(selChange);
   const flashedSel = sel && flash.paths.has(sel.path) ? flash.nonce : 0;
   const [reloadTick, setReloadTick] = useState(0);
@@ -335,6 +357,24 @@ export function ChangesPanel({
   };
   const stage = (paths: string[]) => withPaths(paths, () => api.run({ type: "stage", paths }, t("스테이징하지 못했습니다")));
   const unstage = (paths: string[]) => withPaths(paths, () => api.run({ type: "unstage", paths }, t("빼지 못했습니다")));
+  /** "해결한 것으로 스테이징": asks first when the file still has conflict markers. */
+  const stageResolved = (path: string) =>
+    withPaths([path], async () => {
+      try {
+        const r = await call(sessionId, { type: "blob", rev: null, path, maxBytes: 2 * 1024 * 1024, raw: true }, "blob");
+        if (r.truncated || hasConflictMarkers(atob(r.data))) {
+          setUnresolved({ path, checked: !r.truncated });
+          return false;
+        }
+      } catch (e) {
+        // Deleted in the work tree: no markers, staging records the deletion.
+        if (toRpcError(e).code !== "notFound") {
+          setUnresolved({ path, checked: false });
+          return false;
+        }
+      }
+      return api.run({ type: "stage", paths: [path] }, t("스테이징하지 못했습니다"));
+    });
 
   const onConflict = useCallback(
     (err: RpcError) => {
@@ -390,10 +430,16 @@ export function ChangesPanel({
   // Undo the last commit: only when it isn't pushed and isn't a merge.
   const headRow = api.headRow !== null ? api.get(api.headRow) : undefined;
   const canUndo = !offline && !status?.operation && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
+  const putBack = (message: string) => {
+    const back = splitMessage(message);
+    setSummary((s) => s || back.summary);
+    setDesc((d) => d || back.description);
+    setCoAuthors((c) => (c.length ? c : back.coAuthors));
+  };
   /** Soft-resets the last commit and puts its message back in an empty commit box. */
-  const undoLast = async (message?: string) => {
-    let msg = message;
-    if (msg === undefined && api.info.headSha) {
+  const undoLast = async () => {
+    let msg: string | undefined;
+    if (api.info.headSha) {
       try {
         msg = (await call(sessionId, { type: "commitDetail", sha: api.info.headSha }, "commitDetail")).detail.message;
       } catch {
@@ -402,13 +448,23 @@ export function ChangesPanel({
     }
     const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("되돌리지 못했습니다"));
     if (!ok) return;
-    if (msg) {
-      const back = splitMessage(msg);
-      setSummary((s) => s || back.summary);
-      setDesc((d) => d || back.description);
-      setCoAuthors((c) => (c.length ? c : back.coAuthors));
-    }
-    api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다"), sub: msg ? t("파일은 스테이징된 채로, 메시지는 커밋 칸에 남겼습니다.") : t("바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
+    if (msg) putBack(msg);
+    undoneToast(!!msg);
+  };
+  const undoneToast = (message: boolean) =>
+    api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다"), sub: message ? t("파일은 스테이징된 채로, 메시지는 커밋 칸에 남겼습니다.") : t("바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
+  /** Undoes the commit just made through the server's undo journal, which refuses when HEAD has moved since. */
+  const undoCommit = async (id: number, message: string) => {
+    const ok = await api.run({ type: "undo", id }, t("되돌리지 못했습니다"), {
+      onError: (err) => {
+        if (err.code !== "conflict") return false;
+        api.setError({ title: t("되돌리지 못했습니다"), hint: t("그 뒤에 저장소가 바뀌었습니다. 바뀐 내용을 정리한 뒤 다시 시도하세요."), detail: err.message });
+        return true;
+      },
+    });
+    if (!ok) return;
+    putBack(message);
+    undoneToast(true);
   };
 
   const commit = async () => {
@@ -416,16 +472,27 @@ export function ChangesPanel({
     setCommitting(true);
     const base = desc.trim() ? `${summary.trim()}\n\n${desc.trim()}` : summary.trim();
     const message = withCoAuthors(base, coAuthors);
+    // A commit that ends a merge or starts the history has no plain "one back" to go to.
+    const plain = !amend && !status?.operation && !!api.info.headSha;
     const ok = await api.run({ type: "commit", message, amend, signOff, noVerify, sign }, t("커밋하지 못했습니다"));
     setCommitting(false);
-    if (ok) {
-      setSummary("");
-      setDesc("");
-      setAmend(false);
-      setCoAuthors([]);
-      if (amend) api.toast({ kind: "info", text: t("Amend했습니다"), sub: summary.trim() }, 5000);
-      else api.toast({ kind: "info", text: t("커밋했습니다"), sub: summary.trim(), action: { label: t("되돌리기"), run: () => void undoLast(message) } }, 8000);
+    if (!ok) return;
+    // Clear what was committed; what was typed while git ran stays.
+    setSummary((s) => (s === summary ? "" : s));
+    setDesc((d) => (d === desc ? "" : d));
+    setAmend((a) => (a === amend ? false : a));
+    setCoAuthors((c) => (c === coAuthors ? [] : c));
+    if (amend) return void api.toast({ kind: "info", text: t("Amend했습니다"), sub: summary.trim() }, 5000);
+    let undoId: number | null = null;
+    if (plain) {
+      try {
+        const { undo } = await call(sessionId, { type: "undoInfo" }, "undo");
+        if (undo?.kind === "commit") undoId = undo.id;
+      } catch {
+        /* no undo button on the toast */
+      }
     }
+    api.toast({ kind: "info", text: t("커밋했습니다"), sub: summary.trim(), action: undoId !== null ? { label: t("되돌리기"), run: () => void undoCommit(undoId, message) } : undefined }, 8000);
   };
 
   const toggleAmend = async (v: boolean) => {
@@ -462,7 +529,8 @@ export function ChangesPanel({
     const items: MenuItem[] = [];
     if (isStaged) items.push({ label: t("빼기"), icon: <Minus size={13} />, onSelect: () => void unstage([f.path]) });
     else {
-      items.push({ label: f.kind === "conflicted" ? t("해결한 것으로 스테이징") : t("스테이징"), icon: <Plus size={13} />, onSelect: () => void stage([f.path]) });
+      if (f.kind === "conflicted") items.push({ label: t("해결한 것으로 스테이징"), icon: <Check size={13} />, onSelect: () => void stageResolved(f.path) });
+      else items.push({ label: t("스테이징"), icon: <Plus size={13} />, onSelect: () => void stage([f.path]) });
       items.push({ label: t("변경 버리기"), icon: <Undo2 size={13} />, danger: true, onSelect: () => setDiscard([f.path]) });
     }
     if (f.kind === "conflicted") {
@@ -513,7 +581,7 @@ export function ChangesPanel({
   const resolve = (path: string, side: "ours" | "theirs") =>
     withPaths([path], () => api.run({ type: "resolveConflict", path, side }, t("충돌을 풀지 못했습니다")));
 
-  const total = useMemo(() => changedCount(staged, unstaged), [unstaged, staged]);
+  const total = useMemo(() => changedCount(status?.staged ?? [], status?.unstaged ?? []), [status]);
   const branchLabel = status ? status.branch ?? t("분리된 HEAD · {sha}", { sha: api.info.headSha?.slice(0, 7) ?? "" }) : api.info.headBranch ?? "";
   const len = summary.length;
 
@@ -527,6 +595,7 @@ export function ChangesPanel({
       setFocusNonce((x) => (via === "key" ? x + 1 : 0));
     },
     stage,
+    stageResolved,
     unstage,
     menu: fileMenu,
     merge: setMergePath,
@@ -553,9 +622,12 @@ export function ChangesPanel({
 
   const fade = useScrollFade<HTMLDivElement>();
 
-  // The picked file's diff takes over the graph pane. Its list order (unstaged, then staged)
-  // drives the previous/next buttons.
-  const order = useMemo(() => [...unstaged.map((f) => ({ path: f.path, staged: false })), ...staged.map((f) => ({ path: f.path, staged: true }))], [unstaged, staged]);
+  // The picked file's diff takes over the graph pane. Its list order (conflicts, unstaged, then
+  // staged) drives the previous/next buttons.
+  const order = useMemo(
+    () => [...[...conflicted, ...unstaged].map((f) => ({ path: f.path, staged: false })), ...staged.map((f) => ({ path: f.path, staged: true }))],
+    [conflicted, unstaged, staged],
+  );
   const selIndex = sel ? order.findIndex((o) => o.path === sel.path && o.staged === sel.staged) : -1;
   const closeDiff = useCallback(() => {
     // Focus goes back to the file's row.
@@ -603,7 +675,7 @@ export function ChangesPanel({
                   <GitMerge size={15} />
                 </IconButton>
               )}
-              {fileBtn(compact, t("해결한 것으로 스테이징"), <Check size={14} />, () => void stage([sel.path]))}
+              {fileBtn(compact, t("해결한 것으로 스테이징"), <Check size={14} />, () => void stageResolved(sel.path))}
             </>
           ) : (
             <>
@@ -649,6 +721,7 @@ export function ChangesPanel({
         )
       : null;
 
+  if (hidden) return null;
   return (
     <div className="panel-body" ref={rootRef}>
       <div className="phead">
@@ -677,11 +750,21 @@ export function ChangesPanel({
           </div>
         ) : (
           <>
+            {conflicted.length > 0 && (
+              <div className="blk">
+                <div className="bh conflict">
+                  {t("충돌")} {conflicted.length}
+                </div>
+                <div role="listbox" aria-label={t("충돌")}>
+                  {list(conflicted, false)}
+                </div>
+              </div>
+            )}
             <div className="blk" data-tour="changes">
               <div className="bh">
                 {t("스테이징 안 됨")} {unstaged.length}
                 {unstaged.length > 0 && (
-                  <Button variant="primary" className="xs" disabled={offline} onClick={() => stage(unstaged.filter((f) => f.kind !== "conflicted").map((f) => f.path))}>
+                  <Button variant={conflicted.length ? "default" : "primary"} className="xs" disabled={offline} onClick={() => stage(unstaged.map((f) => f.path))}>
                     {t("모두 스테이징")}
                   </Button>
                 )}
@@ -838,6 +921,20 @@ export function ChangesPanel({
           onClose={() => setConfirmHunk(null)}
         />
       )}
+      {unresolved && (
+        <ConfirmDialog
+          title={t("해결한 것으로 스테이징")}
+          danger
+          confirmLabel={t("그대로 스테이징")}
+          message={
+            unresolved.checked
+              ? t("{name}에 충돌 표시(<<<<<<<, >>>>>>>)가 남아 있습니다. 그대로 스테이징하면 표시까지 커밋됩니다.", { name: splitPath(unresolved.path).name })
+              : t("{name}에 충돌 표시가 남았는지 확인하지 못했습니다. 모두 고친 파일이면 스테이징하세요.", { name: splitPath(unresolved.path).name })
+          }
+          onConfirm={() => void stage([unresolved.path])}
+          onClose={() => setUnresolved(null)}
+        />
+      )}
       {unlockPath && (
         <ConfirmDialog
           title={t("LFS 잠금 풀기")}
@@ -849,7 +946,22 @@ export function ChangesPanel({
       )}
       {mergePath && (
         <Suspense fallback={null}>
-          <MergeEditor sessionId={sessionId} path={mergePath} onSave={(content) => api.run({ type: "writeFile", path: mergePath, contentBase64: content, stage: true }, t("병합 결과를 저장하지 못했습니다"))} onClose={() => setMergePath(null)} />
+          <MergeEditor
+            sessionId={sessionId}
+            path={mergePath}
+            head={{
+              operation: status?.operation ?? null,
+              branch: status?.branch ?? null,
+              headSha: api.info.headSha,
+              branches: [...(api.refs?.local ?? []), ...(api.refs?.remotes.flatMap((r) => r.branches) ?? [])],
+            }}
+            onSave={(content) => api.run({ type: "writeFile", path: mergePath, contentBase64: content, stage: true }, t("병합 결과를 저장하지 못했습니다"))}
+            onResolve={(side) => {
+              setMergePath(null);
+              void resolve(mergePath, side);
+            }}
+            onClose={() => setMergePath(null)}
+          />
         </Suspense>
       )}
       {menu.node}

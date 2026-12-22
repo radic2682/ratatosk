@@ -11,6 +11,7 @@ import { coalesce, type Coalescer } from "../core/coalesce";
 import { perfMark } from "../core/perf";
 import { t } from "../i18n";
 import { noteAvatarAuthors } from "../ui/avatars";
+import type { ErrorAction } from "../ui/primitives";
 
 export const PAGE = 200;
 
@@ -28,7 +29,7 @@ export interface ErrorState {
   hint: string;
   detail: string;
   /** Extra buttons, e.g. "강제 Push" after a rejected push. */
-  actions?: { label: string; danger?: boolean; run: () => void }[];
+  actions?: ErrorAction[];
 }
 
 export interface RunOptions {

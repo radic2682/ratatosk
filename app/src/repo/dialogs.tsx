@@ -217,7 +217,7 @@ export function ForcePushDialog({ branch, onConfirm, onClose }: { branch: string
         </>
       }
     >
-      <p className="dialog-text">{t("원격의 {branch:을} 내 브랜치로 덮어씁니다. 원격에만 있는 커밋은 원격에서 사라집니다.", { branch })}</p>
+      <p className="dialog-text">{t("원격의 {branch:을} 내 브랜치로 덮어씁니다. 원격에만 있는 커밋은 다른 사람이 올린 것이라도 사라집니다.", { branch })}</p>
       <p className="dialog-note">{t("--force-with-lease로 보내므로, 마지막으로 받아 온 뒤 누가 새로 Push했다면 거절됩니다.")}</p>
     </Modal>
   );

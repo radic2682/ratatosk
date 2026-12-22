@@ -424,6 +424,32 @@ export class MockRepo {
     return [...head, ...mid[rev], "", note[rev], ...tail].join("\n");
   }
 
+  /** The conflicted file as git left it in the work tree; null when it isn't in conflict. */
+  conflictText(path: string): string | null {
+    const ours = this.conflictStage(path, ":2");
+    const theirs = this.conflictStage(path, ":3");
+    return ours === null || theirs === null ? null : `<<<<<<< HEAD\n${ours}=======\n${theirs}>>>>>>> ${this.mergeHead?.slice(0, 7) ?? "theirs"}\n`;
+  }
+
+  /** `&rebasing`: turns the seeded merge into a rebase of the other branch onto main. */
+  asRebase() {
+    if (this.operation !== "merge") return;
+    this.operation = "rebase";
+    this.headBranch = null;
+  }
+
+  /** Files git keeps in .git during an operation; null when missing. */
+  gitFile(path: string): string | null {
+    const f = path.slice(".git/".length);
+    if (f === "MERGE_MSG") return this.mergeMessage();
+    const heads: Record<string, string> = { merge: "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", rebase: "REBASE_HEAD" };
+    if (this.operation && f === heads[this.operation]) return this.mergeHead && `${this.mergeHead}\n`;
+    if (this.operation !== "rebase") return null;
+    if (f === "rebase-merge/onto") return `${this.headSha}\n`;
+    if (f === "rebase-merge/head-name") return `refs/heads/${[...this.branches.entries()].find(([, sha]) => sha === this.mergeHead)?.[0] ?? "feature"}\n`;
+    return null;
+  }
+
   /** Merge editor save: the conflicted file is resolved and staged. */
   writeFile(path: string, stage: boolean): Event[] {
     const f = this.files.find((x) => x.path === path);
@@ -800,6 +826,7 @@ export class MockRepo {
       this.mergeHead = null;
     } else if (this.operation) {
       this.operation = null;
+      this.mergeHead = null;
       this.opSubject = null;
     }
     const sha = this.newCommit(parents, summary, body);
@@ -1132,6 +1159,7 @@ export class MockRepo {
     if (hashStr(sha) % 5 === 0) {
       // Every few commits conflict, so the in-progress flow can be tried.
       this.operation = "cherry-pick";
+      this.mergeHead = sha;
       this.opSubject = { summary: c.summary, parent: this.headSha };
       const cf = this.modified("src/graph/lanes.ts", 1);
       cf.kind = "conflicted";
@@ -1364,6 +1392,7 @@ export class MockRepo {
     const r = from[from.length - 1];
     if (!r || r.id !== id) fail("conflict", "the undo history moved on: try again");
     if (this.operation) fail("conflict", "an operation is in progress");
+    if (this.headSha !== (redo ? r.before : r.after).headSha) fail("conflict", "HEAD moved since then; undoing would lose that work");
     from.pop();
     this.restore(redo ? r.after : r.before);
     to.push(r);

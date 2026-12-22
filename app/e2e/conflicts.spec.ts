@@ -4,6 +4,9 @@ import { confirmBtn, ctx, errorDialog, openPlain } from "./gitops";
 
 const banner = (page: import("@playwright/test").Page) => view(page).locator(".op-bar");
 const unstaged = (page: import("@playwright/test").Page) => view(page).getByRole("listbox", { name: "스테이징 안 됨" }).getByRole("option");
+const conflictList = (page: import("@playwright/test").Page) => view(page).getByRole("listbox", { name: "충돌" }).getByRole("option");
+const requests = (page: import("@playwright/test").Page, type: string) =>
+  page.evaluate((t) => (window as unknown as { __ratatoskMock: { requests: Record<string, unknown>[] } }).__ratatoskMock.requests.filter((r) => r.type === t), type);
 const staged = (page: import("@playwright/test").Page) => view(page).getByRole("listbox", { name: "스테이징됨" }).getByRole("option");
 const file = (page: import("@playwright/test").Page, name: string) => view(page).getByRole("option").filter({ has: page.locator(".n", { hasText: new RegExp(`^${name}$`) }) });
 
@@ -51,11 +54,38 @@ test.describe("merge in progress (merge preset)", () => {
     await expect(banner(page).getByRole("button", { name: "계속" })).toBeEnabled();
   });
 
-  test("해결한 것으로 스테이징 clears the conflict mark", async ({ page }) => {
+  test("해결한 것으로 스테이징 asks first while the file has conflict markers", async ({ page }) => {
     await open(page, "merge");
     await fileAct(page, "boot.c", "해결한 것으로 스테이징");
-    await expect(unstaged(page).filter({ hasText: "boot.c" })).toHaveCount(0);
+    await expect(dialog(page)).toContainText("boot.c에 충돌 표시(<<<<<<<, >>>>>>>)가 남아 있습니다.");
+    await expect(dialog(page).getByRole("button", { name: "취소" })).toBeFocused();
+    await dialog(page).getByRole("button", { name: "취소" }).click();
+    expect(await requests(page, "stage")).toEqual([]);
+    await fileAct(page, "boot.c", "해결한 것으로 스테이징");
+    await confirmBtn(page, "그대로 스테이징").click();
+    await expect(conflictList(page)).toHaveCount(0);
     await expect(banner(page)).toContainText("충돌을 모두 풀었습니다");
+  });
+
+  test("double-click never stages a conflicted file: it opens the merge editor", async ({ page }) => {
+    await open(page, "merge");
+    await file(page, "boot.c").locator(".n").dblclick();
+    await expect(page.getByRole("dialog", { name: "병합 편집기" })).toBeVisible();
+    expect(await requests(page, "stage")).toEqual([]);
+  });
+
+  test("conflicts have their own list on top; 모두 스테이징 leaves them alone and isn't the main button", async ({ page }) => {
+    await open(page, "merge");
+    await expect(view(page).locator(".blk .bh")).toHaveText([/충돌 1/, /스테이징 안 됨 1/, /스테이징됨 1/]);
+    await expect(conflictList(page)).toHaveCount(1);
+    await expect(conflictList(page).getByRole("button", { name: "병합 편집기" })).toBeVisible();
+    await expect(banner(page).getByRole("button", { name: "병합 편집기" })).toHaveClass(/primary/);
+    const all = view(page).getByRole("button", { name: "모두 스테이징" });
+    await expect(all).not.toHaveClass(/primary/);
+    await all.click();
+    await expect(unstaged(page)).toHaveCount(0);
+    expect(await requests(page, "stage")).toMatchObject([{ paths: ["Makefile"] }]);
+    await expect(conflictList(page)).toHaveCount(1);
   });
 
   test("file context menu: 우리 것으로 해결 / 상대 것으로 해결 / 병합 편집기에서 풀기…", async ({ page }) => {
@@ -259,7 +289,43 @@ test.describe("merge editor", () => {
     await expect(ed(page).getByRole("status")).toHaveText("충돌 2개 남음");
     await ed(page).getByRole("button", { name: "취소" }).click();
     await expect(ed(page)).toHaveCount(0);
-    await fileAct(page, "boot.c", "병합 편집기에서 풀기");
+    await fileAct(page, "boot.c", "병합 편집기");
     await expect(ed(page)).toBeVisible();
+  });
+
+  const heads = (page: import("@playwright/test").Page) => ed(page).locator(".me-sides .me-h");
+
+  test("the sides are named after the branches being merged", async ({ page }) => {
+    await open(page, "mergeeditor");
+    await expect(heads(page)).toHaveText(["기준", "우리 것· main", /^상대 것· feature\//]);
+  });
+
+  test("rebase: ours is the branch rebased onto, theirs our own commit", async ({ page }) => {
+    await open(page, "mergeeditor", { flags: ["rebasing"] });
+    await expect(heads(page)).toHaveText([/^기준· [0-9a-f]{7}\^$/, "우리 것· main", /^상대 것· feature\/[\w-]+ · [0-9a-f]{7}$/]);
+  });
+
+  for (const [flag, why] of [
+    ["euckr", "UTF-8이 아닌 파일은 병합 편집기에서 풀 수 없습니다."],
+    ["bigfile", "2MB가 넘는 파일은 병합 편집기에서 풀 수 없습니다."],
+  ] as const)
+    test(`${flag}: the editor refuses the file, writes nothing and offers a side`, async ({ page }) => {
+      await open(page, "mergeeditor", { flags: [flag] });
+      await expect(ed(page).locator(".err-sentence")).toContainText(why);
+      await expect(ed(page).getByRole("button", { name: "저장하고 스테이징" })).toHaveCount(0);
+      await ed(page).getByRole("button", { name: "상대 것으로 해결" }).click();
+      await expect(ed(page)).toHaveCount(0);
+      await expect(staged(page).filter({ hasText: "boot.c" })).toBeVisible();
+      expect(await requests(page, "writeFile")).toEqual([]);
+      expect(await requests(page, "resolveConflict")).toMatchObject([{ path: "src/boot.c", side: "theirs" }]);
+    });
+
+  test("a byte order mark is saved back", async ({ page }) => {
+    await open(page, "mergeeditor", { flags: ["bom"] });
+    for (const n of [1, 2]) await block(page, n).getByRole("button", { name: "우리 것" }).click();
+    await ed(page).getByRole("button", { name: "저장하고 스테이징" }).click();
+    await expect(ed(page)).toHaveCount(0);
+    const [req] = (await requests(page, "writeFile")) as { contentBase64: string }[];
+    expect([...Buffer.from(req.contentBase64, "base64").subarray(0, 4)]).toEqual([0xef, 0xbb, 0xbf, "#".charCodeAt(0)]);
   });
 });

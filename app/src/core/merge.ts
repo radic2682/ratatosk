@@ -149,7 +149,10 @@ export function utf8Base64(text: string): string {
   return btoa(s);
 }
 
-/** base64 → UTF-8 text (Blob answers). */
+/**
+ * base64 → UTF-8 text (Blob answers), so that utf8Base64 gives the same bytes back: a byte order
+ * mark stays in the text, and bytes that are not UTF-8 throw instead of turning into "\uFFFD".
+ */
 export function base64Utf8(data: string): string {
-  return new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
 }

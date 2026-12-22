@@ -392,6 +392,66 @@ test.describe("undo the last commit", () => {
     await expect(summaryBox(page)).toHaveValue("Oops wrong");
     await expect(descBox(page)).toHaveValue("meant something else");
     await expect(row(page, "Oops wrong")).toHaveCount(0);
+    expect(await sent(page, "undo")).toHaveLength(1);
+    expect(await sent(page, "reset")).toHaveLength(0);
+  });
+
+  test("the toast's 되돌리기 refuses once HEAD has moved", async ({ page }) => {
+    await open(page, "lines");
+    await commitOne(page, "Mine", "");
+    const undo = toast(page).filter({ hasText: "커밋했습니다" }).getByRole("button", { name: "되돌리기" });
+    await expect(undo).toBeVisible();
+    await page.evaluate(() => (window as unknown as { __ratatoskMock: { addCommits: (n: number) => void } }).__ratatoskMock.addCommits(1));
+    await expect(row(page, "Remote commit")).toBeVisible();
+    await undo.click();
+    await expect(page.getByRole("dialog")).toContainText("그 뒤에 저장소가 바뀌었습니다.");
+    await expect(row(page, "Remote commit")).toBeVisible();
+    await expect(row(page, "Mine")).toBeVisible();
+  });
+
+  test("looking at a commit keeps the commit box: Amend, co-authors, options and a slow commit", async ({ page }) => {
+    await open(page, "lines");
+    await summaryBox(page).fill("Half written");
+    await view(page).getByRole("button", { name: "공동 작성자 추가" }).click();
+    await menu(page).getByRole("menuitem").first().click();
+    await openOpts(page);
+    await opts(page).getByLabel("훅 건너뛰기").check();
+    await view(page).getByLabel("Amend", { exact: true }).check();
+    const wip = view(page).getByRole("tab", { name: "작업 중인 변경" });
+    // The preset opens with a file's diff over the graph.
+    await view(page).locator(".dov-close").click();
+    await rows(page).nth(3).click();
+    await expect(summaryBox(page)).toHaveCount(0);
+    await wip.click();
+    await expect(summaryBox(page)).toHaveValue("Half written");
+    await expect(view(page).locator(".coauthors .chip")).toHaveCount(1);
+    await expect(opts(page).getByLabel("훅 건너뛰기")).toBeChecked();
+    await expect(view(page).getByLabel("Amend", { exact: true })).toBeChecked();
+    await view(page).getByLabel("Amend", { exact: true }).uncheck();
+
+    // What is typed while the commit runs stays in the box.
+    await page.evaluate(() => (window as unknown as { __ratatoskMock: { setSlow: (on: boolean) => void } }).__ratatoskMock.setSlow(true));
+    await commitBtn(page).click();
+    await rows(page).nth(3).click();
+    await wip.click();
+    await expect(commitBtn(page)).toBeDisabled();
+    await summaryBox(page).fill("Next one");
+    await expect(toast(page).filter({ hasText: "커밋했습니다" })).toBeVisible();
+    await expect(summaryBox(page)).toHaveValue("Next one");
+    await expect(view(page).locator(".coauthors .chip")).toHaveCount(0);
+  });
+
+  test("an undone commit's message comes back once, not on every return to the panel", async ({ page }) => {
+    await open(page, "lines");
+    await commitOne(page, "Quick commit", "");
+    await view(page).locator(".phead").click();
+    await page.keyboard.press("Control+z");
+    await expect(summaryBox(page)).toHaveValue("Quick commit");
+    await summaryBox(page).fill("");
+    await view(page).locator(".dov-close").click();
+    await rows(page).nth(3).click();
+    await view(page).getByRole("tab", { name: "작업 중인 변경" }).click();
+    await expect(summaryBox(page)).toHaveValue("");
   });
 
   test("an unpushed commit made elsewhere comes back with its own message", async ({ page }) => {
@@ -447,6 +507,7 @@ test.describe("first commit and conflicts", () => {
     await summaryBox(page).fill("Initial commit");
     await commitBtn(page).click();
     await expect(toast(page).filter({ hasText: "커밋했습니다" })).toContainText("Initial commit");
+    await expect(toast(page).getByRole("button", { name: "되돌리기" })).toHaveCount(0);
     await expect(row(page, "Initial commit")).toBeVisible();
     await expect(rows(page)).toHaveCount(1);
     await expect(view(page).locator(".empty-state")).toContainText("바뀐 파일이 없습니다");

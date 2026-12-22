@@ -59,8 +59,9 @@ export function PrDetailView({
     };
   }, [remoteUrl, number, nonce]);
 
+  // Focus starts in the content, so the arrow keys scroll it.
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(".sv-close")?.focus();
+    ref.current?.querySelector<HTMLElement>(".prv-body")?.focus({ preventScroll: true });
   }, []);
 
   const close = useCallback(() => onClose(), [onClose]);
@@ -101,7 +102,7 @@ export function PrDetailView({
           <X size={16} />
         </IconButton>
       </div>
-      <div className="prv-body">
+      <div className="prv-body" tabIndex={-1}>
         {error ? (
           <div className="empty-state tall">
             <GitPullRequest size={22} />

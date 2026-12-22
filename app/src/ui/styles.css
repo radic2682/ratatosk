@@ -299,7 +299,7 @@ code,
 .btn.danger {
   background: var(--danger);
   border-color: transparent;
-  color: var(--on-solid);
+  color: var(--on-danger);
   font-weight: 600;
 }
 .btn.danger:hover:not(:disabled) {
@@ -309,6 +309,14 @@ code,
   border-color: transparent;
   background: transparent;
   color: var(--text-dim);
+}
+/* A last resort in a dialog's button row: text only, away from the others. */
+.btn.ghost.quiet {
+  margin: 0 auto 0 -8px;
+  padding: 0 8px;
+}
+.btn.ghost.quiet.danger-text {
+  color: var(--danger);
 }
 .btn.ghost:hover:not(:disabled) {
   background: var(--chrome-hover);
@@ -332,7 +340,7 @@ code,
   padding: 0 10px;
   border-radius: var(--r-sm);
   background: var(--paper);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--edge-input);
   color: var(--text-strong);
   transition: border-color var(--dur), box-shadow var(--dur);
 }
@@ -360,7 +368,7 @@ code,
   padding: 7px 10px;
   resize: none;
   background: var(--field);
-  border-color: transparent;
+  border-color: var(--edge-area);
   display: block;
   margin-top: 8px;
   line-height: 1.45;
@@ -428,7 +436,7 @@ code,
   width: 15px;
   height: 15px;
   border-radius: var(--r-xs);
-  border: 1px solid var(--divider-strong);
+  border: 1px solid var(--edge-check);
   background: var(--paper);
   display: flex;
   align-items: center;
@@ -820,7 +828,8 @@ code,
 }
 .pick-wrap {
   position: relative;
-  min-width: 90px;
+  /* icon, chevron, gaps and padding, plus the end of the name (--tail, in characters) */
+  min-width: calc(60px + var(--tail) * 1.2ch);
   max-width: 280px;
   flex: 0 1 auto;
 }
@@ -848,10 +857,20 @@ code,
   color: var(--warn);
 }
 .pick-t {
+  display: flex;
+  overflow: hidden;
+  white-space: pre;
+  min-width: 0;
+}
+/* The start of the name gives way first (Toolbar.tsx splits it). */
+.pick-h,
+.pick-e {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+}
+.pick-h {
+  flex-shrink: 1000;
 }
 .grpb {
   display: flex;
@@ -913,13 +932,20 @@ code,
 .search-wrap {
   position: relative;
   width: 190px;
-  flex: 0 1 190px;
-  min-width: 110px;
+  /* gives way before the branch name does */
+  flex: 0 1000 190px;
+  min-width: 160px;
 }
 .search-wrap.compact {
   width: 130px;
   flex-basis: 130px;
-  min-width: 90px;
+  min-width: 100px;
+}
+/* In use (focus or text): room to read what is typed. */
+.search-wrap.wide:not(.icon) {
+  width: 240px;
+  flex-basis: 240px;
+  min-width: 240px;
 }
 .search {
   display: flex;
@@ -1072,6 +1098,17 @@ code,
 }
 .hit.on {
   background: var(--selection);
+}
+/* Text on the tint of a picked row: the greys and the +/- counts go one step stronger. */
+.hit.on,
+.f.cur,
+.entry.cur,
+.hist.cur,
+.clone-repo.sel {
+  --text-muted: var(--text-dim);
+  --text-faint: var(--text-dim);
+  --success: var(--add-fg);
+  --danger: var(--del-fg);
 }
 .hit-msg {
   color: var(--text-strong);
@@ -1520,7 +1557,7 @@ code,
   background: var(--chrome-hover);
 }
 .ptab:disabled {
-  opacity: 0.5;
+  color: var(--text-faint);
 }
 .ptab.on {
   background: var(--paper);
@@ -1533,6 +1570,9 @@ code,
   border-radius: 50%;
   background: var(--success);
   flex: none;
+}
+.live-dot.off {
+  background: var(--text-faint);
 }
 .panel-body {
   flex: 1;
@@ -1725,6 +1765,10 @@ code,
 }
 .f:has(.f-busy) .f-acts {
   display: flex;
+}
+.f-pin {
+  display: flex;
+  flex: none;
 }
 .f:has(.f-busy) .pm {
   display: none;
@@ -2017,6 +2061,13 @@ code,
   padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--hairline);
   min-width: 0;
+}
+.dov-head.tiny {
+  gap: 6px;
+}
+.dov-head > .ib,
+.dov-head > .seg {
+  flex: none;
 }
 .dov-ic {
   display: inline-flex;
@@ -2554,6 +2605,9 @@ code,
   font-family: var(--mono);
   font-size: 13px;
 }
+.free .input::placeholder {
+  font-family: var(--font-ui);
+}
 .free .btn {
   height: 36px;
 }
@@ -3075,6 +3129,11 @@ code,
 .alert b {
   color: var(--text-strong);
 }
+.alert-last {
+  color: var(--text-dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .empty-box-head {
   display: flex;
   align-items: center;
@@ -3338,6 +3397,32 @@ code,
   color: var(--text-muted);
   font-size: 12px;
 }
+.connect-note > svg {
+  flex: none;
+}
+.connect-about {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.connect-about dt {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.connect-about code {
+  margin-right: 8px;
+  font-family: var(--mono);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
 
 /* draggable dividers */
 .panes.split {
@@ -3519,6 +3604,14 @@ code,
 }
 .op-bar .btn {
   flex: none;
+}
+
+/* Narrow pane: only the plain sentence gives way. */
+.offline > svg,
+.offline .link-btn,
+.offline .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* toolbar split buttons */
@@ -3850,7 +3943,24 @@ code,
   display: flex;
   flex-direction: column;
   background: var(--paper);
+  outline: none;
+  container-type: inline-size;
   animation: fade var(--dur) ease-out;
+}
+/* Narrow pane: the list goes above the diff. */
+@container (max-width: 620px) {
+  .sv-body:has(> .sv-list) {
+    flex-direction: column;
+  }
+  .sv-body > .sv-list {
+    width: auto;
+    height: 38%;
+    border-right: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .sv-body > .sv-diff {
+    min-height: 0;
+  }
 }
 .sv-title {
   flex: none;
@@ -3948,6 +4058,9 @@ code,
   overflow: auto;
   font-size: 12px;
   line-height: 20px;
+}
+.blame:focus-visible {
+  outline-offset: -2px;
 }
 .bl {
   display: flex;
@@ -4525,14 +4638,14 @@ code,
   gap: 6px;
   padding: 0 6px 0 8px;
   border-radius: var(--r-sm);
-  border: 1px solid var(--divider);
+  border: 1px solid var(--edge-input);
   background: var(--paper);
   color: var(--text-strong);
   font-size: 12px;
   min-width: 0;
 }
 .select:hover:not(:disabled) {
-  border-color: var(--divider-strong);
+  border-color: var(--edge-check);
 }
 .select:disabled {
   opacity: 0.5;
@@ -4865,7 +4978,7 @@ code,
 .settings {
   display: flex;
   gap: 16px;
-  height: min(480px, calc(100vh - 160px));
+  height: min(516px, calc(100vh - 160px));
   margin: 0 -18px -4px;
   padding: 0 0 12px 8px;
 }
@@ -5269,6 +5382,11 @@ code,
   flex: none;
   color: var(--text-muted);
 }
+.wt-branch,
+.row-s:hover .wt-branch,
+.row-s:focus-within .wt-branch {
+  display: block;
+}
 .wt-branch {
   max-width: 45%;
   overflow: hidden;
@@ -5375,6 +5493,9 @@ code,
 .me-h b {
   color: var(--text-strong);
   font-weight: 700;
+}
+.me-of {
+  color: var(--text-dim);
 }
 .me-pane.ours .me-h b {
   color: var(--accent);
@@ -5829,9 +5950,13 @@ body.graph-refuse * {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-/* Narrowest toolbars: the branch picker gives up more width (icon, a few letters, chevron). */
+/* Narrowest toolbars: the branch picker is its icon and chevron; the name is in the tooltip. */
 .pick-wrap.narrow {
-  min-width: 56px;
+  flex: none;
+  min-width: 0;
+}
+.pick-wrap.narrow .pick-t {
+  display: none;
 }
 /* The ⋯ button sits in a button group like the .tb buttons; the search button matches the field. */
 .grpb > .ib {

@@ -39,12 +39,11 @@ test.describe("connect screen", () => {
     await expect(page.locator(".picker")).toBeVisible();
   });
 
-  test("host key cancel shows the error with details and retry", async ({ page }) => {
+  test("host key cancel shows the reason and a retry", async ({ page }) => {
     await open(page, "hostkey");
     await dialog(page).getByRole("button", { name: "취소" }).click();
     const alert = page.getByRole("alert");
-    await expect(alert).toContainText("서버에 연결하지 못했습니다.");
-    await alert.getByRole("button", { name: "자세히" }).click();
+    await expect(alert).toContainText("new-host.example.com에 연결하지 못했습니다.");
     await expect(alert).toContainText("Host key verification failed");
     await expect(alert.getByRole("button", { name: "다시 시도" })).toBeVisible();
   });
@@ -139,9 +138,12 @@ test.describe("connect screen", () => {
   test("connection error shows headline, details and diagnostics", async ({ page }) => {
     await open(page, "error-connect");
     const alert = page.getByRole("alert");
-    await expect(alert).toContainText("서버에 연결하지 못했습니다. 주소와 포트를 확인하세요.", { timeout: 10_000 });
+    await expect(alert).toContainText("offline-box에 연결하지 못했습니다.", { timeout: 10_000 });
+    await expect(alert).toContainText("주소와 포트를 확인하세요.");
+    // ssh's own reason shows without a click; everything it wrote is under 자세히.
+    await expect(alert.locator(".alert-last")).toContainText("Connection timed out");
     await alert.getByRole("button", { name: "자세히" }).click();
-    await expect(alert).toContainText("Connection timed out");
+    await expect(alert.locator(".err-pre")).toContainText("Connection timed out");
     await expect(alert.getByRole("button", { name: "진단 정보 복사" })).toBeVisible();
   });
 

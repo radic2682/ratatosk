@@ -84,4 +84,13 @@ describe("text helpers", () => {
     const s = "한글 줄\nemoji ✓\n";
     expect(base64Utf8(utf8Base64(s))).toBe(s);
   });
+  it("keeps a byte order mark through a merge, byte for byte", () => {
+    const b64 = (bytes: number[]) => btoa(String.fromCharCode(...bytes));
+    const file = [0xef, 0xbb, 0xbf, 0x61, 0x0d, 0x0a, 0x62, 0x0d, 0x0a];
+    const s = splitText(base64Utf8(b64(file)));
+    expect(utf8Base64(mergedText(merge3(s.lines, s.lines, s.lines), s.eol, s.finalEol)!)).toBe(b64(file));
+  });
+  it("refuses text that is not UTF-8 (EUC-KR here) instead of replacing it", () => {
+    expect(() => base64Utf8(btoa(String.fromCharCode(0xc7, 0xd1, 0xb1, 0xdb, 0x0a)))).toThrow();
+  });
 });

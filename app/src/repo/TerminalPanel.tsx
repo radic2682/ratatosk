@@ -103,13 +103,9 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
         term.clearSelection();
         return false;
       }
-      if (e.ctrlKey && (k === "v" || (e.shiftKey && k === "v"))) {
-        void navigator.clipboard
-          .readText()
-          .then((s) => term.paste(s))
-          .catch(() => {});
-        return false;
-      }
+      // Not a key for the shell. The webview's own paste event follows, and xterm pastes from that
+      // (no clipboard-read permission needed), so reading the clipboard here would paste twice.
+      if (e.ctrlKey && k === "v") return false;
       // Let the app have Ctrl+` (toggle) and tab switching.
       if (e.ctrlKey && (e.key === "`" || e.key === "Tab")) return false;
       return true;
@@ -173,7 +169,10 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
       resize.dispose();
       if (idRef.current) void bridge.terminalClose(idRef.current).catch(() => {});
       if (e2eTerms.__ratatoskTerms) e2eTerms.__ratatoskTerms = e2eTerms.__ratatoskTerms.filter((x) => x !== term);
-      term.dispose();
+      // xterm's viewport syncs in a timeout set by open(), and throws if the terminal is disposed by
+      // then (a tab closed at once, StrictMode's second mount): dispose after that timeout.
+      term.element?.remove();
+      setTimeout(() => term.dispose());
     };
   }, [target, cwd]);
 
@@ -229,13 +228,15 @@ export function TerminalPanel({
     setTabs((ts) => [...ts, { key, title: hostLabel, exited: false }]);
     setCur(key);
   };
+  // Shown again after its last tab was closed: start a new shell.
+  useEffect(() => {
+    if (!tabs.length) add();
+  }, [focusNonce]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = (key: number) => {
-    setTabs((ts) => {
-      const rest = ts.filter((x) => x.key !== key);
-      if (key === cur && rest.length) setCur(rest[Math.max(0, ts.findIndex((x) => x.key === key) - 1)].key);
-      if (!rest.length) onHide();
-      return rest;
-    });
+    const rest = tabs.filter((x) => x.key !== key);
+    setTabs(rest);
+    if (key === cur && rest.length) setCur(rest[Math.max(0, tabs.findIndex((x) => x.key === key) - 1)].key);
+    if (!rest.length) onHide();
   };
 
   // Drag the top edge to resize.

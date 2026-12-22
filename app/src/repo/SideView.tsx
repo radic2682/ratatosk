@@ -35,14 +35,19 @@ function useEsc(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
   }, [onClose, ref]);
 }
 
-function Frame({ icon, title, sub, onClose, children }: { icon: React.ReactNode; title: string; sub: string; onClose: () => void; children: React.ReactNode }) {
+function Frame({ icon, title, sub, ready, onClose, children }: { icon: React.ReactNode; title: string; sub: string; ready: boolean; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEsc(onClose, ref);
+  // Focus starts in the content: the picked row of the list, or the scroller. Until that is there
+  // the view itself holds it.
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(".sv-close")?.focus();
-  }, []);
+    const root = ref.current;
+    const at = document.activeElement;
+    if (!root || (ready && at !== root && at !== document.body)) return;
+    (root.querySelector<HTMLElement>(".sv-list [aria-selected=true], .blame") ?? root).focus({ preventScroll: true });
+  }, [ready]);
   return (
-    <div className="sideview" role="region" aria-label={title} ref={ref}>
+    <div className="sideview" role="region" aria-label={title} tabIndex={-1} ref={ref}>
       <div className="dov-head">
         <span className="dov-ic">{icon}</span>
         <b className="sv-title">{title}</b>
@@ -95,7 +100,7 @@ export function HistoryView({ sessionId, path, onClose, onJump }: { sessionId: s
   }, [sessionId, path]);
   const d = useDiff(sessionId, cur ? { target: { type: "commit", sha: cur.sha }, path: cur.path } : null);
   return (
-    <Frame icon={<History size={15} />} title={t("파일 기록")} sub={path} onClose={onClose}>
+    <Frame icon={<History size={15} />} title={t("파일 기록")} sub={path} ready={!!entries} onClose={onClose}>
       <div className="sv-list" role="listbox" aria-label={t("커밋")}>
         {error ? (
           <div className="diff-msg err">{error}</div>
@@ -175,8 +180,8 @@ export function BlameView({ sessionId, path, rev, onClose, onJump }: { sessionId
     };
   }, [sessionId, path, rev]);
   return (
-    <Frame icon={<FileClock size={15} />} title={t("줄별 작성자")} sub={rev ? `${path} @ ${rev.slice(0, 7)}` : path} onClose={onClose}>
-      <div className="blame mono">
+    <Frame icon={<FileClock size={15} />} title={t("줄별 작성자")} sub={rev ? `${path} @ ${rev.slice(0, 7)}` : path} ready={!!lines} onClose={onClose}>
+      <div className="blame mono" tabIndex={0} aria-label={t("줄별 작성자")}>
         {error ? (
           <div className="diff-msg err">{error}</div>
         ) : !lines ? (
@@ -260,7 +265,7 @@ export function CompareView({
   const d = useDiff(sessionId, cur ? { target: { type: "range", from, to }, path: cur } : null);
   const fc = files?.find((f) => f.path === cur);
   return (
-    <Frame icon={<GitCompare size={15} />} title={t("비교")} sub={`${fromLabel} → ${toLabel}`} onClose={onClose}>
+    <Frame icon={<GitCompare size={15} />} title={t("비교")} sub={`${fromLabel} → ${toLabel}`} ready={!!files} onClose={onClose}>
       <div className="sv-list">
         {error ? (
           <div className="diff-msg err">{error}</div>

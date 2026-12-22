@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Activity, CircleAlert, Eye, EyeOff, GitCommitHorizontal, Info, Lock, ShieldCheck, Terminal, Timer, X, ZoomIn } from "lucide-react";
 import { maskUrlsInText, splitDetails } from "../core/text";
 import { Button, Checkbox, ErrorDialog, Modal, Spinner } from "../ui/primitives";
@@ -74,6 +74,7 @@ export function StatusBar({
   commits,
   latency,
   compact,
+  width,
   offline,
   stalled = false,
   readOnly = false,
@@ -87,20 +88,33 @@ export function StatusBar({
   commits: number | null;
   latency: number | null;
   compact: boolean;
+  /** The pane's width, to fit into it again when it changes. */
+  width: number;
 }) {
   const poll = watchMode !== "inotify";
   const agentless = version === "agentless";
+  // What does not fit is left out, the least needed first: 1 the port note, 2 the commit count,
+  // 3 the round trip (kept while it carries a warning), 4 the version's text. Starts over whenever
+  // the pane or the content changes, before paint.
+  const ref = useRef<HTMLDivElement>(null);
+  const [drop, setDrop] = useState(0);
+  useLayoutEffect(() => setDrop(0), [width, version, watchMode, offline, stalled, compact, readOnly, commits]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && drop < 4 && el.scrollWidth > el.clientWidth) setDrop(drop + 1);
+  });
+  const slow = stalled && !offline;
   return (
-    <div className="floatbar" role="status">
+    <div className="floatbar" role="status" ref={ref}>
       {agentless ? (
         <span className="it" data-tip={t("서버에 아무것도 올리지 않고 sh와 git만으로 연결했습니다. 일부 기능은 쓸 수 없습니다.")}>
           <Terminal size={14} />
-          {t("설치 없이 연결됨")}
+          {drop < 4 && t("설치 없이 연결됨")}
         </span>
       ) : (
-        <span className="it ok" data-tip={t("서버에서 도는 ratatosk 버전")}>
+        <span className={cx("it", !offline && "ok")} data-tip={drop < 4 ? t("서버에서 도는 ratatosk 버전") : `ratatosk serve ${version}`}>
           <ShieldCheck size={14} />
-          {compact ? version : `ratatosk serve ${version}`}
+          {drop < 4 && (compact ? version : `ratatosk serve ${version}`)}
         </span>
       )}
       {(offline || !readOnly) && <span className="vsep" />}
@@ -115,24 +129,28 @@ export function StatusBar({
           {poll ? t("주기 확인 중") : t("파일 감시 중")}
         </span>
       ) : null}
-      <span className="vsep" />
-      <span className="it" data-tip={t("전체 커밋 수")}>
-        <GitCommitHorizontal size={14} />
-        {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
-      </span>
-      <span className="vsep" />
-      {stalled && !offline ? (
+      {drop < 2 && (
+        <>
+          <span className="vsep" />
+          <span className="it" data-tip={t("전체 커밋 수")}>
+            <GitCommitHorizontal size={14} />
+            {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
+          </span>
+        </>
+      )}
+      {(drop < 3 || slow) && <span className="vsep" />}
+      {slow ? (
         <span className="it warn" data-tip={t("서버가 응답하지 않습니다")}>
           <Timer size={14} />
           {compact ? t("응답 없음") : t("서버가 응답하지 않습니다")}
         </span>
-      ) : (
+      ) : drop < 3 ? (
         <span className="it" data-tip={t("서버 왕복 시간")}>
           <Timer size={14} />
           {latency === null || offline ? "–" : `${latency}ms`}
         </span>
-      )}
-      {!compact && (
+      ) : null}
+      {!compact && drop < 1 && (
         <>
           <span className="vsep" />
           <span className="it" data-tip={t("ssh 연결 하나로만 오갑니다. 포트를 열거나 넘기지 않습니다.")}>

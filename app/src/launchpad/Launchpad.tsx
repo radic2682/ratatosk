@@ -6,7 +6,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
+  CircleCheck,
+  CircleDashed,
   CircleDot,
+  CircleX,
+  Clock,
   Download,
   Ellipsis,
   FolderGit2,
@@ -29,8 +33,7 @@ import { baseName } from "../core/paths";
 import { recentRepos } from "../core/storage";
 import { agoTime } from "../core/time";
 import { exportWorkspace, importWorkspace, loadWorkspaces, newWorkspaceId, saveWorkspaces, uniqueName, type Workspace, type WorkspaceRepo } from "../core/workspaces";
-import { forge, toForgeError, type Launchpad as LpData, type ForgeError } from "../forge/api";
-import { CheckDot } from "../forge/ForgeSection";
+import { forge, onAccountsChanged, toForgeError, type CheckState, type Launchpad as LpData, type ForgeError } from "../forge/api";
 import { PrDetailView } from "../forge/PrDetailView";
 import { accountLabel, CHECK_LABEL, errorLine, prRef } from "../forge/util";
 import { t } from "../i18n";
@@ -51,6 +54,20 @@ interface Local {
 }
 
 const repoName = baseName;
+
+const CHECK_ICON: Record<CheckState, typeof CircleCheck> = { success: CircleCheck, failure: CircleX, pending: Clock, none: CircleDashed };
+
+/** CI state of a PR as an icon; the column is kept when nothing was looked up. */
+function CheckIcon({ state }: { state: CheckState | null | undefined }) {
+  if (!state) return <span className="lp-check" aria-hidden="true" />;
+  const Icon = CHECK_ICON[state];
+  const label = CHECK_LABEL()[state];
+  return (
+    <span className={cx("lp-check", state)} role="img" aria-label={label} data-tip={label}>
+      <Icon size={14} />
+    </span>
+  );
+}
 
 function Seg({ value, onChange, counts, loading }: { value: LpFilter; onChange: (f: LpFilter) => void; counts: Record<LpGroupId, number>; loading: boolean }) {
   const opts: { id: LpFilter; label: string; n?: number }[] = [
@@ -118,6 +135,7 @@ export function Launchpad({
     setHasAccounts(accounts.length > 0);
     if (!accounts.length) {
       setData(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -168,6 +186,10 @@ export function Launchpad({
     void loadForge();
     void loadLocal();
   };
+  // 계정 연결 opens the settings over this view: read again when an account changes there.
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => onAccountsChanged(() => refreshRef.current()), []);
 
   const groups = lpGroups(data, filter);
   const counts = lpCounts(data);
@@ -330,18 +352,17 @@ export function Launchpad({
               {i.review === "approved" ? t("승인") : t("변경 요청")}
             </span>
           )}
-          {i.isPr && i.checks && (
-            <span className="lp-check" data-tip={CHECK_LABEL()[i.checks]}>
-              <CheckDot state={i.checks} />
-            </span>
-          )}
+          {i.isPr && <CheckIcon state={i.checks} />}
         </button>
         {tabId ? (
           <Button className="sm lp-tabbtn" onClick={() => (onJump(tabId), onClose())} tip={t("이 저장소 탭으로 갑니다")}>
             {t("탭으로")}
           </Button>
         ) : (
-          <span className="lp-tabbtn-space" aria-hidden="true" />
+          // As wide as the button, so the badges line up in every row.
+          <span className="btn sm lp-tabbtn lp-tabbtn-space" aria-hidden="true">
+            {t("탭으로")}
+          </span>
         )}
       </div>
     );

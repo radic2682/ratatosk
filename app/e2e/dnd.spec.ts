@@ -63,6 +63,16 @@ test.describe("reorder and squash commits", () => {
     await expect(rowWithChip(page, "feature/graph-canvas").locator(".c-msg")).toHaveText(b);
   });
 
+  test("a reorder git refuses says why", async ({ page }) => {
+    await drag(page, row(page, 0), row(page, 2), "after");
+    await expect(dialog(page)).toContainText("커밋 순서 바꾸기");
+    // The branch moves on while the question is open: the plan no longer fits.
+    await page.evaluate(() => (window as unknown as { __ratatoskMock: { addCommits: (n: number) => void } }).__ratatoskMock.addCommits(1));
+    await expect(rows(page).first()).toContainText("Remote commit");
+    await confirmBtn(page, /순서 바꾸기/).click();
+    await expect(dialog(page)).toContainText("커밋 정리를 하지 못했습니다");
+  });
+
   test("drag the oldest commit above the newest", async ({ page }) => {
     const [a, b, c] = [await msgOf(page, 0), await msgOf(page, 1), await msgOf(page, 2)];
     await drag(page, row(page, 2), row(page, 0), "before");

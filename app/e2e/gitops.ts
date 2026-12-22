@@ -3,7 +3,11 @@ import type { Locator, Page } from "@playwright/test";
 import { dialog, expect, menu, open, pick, view } from "./fixtures";
 
 /** A plain repo (ratatosk, 5000 commits, feature/graph-canvas checked out, 7 changed files). */
-export const openPlain = (page: Page, flags: string[] = []) => open(page, "plain", { waitFor: "repo", flags });
+export const openPlain = async (page: Page, flags: string[] = []) => {
+  await open(page, "plain", { waitFor: "repo", flags });
+  // The work-in-progress row comes with the status and moves the commits down by one.
+  await expect(view(page).locator(".grow.wip")).toBeVisible();
+};
 
 const exact = (s: string) => new RegExp(`^${s.replace(/[.*+?^${}()|[\]\/]/g, "\$&")}$`);
 

@@ -193,6 +193,16 @@ export function Details({ text, open: initial = false }: { text: string; open?: 
   );
 }
 
+export interface ErrorAction {
+  label: string;
+  danger?: boolean;
+  /** The way forward to suggest: the main button, focused, in place of 닫기. */
+  primary?: boolean;
+  /** A last resort: text only, at the dialog's far left. */
+  quiet?: boolean;
+  run: () => void;
+}
+
 export function ErrorDialog({
   title,
   hint,
@@ -204,9 +214,24 @@ export function ErrorDialog({
   hint: string;
   detail: string;
   /** Extra buttons that offer a way forward (e.g. Pull, 강제 Push). */
-  actions?: { label: string; danger?: boolean; run: () => void }[];
+  actions?: ErrorAction[];
   onClose: () => void;
 }) {
+  const main = actions?.find((a) => a.primary);
+  const button = (a: ErrorAction) => (
+    <Button
+      key={a.label}
+      variant={a.primary ? "primary" : a.quiet ? "ghost" : a.danger ? "danger" : undefined}
+      className={a.quiet ? cx("quiet", a.danger && "danger-text") : undefined}
+      data-autofocus={a.primary ? true : undefined}
+      onClick={() => {
+        onClose();
+        a.run();
+      }}
+    >
+      {a.label}
+    </Button>
+  );
   return (
     <Modal
       title={title}
@@ -214,21 +239,12 @@ export function ErrorDialog({
       width={520}
       footer={
         <>
-          {actions?.map((a) => (
-            <Button
-              key={a.label}
-              variant={a.danger ? "danger" : undefined}
-              onClick={() => {
-                onClose();
-                a.run();
-              }}
-            >
-              {a.label}
-            </Button>
-          ))}
-          <Button variant="primary" data-autofocus onClick={onClose}>
+          {actions?.filter((a) => a.quiet).map(button)}
+          {actions?.filter((a) => !a.quiet && a !== main).map(button)}
+          <Button variant={main ? "default" : "primary"} data-autofocus={main ? undefined : true} onClick={onClose}>
             {actions?.length ? t("닫기") : t("확인")}
           </Button>
+          {main && button(main)}
         </>
       }
     >

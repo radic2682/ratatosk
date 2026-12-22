@@ -1,5 +1,6 @@
 // One tooltip layer for the whole app. Any element with `data-tip` gets a
-// tooltip after a short hover (or on keyboard focus). Rendered fixed so pane
+// tooltip after a short hover (or when Tab moves focus to it; not when a script does, e.g. a view
+// that opens). Rendered fixed so pane
 // overflow never clips it.
 import { useEffect, useRef, useState } from "react";
 
@@ -15,6 +16,8 @@ export function TooltipLayer() {
   const [tip, setTip] = useState<Tip | null>(null);
   const timer = useRef<number | null>(null);
   const current = useRef<HTMLElement | null>(null);
+  /** Focus moving now was moved by the Tab key. */
+  const tabbing = useRef(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
 
@@ -47,10 +50,16 @@ export function TooltipLayer() {
       }
       show(el, tip ? 60 : 500);
     };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      tabbing.current = true;
+      window.setTimeout(() => (tabbing.current = false), 0);
+    };
     const focus = (e: FocusEvent) => {
       const el = e.target as HTMLElement;
-      if (el?.dataset?.tip && el.matches(":focus-visible")) show(el, 200);
+      if (tabbing.current && el?.dataset?.tip && el.matches(":focus-visible")) show(el, 200);
     };
+    window.addEventListener("keydown", key, true);
     window.addEventListener("mouseover", over);
     window.addEventListener("focusin", focus);
     window.addEventListener("focusout", clear);
@@ -58,6 +67,7 @@ export function TooltipLayer() {
     window.addEventListener("scroll", clear, true);
     window.addEventListener("keydown", clear);
     return () => {
+      window.removeEventListener("keydown", key, true);
       window.removeEventListener("mouseover", over);
       window.removeEventListener("focusin", focus);
       window.removeEventListener("focusout", clear);

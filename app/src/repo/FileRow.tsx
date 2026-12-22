@@ -15,6 +15,7 @@ export function FileRow({
   onDoubleClick,
   onContextMenu,
   actions,
+  pinned,
   marker,
 }: {
   f: FileChange;
@@ -25,7 +26,10 @@ export function FileRow({
   onClick: (via: "pointer" | "key" | "arrow") => void;
   onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** Shown on hover and focus. */
   actions?: ReactNode;
+  /** The row's main action, always shown at its right end. */
+  pinned?: ReactNode;
   /** A tag after the name (the early conflict warning). */
   marker?: ReactNode;
 }) {
@@ -96,6 +100,11 @@ export function FileRow({
       {actions && (
         <span className="f-acts" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           {actions}
+        </span>
+      )}
+      {pinned && (
+        <span className="f-pin" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          {pinned}
         </span>
       )}
     </div>

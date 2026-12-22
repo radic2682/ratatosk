@@ -148,8 +148,9 @@ export type Request =
   | { type: "renameBranch"; from: string; to: string }
   | { type: "merge"; branch: string }
   /** `remote: null` with prune fetches all remotes. */
-  /** `refspecs`: explicit refspecs (forge PR checkout); default = the remote's configured ones. */
-  | { type: "fetch"; remote: string | null; prune?: boolean; refspecs?: string[] }
+  /** `refspecs`: explicit refspecs (forge PR checkout); default = the remote's configured ones.
+   *  `background`: nobody asked for it (auto fetch), so git fails instead of asking for a password. */
+  | { type: "fetch"; remote: string | null; prune?: boolean; refspecs?: string[]; background?: boolean }
   | { type: "pull"; mode?: PullMode }
   /** `branch`: push this local branch instead of the current one. */
   | { type: "push"; force: boolean; setUpstream: boolean; tags?: boolean; branch?: string | null }

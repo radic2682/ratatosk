@@ -54,19 +54,32 @@ export function CloneRepoList({
   const listRef = useRef<HTMLDivElement>(null);
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0];
 
+  /** Bumped when an account changes, so an answer to the old token is dropped. */
+  const gen = useRef(0);
   const load = (id: string, refresh: boolean) => {
-    setLoads((m) => ({ ...m, [id]: { state: "loading" } }));
+    const g = gen.current;
+    const put = (l: Load) => g === gen.current && setLoads((m) => ({ ...m, [id]: l }));
+    put({ state: "loading" });
     forge
       .listRepos(id, refresh)
-      .then((repos) => setLoads((m) => ({ ...m, [id]: { state: "ready", repos } })))
-      .catch((e) => setLoads((m) => ({ ...m, [id]: { state: "error", error: toForgeError(e) } })));
+      .then((repos) => put({ state: "ready", repos }))
+      .catch((e) => put({ state: "error", error: toForgeError(e) }));
   };
 
+  // A renewed token keeps the account's id but may see other repositories (or belong to someone else).
+  useEffect(
+    () =>
+      onAccountsChanged(() => {
+        gen.current++;
+        setLoads({});
+      }),
+    [],
+  );
   // An account is read the first time it is shown; later visits reuse what was read.
   useEffect(() => {
     if (!loads[account.id]) load(account.id, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account.id]);
+  }, [account.id, loads]);
 
   const cur = loads[account.id];
   const repos = useMemo(() => (cur?.state === "ready" ? cur.repos : []), [cur]);

@@ -38,11 +38,14 @@ scripts/          build helpers (server musl build runs inside WSL)
   Graph lane layout is computed on the server; the app only draws.
 - Writes (stage, commit, checkout, branch, merge, fetch/pull/push, stash) call the
   server's own `git` so hooks, config and credentials behave as in a terminal.
+  `Fetch.background` (the automatic fetch) never asks for anything: no askpass, no credential
+  manager window, ssh in `BatchMode`. It fails instead, and the app shows no error for that.
 - Status and diffs: `git status --porcelain=v2 -z` and `git diff` (fast, correct);
   re-run only when the watcher says something changed.
 - Watcher: inotify (`notify` crate) on the work tree + `.git`, debounced ~150 ms,
   ignoring `.git/objects` churn and gitignored dirs where cheap. Falls back to
   polling `.git/index`/`HEAD`/refs mtimes when inotify watches run out.
+  On Windows one recursive watch covers the whole tree instead of one watch per directory.
 
 ### Log pages and the compact graph encoding (protocol)
 
@@ -374,7 +377,7 @@ Events (`listen`):
 |---|---|
 | `ratatosk://repo-event` | `{ sessionId, event: Event }` |
 | `ratatosk://progress` | `{ sessionId, requestId, clientId?, line }` |
-| `ratatosk://prompt` | `{ promptId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
+| `ratatosk://prompt` | `{ promptId, sessionId, sessionTarget, kind: "password" \| "otp" \| "hostKey" \| "passphrase" \| "other", text: string, secret: boolean }` |
 | `ratatosk://prompt-closed` | `{ promptId }` |
 | `ratatosk://update-progress` | `{ downloaded, total?, done }` |
 | `ratatosk://connection` | `{ sessionId, state: "connecting" \| "uploading" \| "ready" \| "closed", detail?: string, latencyMs?: number }` | The UI also pings every 15 s on its own; a ping unanswered for 12 s shows "server not responding" (status bar, sidebar footer, tab tooltip) until a reply arrives. No event carries this. 

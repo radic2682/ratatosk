@@ -6,29 +6,32 @@
   height: 7px;
   border-radius: 50%;
   flex: none;
-  background: var(--text-faint);
+}
+.pr-dot.success,
+.pr-dot.failure,
+.pr-dot.pending {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  margin: 0 -2.5px;
 }
 .pr-dot.success {
-  background: var(--success);
+  color: var(--success);
 }
 .pr-dot.failure {
-  background: var(--danger);
+  color: var(--danger);
 }
 .pr-dot.pending {
-  background: var(--warn);
+  color: var(--warn);
 }
 .pr-dot.none {
-  background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--text-faint);
-}
-.pr-dot.blank {
-  background: transparent;
 }
 .pr-draft-ic,
 .issue-ic {
   flex: none;
   color: var(--text-faint);
-  /* 12px icon in the 7px dot's place: same text start as the dot rows (dot 7 + gap 8 = 15). */
+  /* 12px icon (the check states too) in the 7px dot's place: same text start as the dot rows (dot 7 + gap 8 = 15). */
   margin: 0 -2.5px;
 }
 .pr-row.draft .row-t {
@@ -76,6 +79,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  outline: none;
 }
 .prv-body > .empty-state.tall {
   height: 100%;
@@ -342,6 +346,9 @@
 .acct-intro {
   display: block;
   margin: 2px 0 12px;
+}
+.acct-replaced {
+  padding: 8px 0;
 }
 .acct-loading {
   padding: 16px 0;
