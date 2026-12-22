@@ -167,7 +167,8 @@ pub fn ssh_command(id: &str, opts: &OpenOptions) -> Result<CommandBuilder, Strin
         cmd.env_remove(v);
     }
     if let Some((ap, token)) = &opts.askpass {
-        for (k, v) in askpass::ssh_env(ap, token, opts.target.trim(), id) {
+        let path = cmd.get_env("PATH").map(|p| p.to_os_string());
+        for (k, v) in askpass::ssh_env(ap, token, opts.target.trim(), id, path) {
             cmd.env(k, v);
         }
     }

@@ -273,6 +273,9 @@ pub fn bootstrap_command(version: &str, expected: &[(&str, String)]) -> String {
     };
     let (x86, arm) = (sum_for("x86_64"), sum_for("aarch64"));
     let script = [
+        // A login script may have printed text without a final newline; the
+        // markers below must start a line of their own.
+        "echo".into(),
         format!("V={version}; D=\"$HOME/.ratatosk/bin/$V\"; B=\"$D/ratatosk\""),
         // First checksum tool found; empty H when there is none.
         "h() { if command -v sha256sum >/dev/null 2>&1; then H=$(sha256sum \"$1\"); elif command -v shasum >/dev/null 2>&1; then H=$(shasum -a 256 \"$1\"); elif command -v openssl >/dev/null 2>&1; then H=$(openssl dgst -sha256 -r \"$1\"); elif command -v busybox >/dev/null 2>&1; then H=$(busybox sha256sum \"$1\"); else H=; fi; H=${H%% *}; }".into(),
@@ -1275,7 +1278,12 @@ fn set_askpass_env(cmd: &mut Command, opts: &ConnectOptions, session_id: &str) {
             .as_ref()
             .map(|a| a.register_attempt(session_id))
             .unwrap_or_else(|| ap.token.clone());
-        for (k, v) in askpass::ssh_env(ap, &token, opts.target.trim(), session_id) {
+        let path = cmd
+            .get_envs()
+            .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os("PATH"));
+        for (k, v) in askpass::ssh_env(ap, &token, opts.target.trim(), session_id, path) {
             cmd.env(k, v);
         }
     }
@@ -2293,7 +2301,9 @@ mod tests {
         let inner = &cmd[7..cmd.len() - 1];
         assert!(!inner.contains('\''));
         assert!(!inner.contains('\n'));
-        assert!(inner.starts_with("V=1.2.3; D=\"$HOME/.ratatosk/bin/$V\"; B=\"$D/ratatosk\"; "));
+        assert!(
+            inner.starts_with("echo; V=1.2.3; D=\"$HOME/.ratatosk/bin/$V\"; B=\"$D/ratatosk\"; ")
+        );
         assert!(inner.contains("echo \"RATATOSK_NEED $(uname -s) $(uname -m)\""));
         assert!(
             inner.contains("|| exit 90") && inner.contains("exit 91") && inner.contains("exit 92")
@@ -2331,6 +2341,16 @@ mod tests {
         assert_eq!(envs[askpass::ENV_TARGET], crate::local::LOCAL_TARGET);
         assert_eq!(envs["GIT_CONFIG_COUNT"], "1");
         assert!(!envs.contains_key("GIT_SSH_COMMAND"));
+        #[cfg(windows)]
+        {
+            // found by name, and the PATH set for git stays behind it
+            opts.askpass.as_mut().unwrap().exe = PathBuf::from("C:\\홍길동\\ratatosk.exe");
+            let mut cmd = Command::new("serve");
+            cmd.env("PATH", "C:\\git");
+            set_askpass_env(&mut cmd, &opts, "sess-1");
+            let path = cmd.get_envs().find(|(k, _)| *k == "PATH").unwrap().1;
+            assert_eq!(path.unwrap(), "C:\\홍길동;C:\\git");
+        }
     }
 
     #[test]
@@ -2421,7 +2441,9 @@ mod tests {
                 .stdin(Stdio::null())
                 .output()
                 .unwrap();
-            String::from_utf8_lossy(&out.stdout).to_string()
+            // as after a login script that ended without a newline
+            let text = format!("welcome{}", String::from_utf8_lossy(&out.stdout));
+            text.lines().nth(1).unwrap_or_default().to_string()
         };
         assert!(run(&[(arch, sum.clone())]).starts_with("RATATOSK_READY"));
         assert!(run(&[(arch, "0".repeat(64))]).starts_with("RATATOSK_NEED"));

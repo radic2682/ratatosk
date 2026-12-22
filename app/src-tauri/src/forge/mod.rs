@@ -768,7 +768,7 @@ impl ForgeCore {
     }
 
     /// Checks the token with the forge's `/user`, then stores it. Connecting the same server
-    /// again replaces the token and keeps the id.
+    /// again replaces the token and keeps the id, and the extra host names unless new ones are given.
     pub async fn add_account(&self, input: NewAccount) -> Result<Account, ForgeError> {
         let base_url = normalize_base_url(input.kind, &input.base_url)?;
         let token = input.token.trim().to_string();
@@ -778,13 +778,17 @@ impl ForgeCore {
                 "Enter a token."
             )));
         }
-        let hosts = clean_hosts(&input.hosts)?;
+        let mut hosts = clean_hosts(&input.hosts)?;
         let api = Api::new(input.kind, &base_url, token.clone())?;
         let user: UserJson = api.get("/user", &[]).await?;
         let mut accounts = self.accounts();
-        let id = accounts
+        let old = accounts
             .iter()
-            .find(|a| a.kind == input.kind && a.base_url == base_url)
+            .find(|a| a.kind == input.kind && a.base_url == base_url);
+        if let (Some(a), true) = (old, hosts.is_empty()) {
+            hosts = a.hosts.clone();
+        }
+        let id = old
             .map(|a| a.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.secrets.set(&id, &token)?;
@@ -814,7 +818,11 @@ impl ForgeCore {
         self.secrets.delete(id)?;
         self.avatars.forget_account(id);
         self.repos.forget(id);
-        self.save(accounts)
+        self.save(accounts)?;
+        if let Some(root) = &self.view_dir {
+            self.view_jobs.forget_account(root, id);
+        }
+        Ok(())
     }
 
     pub fn set_hosts(&self, id: &str, hosts: &[String]) -> Result<Account, ForgeError> {

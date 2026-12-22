@@ -11,9 +11,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -168,6 +169,9 @@ pub fn classify_with_hint(text: &str, hint: &str) -> (PromptKind, bool) {
 #[serde(rename_all = "camelCase")]
 pub struct PromptEvent {
     pub prompt_id: String,
+    /// The connect attempt that asks, so the UI can tell a repeated question
+    /// (wrong answer) from another connection's first one.
+    pub session_id: String,
     pub session_target: String,
     pub kind: PromptKind,
     pub text: String,
@@ -232,18 +236,28 @@ pub struct AskpassEnv {
 /// as if it were required. On macOS/Linux the user's own `DISPLAY` (if any)
 /// is left alone: `force` doesn't need it, and a made-up value would leak into
 /// ProxyCommand helpers.
+///
+/// `path` is the `PATH` the process would get without this (see [`by_name`]).
 pub fn ssh_env(
     ap: &AskpassEnv,
     token: &str,
     target: &str,
     session: &str,
-) -> Vec<(&'static str, std::ffi::OsString)> {
-    let mut v: Vec<(&'static str, std::ffi::OsString)> = vec![
-        ("SSH_ASKPASS", ap.exe.clone().into_os_string()),
-        ("SSH_ASKPASS_REQUIRE", "force".into()),
-    ];
+    path: Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
+    let mut v: Vec<(&'static str, OsString)> = vec![("SSH_ASKPASS_REQUIRE", "force".into())];
     if cfg!(windows) {
         v.push(("DISPLAY", "ratatosk:0".into()));
+    }
+    match by_name(&ap.exe, path).filter(|_| cfg!(windows)) {
+        Some((name, path)) => v.extend([
+            ("SSH_ASKPASS", name),
+            ("PATH", path),
+            // git runs ssh in the repository, and Windows looks there before
+            // PATH: a file of our name in it must not be started
+            ("NoDefaultCurrentDirectoryInExePath", "1".into()),
+        ]),
+        None => v.push(("SSH_ASKPASS", ap.exe.clone().into_os_string())),
     }
     v.extend([
         (ENV_PORT, ap.port.to_string().into()),
@@ -252,6 +266,20 @@ pub fn ssh_env(
         (ENV_SESSION, session.into()),
     ]);
     v
+}
+
+/// OpenSSH for Windows cannot start an askpass program whose path has letters
+/// outside ASCII (a Korean user name; short names keep such letters). It finds
+/// one by its bare name on `PATH`: that name, and `path` with its folder first.
+/// None for a path that works as it is.
+fn by_name(exe: &Path, path: Option<OsString>) -> Option<(OsString, OsString)> {
+    if exe.to_str().is_some_and(str::is_ascii) {
+        return None;
+    }
+    let name = exe.file_name()?.to_os_string();
+    let path = path.unwrap_or_default();
+    let dirs = std::iter::once(exe.parent()?.to_path_buf()).chain(std::env::split_paths(&path));
+    Some((name, std::env::join_paths(dirs).ok()?))
 }
 
 fn new_token() -> String {
@@ -432,6 +460,7 @@ impl Askpass {
         log::info!("askpass: {kind:?} prompt for {}", req.target);
         (self.notify)(AskpassEvent::Prompt(PromptEvent {
             prompt_id: prompt_id.clone(),
+            session_id: req.session.clone(),
             session_target: req.target.clone(),
             kind,
             text,
@@ -508,7 +537,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// Path of this executable for `SSH_ASKPASS`. OpenSSH for Windows 9.5 handles
 /// a path with spaces (tested); the 8.3 short path, when the volume has one,
 /// is used anyway as cheap insurance for other builds. Without 8.3 names the
-/// long path is used as is.
+/// long path is used as is. Letters outside ASCII are [`ssh_env`]'s business.
 ///
 /// macOS/Linux: ssh `exec`s the path directly (no shell), so spaces are fine.
 /// Inside an AppImage this is the binary in the mounted image, which exists
@@ -529,7 +558,6 @@ pub fn askpass_exe_path() -> io::Result<PathBuf> {
 
 #[cfg(windows)]
 fn short_path(p: &std::path::Path) -> Option<PathBuf> {
-    use std::ffi::OsString;
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
     let wide: Vec<u16> = p.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -598,9 +626,39 @@ mod tests {
     }
 
     #[test]
+    fn askpass_with_a_non_ascii_path_is_found_by_name() {
+        let old = std::env::join_paths(["first", "second"]).unwrap();
+        for plain in ["app/ratatosk.exe", "my app/ratatosk.exe"] {
+            assert!(by_name(Path::new(plain), Some(old.clone())).is_none());
+        }
+        let exe = Path::new("사용자 이름").join("ratatosk.exe");
+        let (name, path) = by_name(&exe, Some(old)).unwrap();
+        assert_eq!(name, "ratatosk.exe");
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs, ["사용자 이름", "first", "second"].map(PathBuf::from));
+
+        let ap = AskpassEnv {
+            exe: exe.clone(),
+            port: 1,
+            token: "t".into(),
+        };
+        let env = ssh_env(&ap, "t", "dev@h", "s1", None);
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+        if cfg!(windows) {
+            assert_eq!(get("SSH_ASKPASS").unwrap(), "ratatosk.exe");
+            assert!(get("PATH").is_some());
+            assert!(get("NoDefaultCurrentDirectoryInExePath").is_some());
+        } else {
+            assert_eq!(get("SSH_ASKPASS").unwrap(), exe.as_os_str());
+            assert!(get("PATH").is_none());
+        }
+    }
+
+    #[test]
     fn prompt_event_json_shape() {
         let ev = PromptEvent {
             prompt_id: "p".into(),
+            session_id: "s1".into(),
             session_target: "dev@h".into(),
             kind: PromptKind::HostKey,
             text: "t".into(),
@@ -609,7 +667,7 @@ mod tests {
         let v = serde_json::to_value(&ev).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"promptId": "p", "sessionTarget": "dev@h", "kind": "hostKey", "text": "t", "secret": false})
+            serde_json::json!({"promptId": "p", "sessionId": "s1", "sessionTarget": "dev@h", "kind": "hostKey", "text": "t", "secret": false})
         );
     }
 
@@ -671,6 +729,7 @@ mod tests {
         let ev = next_prompt(&rx);
         assert_eq!(ev.kind, PromptKind::Password);
         assert_eq!(ev.session_target, "dev@h");
+        assert_eq!(ev.session_id, "s1");
         assert!(ap.answer(&ev.prompt_id, Some("hunter2".into())));
         assert_eq!(h.join().unwrap().unwrap(), Some("hunter2".into()));
         assert!(

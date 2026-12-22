@@ -820,6 +820,21 @@ async fn accounts_file_holds_no_token() {
     let det = core.detect(&remotes("forge-alias:me/dots.git"));
     assert_eq!(det[0].account_id.as_deref(), Some(a.id.as_str()));
 
+    // Renewing the token without naming hosts keeps them; naming some replaces them.
+    let renewed = connect(&core, ForgeKind::Gitea, &mock.base).await;
+    assert_eq!(renewed.hosts, vec!["forge-alias".to_string()]);
+    let named = core
+        .add_account(NewAccount {
+            kind: ForgeKind::Gitea,
+            base_url: mock.base.clone(),
+            token: TOKEN.into(),
+            hosts: vec!["other".into()],
+        })
+        .await
+        .unwrap();
+    assert_eq!(named.hosts, vec!["other".to_string()]);
+    core.set_hosts(&a.id, &["forge-alias".into()]).unwrap();
+
     // A fresh core reads the same list back.
     let reread = ForgeCore::new(Some(path.clone()), secrets.clone());
     assert_eq!(reread.accounts()[0].hosts, vec!["forge-alias".to_string()]);

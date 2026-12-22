@@ -12,8 +12,9 @@
 //! fetch the file contents a diff needs (the clone leaves them out).
 
 use super::*;
+use crate::session::{configure_child, job, spawn_child};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -239,44 +240,65 @@ fn git(env: &[(String, String)]) -> Command {
 struct Ran {
     ok: bool,
     cancelled: bool,
+    stdout: String,
     stderr: String,
 }
 
-/// Runs a command to its end, or kills it once `cancel` is set. Keeps the last 32 KB of stderr.
-fn run(mut cmd: Command, cancel: &AtomicBool) -> std::io::Result<Ran> {
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn()?;
-    let mut pipe = child.stderr.take();
-    let reader = std::thread::spawn(move || {
+/// Reads a pipe to its end on a thread and keeps the last 32 KB.
+fn read_tail(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
         const KEEP: usize = 32 * 1024;
         let mut tail: Vec<u8> = Vec::new();
         let mut chunk = [0u8; 4096];
-        if let Some(p) = pipe.as_mut() {
-            loop {
-                match p.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        tail.extend_from_slice(&chunk[..n]);
-                        if tail.len() > KEEP {
-                            let cut = tail.len() - KEEP;
-                            tail.drain(..cut);
-                        }
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    tail.extend_from_slice(&chunk[..n]);
+                    if tail.len() > KEEP {
+                        let cut = tail.len() - KEEP;
+                        tail.drain(..cut);
                     }
                 }
             }
         }
         String::from_utf8_lossy(&tail).into_owned()
-    });
+    })
+}
+
+/// Runs a command to its end, or kills it and everything it started once `cancel` is set
+/// (`git` is often a small program that starts the real one, which starts more).
+fn run(mut cmd: Command, cancel: &AtomicBool) -> std::io::Result<Ran> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_child(&mut cmd);
+    let job = job::Job::new();
+    let mut child = spawn_child(cmd)?;
+    if !job.as_ref().is_some_and(|j| j.adopt(&child)) {
+        log::warn!("could not put git into a job object; cancelling may leave parts of it running");
+    }
+    let stdout = read_tail(child.stdout.take().expect("piped stdout"));
+    let stderr = read_tail(child.stderr.take().expect("piped stderr"));
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
+            if let Some(j) = &job {
+                j.terminate();
+            }
             let _ = child.kill();
             let _ = child.wait();
-            // The reader ends once git's helpers let go of the pipe; nobody waits for it.
+            // The pipes close when the last process is gone; do not wait forever for one that
+            // could not be killed.
+            for _ in 0..100 {
+                if stdout.is_finished() && stderr.is_finished() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
             return Ok(Ran {
                 ok: false,
                 cancelled: true,
+                stdout: String::new(),
                 stderr: String::new(),
             });
         }
@@ -285,11 +307,11 @@ fn run(mut cmd: Command, cancel: &AtomicBool) -> std::io::Result<Ran> {
             None => std::thread::sleep(Duration::from_millis(60)),
         }
     };
-    let stderr = reader.join().unwrap_or_default();
     Ok(Ran {
         ok: status.success(),
         cancelled: false,
-        stderr,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
     })
 }
 
@@ -315,6 +337,9 @@ fn is_bare_repo(p: &Path) -> bool {
 
 /// Clones into the cache, or fetches when it is already there. Blocking.
 pub fn sync(job: &SyncJob, cancel: &AtomicBool) -> Result<(), ForgeError> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(ForgeError::new(ErrCode::Cancelled, ""));
+    }
     if crate::local::git_version().is_none() {
         return Err(ForgeError::bad_input(&crate::local::msg_git_missing()));
     }
@@ -323,7 +348,11 @@ pub fn sync(job: &SyncJob, cancel: &AtomicBool) -> Result<(), ForgeError> {
         let mut c = git(&job.env);
         c.args(fetch_args(dest));
         let r = run(c, cancel).map_err(|e| io_error(&e))?;
-        return finish(r, &job.token);
+        if r.cancelled {
+            remove_locks(dest);
+        }
+        finish(r, &job.token)?;
+        return follow_default_branch(job, cancel);
     }
     // Not there, or a clone that never finished: start clean in a sibling folder and move it in.
     let parent = dest.parent().ok_or_else(|| {
@@ -337,10 +366,10 @@ pub fn sync(job: &SyncJob, cancel: &AtomicBool) -> Result<(), ForgeError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let part = parent.join(format!("{name}.part"));
-    if part.exists() {
-        std::fs::remove_dir_all(&part).map_err(|e| io_error(&e))?;
-    }
+    // A folder of its own for each try: nothing left of an earlier one can write into it.
+    let prefix = format!("{name}.part");
+    remove_old_parts(parent, &prefix);
+    let part = parent.join(format!("{prefix}-{}", uuid::Uuid::new_v4().simple()));
     if dest.exists() {
         std::fs::remove_dir_all(dest).map_err(|e| io_error(&e))?;
     }
@@ -349,10 +378,78 @@ pub fn sync(job: &SyncJob, cancel: &AtomicBool) -> Result<(), ForgeError> {
     let r = run(c, cancel).map_err(|e| io_error(&e))?;
     let outcome = finish(r, &job.token);
     if outcome.is_err() {
-        let _ = std::fs::remove_dir_all(&part);
+        let _ = remove_dir(&part);
         return outcome;
     }
     std::fs::rename(&part, dest).map_err(|e| io_error(&e))
+}
+
+/// Removes clones that never finished and could not be removed then. Best effort; a recent one
+/// may belong to another running copy of the app.
+fn remove_old_parts(parent: &Path, prefix: &str) {
+    const OLD: Duration = Duration::from_secs(24 * 60 * 60);
+    for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > OLD));
+        if old && e.file_name().to_string_lossy().starts_with(prefix) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// Removes the lock files a killed fetch left in the cache; every later fetch would stop at them.
+fn remove_locks(dest: &Path) {
+    let mut dirs = vec![dest.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = e.path();
+            if path.extension().is_some_and(|x| x == "lock") {
+                let _ = std::fs::remove_file(&path);
+            } else if e.file_type().is_ok_and(|t| t.is_dir())
+                && (dir != dest || e.file_name() == "refs")
+            {
+                dirs.push(path);
+            }
+        }
+    }
+}
+
+/// Points HEAD at the server's default branch when the branch it names is gone (the default
+/// branch was renamed): a fetch updates branches but never HEAD.
+fn follow_default_branch(job: &SyncJob, cancel: &AtomicBool) -> Result<(), ForgeError> {
+    let in_cache = |args: &[&str]| {
+        let mut c = git(&job.env);
+        c.arg("-C").arg(&job.dest).args(args);
+        run(c, cancel).map_err(|e| io_error(&e))
+    };
+    if in_cache(&["rev-parse", "--verify", "-q", "HEAD"])?.ok {
+        return Ok(());
+    }
+    let r = in_cache(&[
+        "-c",
+        "credential.helper=",
+        "ls-remote",
+        "--symref",
+        "origin",
+        "HEAD",
+    ])?;
+    let default = default_branch(&r.stdout).map(str::to_string);
+    finish(r, &job.token)?;
+    match default {
+        Some(branch) => finish(in_cache(&["symbolic-ref", "HEAD", &branch])?, &job.token),
+        // an empty repository has no default branch yet
+        None => Ok(()),
+    }
+}
+
+/// `refs/heads/<name>` from `git ls-remote --symref <remote> HEAD`.
+fn default_branch(ls_remote: &str) -> Option<&str> {
+    ls_remote.lines().find_map(|l| {
+        let (target, name) = l.strip_prefix("ref: ")?.split_once('\t')?;
+        (name == "HEAD" && target.starts_with("refs/heads/")).then_some(target)
+    })
 }
 
 fn finish(r: Ran, token: &str) -> Result<(), ForgeError> {
@@ -373,6 +470,8 @@ fn finish(r: Ran, token: &str) -> Result<(), ForgeError> {
 pub struct ViewJobs {
     running: Mutex<HashMap<String, Vec<Arc<AtomicBool>>>>,
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Disconnected accounts (ids are never used again): a sync that starts late stops at once.
+    gone: Mutex<HashSet<String>>,
 }
 
 pub fn job_key(account_id: &str, full_name: &str) -> String {
@@ -388,8 +487,10 @@ impl ViewJobs {
     }
 
     pub fn begin(&self, key: &str) -> Arc<AtomicBool> {
-        let flag = Arc::new(AtomicBool::new(false));
-        lock(&self.running)
+        let mut running = lock(&self.running);
+        let account = key.split('\n').next().unwrap_or_default();
+        let flag = Arc::new(AtomicBool::new(lock(&self.gone).contains(account)));
+        running
             .entry(key.to_string())
             .or_default()
             .push(flag.clone());
@@ -418,6 +519,43 @@ impl ViewJobs {
             }
             None => false,
         }
+    }
+
+    /// Disconnecting an account stops its syncs and deletes its copies under `root`. Blocking.
+    pub fn forget_account(&self, root: &Path, account_id: &str) {
+        let Some(dir) = safe_account_dir(account_id).map(|d| root.join(d)) else {
+            return;
+        };
+        let mine = job_key(account_id, "");
+        {
+            let running = lock(&self.running);
+            lock(&self.gone).insert(account_id.to_string());
+            for (_, flags) in running.iter().filter(|(k, _)| k.starts_with(&mine)) {
+                flags.iter().for_each(|f| f.store(true, Ordering::SeqCst));
+            }
+        }
+        for _ in 0..250 {
+            if !lock(&self.running).keys().any(|k| k.starts_with(&mine)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Err(e) = remove_dir(&dir) {
+            log::warn!("could not delete the copies of a disconnected account: {e}");
+        }
+    }
+}
+
+/// Deletes a folder, if it is there. Windows may hold files of a killed process for a moment.
+fn remove_dir(dir: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !dir.exists() => return Ok(()),
+            Err(_) if tries < 10 => tries += 1,
+            r => return r,
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -589,6 +727,50 @@ mod tests {
         assert!(!jobs.cancel(&k));
     }
 
+    #[test]
+    fn disconnecting_an_account_deletes_its_copies_only() {
+        let base = std::env::temp_dir().join(format!("ratatosk-view-{}", uuid::Uuid::new_v4()));
+        let mine = cache_path(&base, "acct-1", "o/r").unwrap();
+        let other = cache_path(&base, "acct-10", "o/r").unwrap();
+        for d in [&mine, &other] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+        let mut readonly = std::fs::metadata(mine.join("HEAD")).unwrap().permissions();
+        readonly.set_readonly(true); // like git's packs
+        std::fs::set_permissions(mine.join("HEAD"), readonly).unwrap();
+
+        let jobs = Arc::new(ViewJobs::default());
+        let (k, k10) = (job_key("acct-1", "o/r"), job_key("acct-10", "o/r"));
+        let (flag, flag10) = (jobs.begin(&k), jobs.begin(&k10));
+        let ended = Arc::new(AtomicBool::new(false));
+        let sync = {
+            let (jobs, ended) = (jobs.clone(), ended.clone());
+            std::thread::spawn(move || {
+                while !flag.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                ended.store(true, Ordering::SeqCst);
+                jobs.end(&k, &flag);
+            })
+        };
+        jobs.forget_account(&base, "acct-1");
+        assert!(ended.load(Ordering::SeqCst), "waited for the running sync");
+        sync.join().unwrap();
+        assert!(!base.join("acct-1").exists());
+        assert!(other.join("HEAD").exists());
+        assert!(!flag10.load(Ordering::SeqCst));
+        // a sync that was still on its way stops before it does anything
+        assert!(jobs.begin(&job_key("acct-1", "o/x")).load(Ordering::SeqCst));
+
+        jobs.forget_account(&base, "../acct-10");
+        jobs.forget_account(&base, "");
+        jobs.forget_account(&base, "never-viewed");
+        assert!(other.join("HEAD").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     fn git_ok(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .current_dir(dir)
@@ -649,6 +831,105 @@ mod tests {
         assert!(git_ok(&dest, &["tag", "--list", "v1"]).contains("v1"));
         assert!(git_ok(&dest, &["branch", "--list", "gone"]).is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn head_follows_a_renamed_default_branch() {
+        if crate::local::git_version().is_none() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("ratatosk-view-{}", uuid::Uuid::new_v4()));
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git_ok(&src, &["init", "-q", "-b", "master"]);
+        git_ok(&src, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let job = SyncJob {
+            url: src.to_string_lossy().into_owned(),
+            dest: base.join("cache").join("x.git"),
+            env: Vec::new(),
+            token: String::new(),
+        };
+        let cancel = AtomicBool::new(false);
+        sync(&job, &cancel).unwrap();
+        git_ok(&src, &["branch", "-m", "master", "trunk"]);
+        sync(&job, &cancel).unwrap();
+        assert_eq!(
+            git_ok(&job.dest, &["symbolic-ref", "HEAD"]),
+            "refs/heads/trunk"
+        );
+        assert_eq!(
+            git_ok(&job.dest, &["rev-parse", "HEAD"]),
+            git_ok(&src, &["rev-parse", "HEAD"])
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn default_branch_from_ls_remote() {
+        assert_eq!(
+            default_branch("ref: refs/heads/trunk\tHEAD\nabc\tHEAD\n"),
+            Some("refs/heads/trunk")
+        );
+        assert_eq!(default_branch("abc\tHEAD\n"), None);
+        assert_eq!(default_branch(""), None);
+    }
+
+    #[test]
+    fn locks_of_a_killed_fetch_are_removed() {
+        let base = std::env::temp_dir().join(format!("ratatosk-view-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join("refs/heads/a")).unwrap();
+        std::fs::create_dir_all(base.join("objects/pack")).unwrap();
+        for f in [
+            "packed-refs.lock",
+            "refs/heads/a/b.lock",
+            "refs/heads/a/b",
+            "objects/pack/x.lock",
+        ] {
+            std::fs::write(base.join(f), "").unwrap();
+        }
+        remove_locks(&base);
+        assert!(!base.join("packed-refs.lock").exists());
+        assert!(!base.join("refs/heads/a/b.lock").exists());
+        assert!(base.join("refs/heads/a/b").exists());
+        assert!(base.join("objects/pack/x.lock").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Cancelling ends the processes git started too, not only the first one.
+    #[test]
+    fn cancel_kills_the_whole_tree() {
+        if crate::local::git_version().is_none() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("ratatosk-view-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut c = git(&[]);
+        // git -> sh -> sh: the innermost writes a line every 100 ms
+        c.current_dir(&base).args([
+            "-c",
+            "alias.slow=!sh -c 'while :; do echo x >>out.txt; sleep 0.1; done'",
+            "slow",
+        ]);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let out = base.join("out.txt");
+        let started = out.clone();
+        let t = std::thread::spawn(move || {
+            for _ in 0..200 {
+                if started.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            stop.store(true, Ordering::SeqCst);
+        });
+        assert!(run(c, &cancel).unwrap().cancelled);
+        t.join().unwrap();
+        let size = || std::fs::metadata(&out).unwrap().len();
+        let after = size();
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(size(), after, "still running");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
