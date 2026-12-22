@@ -250,6 +250,17 @@ test.describe("merge, rebase", () => {
     await expect(topMsg(page)).toHaveText(before!);
     await expect(currentBranch(page)).toHaveText("feature/graph-canvas");
   });
+
+  test("remote branch rebase", async ({ page }) => {
+    await openPlain(page);
+    const before = await topMsg(page).textContent();
+    await ctx(page, remoteRow(page, "main"), "현재 브랜치를 이 위로 Rebase");
+    await expect(dialog(page)).toContainText("feature/graph-canvas의 커밋을 origin/main 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.");
+    await confirmBtn(page, "Rebase").click();
+    await expect(tb(page, "Rebase 되돌리기: origin/main")).toBeVisible();
+    await expect(topMsg(page)).toHaveText(before!);
+    await expect(currentBranch(page)).toHaveText("feature/graph-canvas");
+  });
 });
 
 test.describe("sync: fetch, pull, push", () => {

@@ -969,10 +969,17 @@ export function RepoView({
     const hidden = filter.hidden.includes(b.name);
     const soloed = filter.solo.includes(b.name);
     const isCur = !remote && b.isHead;
+    const rebaseItem: MenuItem = {
+      label: t("현재 브랜치를 이 위로 Rebase"),
+      icon: <GitMerge size={13} />,
+      disabled: bare || offline || isCur || !headBranch,
+      onSelect: () => askConfirm(t("Rebase"), t("{cur}의 커밋을 {name} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { cur: headBranch ?? "", name: b.name }), "Rebase", { type: "rebase", onto: b.name }, t("Rebase하지 못했습니다"), false, "Rebase"),
+    };
     const items: MenuItem[] = remote
       ? [
           { label: t("{name:으로} 받아서 전환", { name: short }), icon: <ArrowRightLeft size={13} />, disabled: bare || offline, onSelect: () => askCheckout(b.name, true) },
           { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
+          rebaseItem,
           {
             label: t("원격에서 지우기…"),
             icon: <Trash2 size={13} />,
@@ -997,12 +1004,7 @@ export function RepoView({
       : [
           { label: t("전환"), icon: <ArrowRightLeft size={13} />, disabled: bare || offline || isCur, onSelect: () => askCheckout(b.name, false) },
           { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || isCur || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
-          {
-            label: t("현재 브랜치를 이 위로 Rebase"),
-            icon: <GitMerge size={13} />,
-            disabled: bare || offline || isCur || !headBranch,
-            onSelect: () => askConfirm(t("Rebase"), t("{cur}의 커밋을 {name} 위로 다시 쌓습니다. 커밋 SHA가 바뀝니다.", { cur: headBranch ?? "", name: b.name }), "Rebase", { type: "rebase", onto: b.name }, t("Rebase하지 못했습니다"), false, "Rebase"),
-          },
+          rebaseItem,
           {
             label: t("여기서부터 커밋 정리(interactive rebase)…"),
             icon: <ListOrdered size={13} />,
