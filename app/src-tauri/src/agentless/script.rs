@@ -116,11 +116,16 @@ const HELPERS: &[&str] = &[
     r#"S_snap() { S_pt S_refs; S_pt g symbolic-ref -q HEAD; S_pt g rev-parse -q --verify HEAD; S_pt g log -g -z "--format=%H %gs" refs/stash --; S_pt g config -z --get-regexp "^remote\..*\.url$"; }"#,
     r#"S_dtree() { if S_p=$(g rev-parse -q --verify "$1^1" 2>/dev/null); then g diff-tree -r -M -z --raw --numstat --no-commit-id --no-ext-diff "$S_p" "$1"; else g diff-tree -r -M -z --raw --numstat --no-commit-id --no-ext-diff --root "$1"; fi; }"#,
     r#"S_cap() { S_mx=$1; shift; "$@" | head -c "$S_mx"; }"#,
+    // a background fetch fails instead of asking (server: git::never_ask)
+    r#"S_quiet() { export GIT_ASKPASS= GCM_INTERACTIVE=never SSH_ASKPASS=false SSH_ASKPASS_REQUIRE=force; S_s=${GIT_SSH_COMMAND:-$(g config core.sshCommand)}; case ${S_s%% *} in "") [ -n "$GIT_SSH" ] || export GIT_SSH_COMMAND="ssh -o BatchMode=yes";; ssh|*/ssh) export GIT_SSH_COMMAND="$S_s -o BatchMode=yes";; esac; }"#,
     r#"S_wcc() { wc -c <"$1"; }"#,
 ];
 
 /// One function per opcode. `$1` is the repository root for repo ops; every
 /// other argument is data.
+///
+/// `discard`: a file only marked with `git add -N` is a new file; checking it
+/// out would leave it empty, so it is untracked and then cleaned like one.
 const OP_FUNCS: &[&str] = &[
     r#"S_o_ping() { :; }"#,
     r#"S_o_home() { set +f; for S_d in src code projects work repos git dev workspace; do [ -d "$HOME/$S_d" ] && printf "d%s\0" "$HOME/$S_d"; done; for S_d in "$HOME"/*; do [ -d "$S_d" ] && S_isrepo "$S_d" && printf "r%s\0" "$S_d"; done; printf "h%s\0" "$HOME"; }"#,
@@ -143,11 +148,11 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_add() { S_cd "$1"; shift; g add -A -- "$@"; }"#,
     r#"S_o_addn() { S_cd "$1"; shift; g add -N -- "$@"; }"#,
     r#"S_o_addp() { S_cd "$1"; shift; g add -- "$@"; }"#,
-    r#"S_o_unstage() { S_cd "$1"; shift; if g rev-parse -q --verify HEAD >/dev/null; then g reset -q HEAD -- "$@"; S_r=$?; [ "$S_r" -le 1 ] && return 0; return "$S_r"; else g rm --cached -r -q --ignore-unmatch -- "$@"; fi; }"#,
+    r#"S_o_unstage() { S_cd "$1"; shift; if g rev-parse -q --verify HEAD >/dev/null; then g reset -q HEAD -- "$@"; S_r=$?; [ "$S_r" -le 1 ] && return 0; return "$S_r"; else g rm --cached -r -f -q --ignore-unmatch -- "$@"; fi; }"#,
     r#"S_o_rmc() { S_cd "$1"; shift; g rm --cached -q -- "$@"; }"#,
     r#"S_o_rm() { S_cd "$1"; shift; g rm -q -- "$@"; }"#,
     r#"S_o_apply() { S_cd "$1"; S_c=$2; S_v=$3; S_n=$4; set -- apply --whitespace=nowarn; [ "$S_c" = 1 ] && set -- "$@" --cached; [ "$S_v" = 1 ] && set -- "$@" -R; [ "$S_n" = 1 ] && set -- "$@" --recount; g "$@" -; }"#,
-    r#"S_o_discard() { S_cd "$1"; shift; for S_f; do if [ -n "$(g ls-files -- "$S_f")" ]; then g checkout -q -- "$S_f" || return 1; fi; done; g clean -f -d -q -- "$@"; }"#,
+    r#"S_o_discard() { S_cd "$1"; shift; S_a=$(g diff --name-only --no-ext-diff --diff-filter=A); for S_f; do if [ -n "$S_a" ] && [ ! -d "${S_f#":(literal)"}" ] && [ -n "$(g diff --name-only --no-ext-diff --diff-filter=A -- "$S_f")" ]; then g rm --cached -q -- "$S_f" || return 1; elif [ -n "$(g ls-files -- "$S_f")" ]; then g checkout -q -- "$S_f" || return 1; fi; done; g clean -f -d -q -- "$@"; }"#,
     r#"S_o_cleanf() { S_cd "$1"; shift; g clean -f -q -- "$@"; }"#,
     r#"S_o_commit() { S_cd "$1"; S_am=$2; S_so=$3; S_nv=$4; S_ne=$5; S_sg=$6; set -- commit; [ "$S_am" = 1 ] && set -- "$@" --amend; [ "$S_so" = 1 ] && set -- "$@" --signoff; [ "$S_nv" = 1 ] && set -- "$@" --no-verify; [ "$S_sg" = y ] && set -- "$@" -S; [ "$S_sg" = n ] && set -- "$@" --no-gpg-sign; if [ "$S_ne" = 1 ]; then S_bg "$@" --no-edit; else S_bg "$@" -F -; fi; }"#,
     r#"S_o_co() { S_cd "$1"; g checkout -q "$2" --; }"#,
@@ -160,11 +165,11 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_pick() { S_cd "$1"; S_s=$2; S_v=$3; S_c=$(g rev-list --parents -n1 "$S_s" -- | wc -w); if [ "$S_v" = 1 ]; then set -- revert --no-edit; else set -- cherry-pick; fi; [ "${S_c##* }" -gt 2 ] && set -- "$@" -m 1; S_bg "$@" "$S_s"; }"#,
     r#"S_o_reset() { S_cd "$1"; case $3 in s) S_m=--soft;; m) S_m=--mixed;; h) S_m=--hard;; *) return 2;; esac; g reset -q $S_m "$2" --; S_r=$?; [ "$S_r" = 1 ] && [ "$3" = m ] && return 0; return "$S_r"; }"#,
     r#"S_o_rebase() { S_cd "$1"; S_bg -c core.editor=true rebase "$2"; }"#,
-    r#"S_o_oper() { S_cd "$1"; case $2:$3 in merge:abort) S_bg merge --abort;; merge:continue) S_bg -c core.editor=true commit --no-edit;; rebase:abort|rebase:continue|rebase:skip|cherry-pick:abort|cherry-pick:continue|cherry-pick:skip|revert:abort|revert:continue|revert:skip|am:abort|am:continue|am:skip) S_bg -c core.editor=true "$2" "--$3";; bisect:abort) S_bg bisect reset;; *) return 2;; esac; }"#,
+    r#"S_o_oper() { S_cd "$1"; case $2:$3 in merge:abort) S_bg merge --abort;; merge:continue) S_bg -c core.editor=true commit --no-edit --cleanup=strip;; rebase:abort|rebase:continue|rebase:skip|cherry-pick:abort|cherry-pick:continue|cherry-pick:skip|revert:abort|revert:continue|revert:skip|am:abort|am:continue|am:skip) S_bg -c core.editor=true "$2" "--$3";; bisect:abort) S_bg bisect reset;; *) return 2;; esac; }"#,
     r#"S_o_lsu() { S_cd "$1"; g ls-files -u -z -- "$2"; }"#,
     r#"S_o_take() { S_cd "$1"; case $2 in ours) S_s=--ours;; theirs) S_s=--theirs;; *) return 2;; esac; g checkout $S_s -- "$3" && g add -- "$3"; }"#,
     r#"S_o_tag() { S_cd "$1"; g tag "$2" "$3"; }"#,
-    r#"S_o_taga() { S_cd "$1"; g tag -a -F - "$2" "$3"; }"#,
+    r#"S_o_taga() { S_cd "$1"; g tag -a --cleanup=whitespace -F - "$2" "$3"; }"#,
     r#"S_o_tagd() { S_cd "$1"; g tag -d "$2"; }"#,
     r#"S_o_remote() { S_cd "$1"; case $2 in add) g remote add "$3" "$4";; remove) g remote remove "$3";; rename) g remote rename "$3" "$4";; set-url) g remote set-url "$3" "$4";; *) return 2;; esac; }"#,
     r#"S_o_stash() { S_cd "$1"; S_u=; [ "$2" = 1 ] && S_u=--include-untracked; S_m=$3; S_hp=$4; shift 4; if [ -n "$S_m" ]; then g stash push $S_u -m "$S_m" ${S_hp:+--} "$@"; else g stash push $S_u ${S_hp:+--} "$@"; fi; }"#,
@@ -179,7 +184,7 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_wtblob() { S_cd "$1"; S_root=$(pwd -P); S_f=$2; [ -L "$S_f" ] && exit 5; [ -f "$S_f" ] || exit 4; S_d=$(cd -- "$(dirname -- "$S_f")" && pwd -P) || exit 4; case $S_d/ in "$S_root"/*) ;; *) exit 5;; esac; S_pt S_wcc "$S_f"; S_pt S_cap "$3" cat -- "$S_f"; }"#,
     r#"S_o_tmpl() { S_cd "$1"; S_t=$(g config --get commit.template) || return 0; case $S_t in "~") S_t=$HOME;; "~/"*) S_t=$HOME/${S_t#"~/"};; /*) ;; *) S_t=./$S_t;; esac; [ -f "$S_t" ] || return 0; head -c 65536 "$S_t"; }"#,
     r#"S_o_ignore() { S_cd "$1"; if [ -f .gitignore ] && grep -qxF -e "$2" .gitignore; then printf "already\n"; return 0; fi; if [ -s .gitignore ] && [ -n "$(tail -c 1 .gitignore)" ]; then printf "\n" >>.gitignore; fi; printf "%s\n" "$2" >>.gitignore; }"#,
-    r#"S_o_fetch() { S_cd "$1"; S_p=$2; S_rm=$3; shift 3; if [ -z "$S_rm" ]; then set -- --all; elif [ "$#" -gt 0 ]; then set -- -- "$S_rm" "$@"; else set -- "$S_rm"; fi; [ "$S_p" = 1 ] && set -- --prune "$@"; S_bg fetch --progress "$@"; }"#,
+    r#"S_o_fetch() { S_cd "$1"; S_p=$2; S_q=$3; S_rm=$4; shift 4; [ "$S_q" = 1 ] && S_quiet; if [ -z "$S_rm" ]; then set -- --all; elif [ "$#" -gt 0 ]; then set -- -- "$S_rm" "$@"; else set -- "$S_rm"; fi; [ "$S_p" = 1 ] && set -- --prune "$@"; S_bg fetch --progress "$@"; }"#,
     r#"S_o_pull() { S_cd "$1"; case $2 in d) S_m=;; f) S_m=--ff-only;; m) S_m=--no-rebase;; r) S_m=--rebase;; *) return 2;; esac; S_bg pull --progress --no-edit $S_m; }"#,
     r#"S_o_push() { S_cd "$1"; S_f=$2; S_fi=$3; S_t=$4; S_u=$5; S_rm=$6; S_rs=$7; set -- push --progress; [ "$S_f" = 1 ] && set -- "$@" --force-with-lease; [ "$S_fi" = 1 ] && set -- "$@" --force-if-includes; [ "$S_t" = 1 ] && set -- "$@" --follow-tags; [ "$S_u" = 1 ] && set -- "$@" -u; [ -n "$S_rm" ] && set -- "$@" "$S_rm"; [ -n "$S_rs" ] && set -- "$@" "$S_rs"; S_bg "$@"; }"#,
     r#"S_o_pushref() { S_cd "$1"; S_bg push --progress "$2" "$3"; }"#,
@@ -240,8 +245,9 @@ pub fn loop_definitions() -> String {
 const LOAD: &str = r#"IFS= read -r S_n || exit 0; expr "x$S_n" : "x[0-9][0-9]*$" >/dev/null || exit 95; eval "$(head -c "$S_n")""#;
 
 /// Remote command for agentless mode: announce, then load and run the loop.
+/// The empty line first is for a login script, see `bootstrap_command`.
 pub fn loop_command() -> String {
-    format!("sh -c 'echo RATATOSK_AGENTLESS chosen; {LOAD}'")
+    format!("sh -c 'echo; echo RATATOSK_AGENTLESS chosen; {LOAD}'")
 }
 
 /// What the client writes after `RATATOSK_AGENTLESS`: the loop, as one line.
@@ -401,16 +407,44 @@ mod tests {
     }
 
     #[test]
+    fn a_background_fetch_never_asks() {
+        let quiet = HELPERS.iter().find(|f| f.starts_with("S_quiet()")).unwrap();
+        for (config, own, want) in [
+            ("", "", "ssh -o BatchMode=yes"),
+            ("ssh -i k", "", "ssh -i k -o BatchMode=yes"),
+            ("x", "/usr/bin/ssh -v", "/usr/bin/ssh -v -o BatchMode=yes"),
+            ("my-wrapper", "", ""),
+        ] {
+            let script = format!(
+                "g() {{ echo \"$C\"; }}; {quiet}; S_quiet; echo \"$GIT_SSH_COMMAND|${{GIT_ASKPASS-unset}}|$SSH_ASKPASS\""
+            );
+            let Ok(out) = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("C", config)
+                .env("GIT_SSH_COMMAND", own)
+                .env_remove("GIT_SSH")
+                .output()
+            else {
+                return;
+            };
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                format!("{want}||false")
+            );
+        }
+    }
+
+    #[test]
     fn fetch_passes_refspecs_as_separate_words() {
-        let Some(all) = fetch_argv(&["/r", "1", ""]) else {
+        let Some(all) = fetch_argv(&["/r", "1", "0", ""]) else {
             return;
         };
         assert_eq!(all, ["fetch", "--progress", "--prune", "--all"]);
-        let one = fetch_argv(&["/r", "0", "origin"]).unwrap();
+        let one = fetch_argv(&["/r", "0", "0", "origin"]).unwrap();
         assert_eq!(one, ["fetch", "--progress", "origin"]);
         let spec = "+refs/pull/7/head:refs/remotes/origin/pr/7";
         let hostile = "refs/heads/$(touch x) `y` *:refs/heads/z";
-        let with = fetch_argv(&["/r", "1", "origin", spec, hostile]).unwrap();
+        let with = fetch_argv(&["/r", "1", "0", "origin", spec, hostile]).unwrap();
         assert_eq!(
             with,
             [

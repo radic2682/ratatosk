@@ -494,6 +494,18 @@ fn quote_path(prefix: &str, path: &str) -> String {
     s
 }
 
+/// Header of an ordinary change to `path`.
+fn plain_header(path: &str) -> Vec<u8> {
+    let a = quote_path("a/", path);
+    let b = quote_path("b/", path);
+    format!("diff --git {a} {b}\n--- {a}\n+++ {b}\n").into_bytes()
+}
+
+fn is_new_or_deleted(p: &Parsed) -> bool {
+    header_lines(&p.header)
+        .any(|l| l.starts_with(b"new file mode") || l.starts_with(b"deleted file mode"))
+}
+
 /// Header for a single-hunk patch. Mode lines are dropped (staging a hunk
 /// must not also stage a chmod); for a rename the header names only the new
 /// path, so reversing one hunk undoes that hunk instead of the whole rename.
@@ -501,12 +513,9 @@ fn patch_header(p: &Parsed, path: &str) -> Vec<u8> {
     let renamed = header_lines(&p.header)
         .any(|l| l.starts_with(b"rename from ") || l.starts_with(b"copy from "));
     if renamed {
-        let a = quote_path("a/", path);
-        let b = quote_path("b/", path);
-        return format!("diff --git {a} {b}\n--- {a}\n+++ {b}\n").into_bytes();
+        return plain_header(path);
     }
-    let new_or_deleted = header_lines(&p.header)
-        .any(|l| l.starts_with(b"new file mode") || l.starts_with(b"deleted file mode"));
+    let new_or_deleted = is_new_or_deleted(p);
     header_lines(&p.header)
         .filter(|l| new_or_deleted || !(l.starts_with(b"old mode ") || l.starts_with(b"new mode ")))
         .flatten()
@@ -536,6 +545,69 @@ pub enum Keep {
     Reverse,
 }
 
+/// One line of a hunk, without its sign and newline.
+struct HunkLine<'a> {
+    sign: u8,
+    text: &'a [u8],
+    /// Ends in a newline (false only for the last line of a file).
+    eol: bool,
+    picked: bool,
+}
+
+/// The lines of a run of changes, in patch order, reduced to the selected ones.
+/// `rows` are the lines the patched file has now: unselected ones stay as
+/// context. A selected line of the `other` side goes where the nearest
+/// selected row at or above it is (else the first one), so a replaced line
+/// keeps its place among the rows that stay. With no row selected the run
+/// keeps the order it is shown in.
+fn order_run<'a, 'b>(
+    rows: &[&'b HunkLine<'a>],
+    other: &[&'b HunkLine<'a>],
+    keep: Keep,
+    out: &mut Vec<(u8, &'b HunkLine<'a>)>,
+) {
+    // A last line that only gained or lost its newline is on both sides:
+    // what is above and below it stays there.
+    let same = rows.iter().enumerate().find_map(|(i, r)| {
+        let twin = |o: &&HunkLine| o.text == r.text && o.eol != r.eol;
+        Some((i, other.iter().position(twin)?))
+    });
+    if let Some((i, j)) = same.filter(|_| rows.len() + other.len() > 2) {
+        order_run(&rows[..i], &other[..j], keep, out);
+        order_run(&rows[i..=i], &other[j..=j], keep, out);
+        return order_run(&rows[i + 1..], &other[j + 1..], keep, out);
+    }
+    let anchors: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].picked).collect();
+    let place = |j: usize| {
+        let above = anchors.iter().rev().find(|&&i| i <= j);
+        above.or(anchors.first()).copied()
+    };
+    let moved: Vec<(Option<usize>, &'b HunkLine<'a>)> = (0..other.len())
+        .filter(|&j| other[j].picked)
+        .map(|j| (place(j), other[j]))
+        .collect();
+    let at = |row: Option<usize>| {
+        let here = moved.iter().filter(move |(r, _)| *r == row);
+        here.map(|&(_, l)| (l.sign, l))
+    };
+    if keep == Keep::Reverse {
+        out.extend(at(None));
+    }
+    for (i, &row) in rows.iter().enumerate() {
+        let sign = if row.picked { row.sign } else { b' ' };
+        if keep == Keep::Forward {
+            out.push((sign, row));
+            out.extend(at(Some(i)));
+        } else {
+            out.extend(at(Some(i)));
+            out.push((sign, row));
+        }
+    }
+    if keep == Keep::Forward {
+        out.extend(at(None));
+    }
+}
+
 /// One hunk reduced to the selected lines (indexes into `Hunk.lines`).
 pub fn lines_patch(
     p: &Parsed,
@@ -551,71 +623,81 @@ pub fn lines_patch(
         .ok_or_else(|| not_found(format!("no complete hunk {hunk} in {path}")))?;
     let h = &p.hunks[hunk];
     let selected: HashSet<usize> = selected.iter().map(|&i| i as usize).collect();
-    let mut body: Vec<u8> = Vec::new();
-    let (mut old_n, mut new_n) = (0u32, 0u32);
-    let mut any_change = false;
-    // whether the previous source line made it into the patch
-    let mut prev_kept = false;
+    let mut lines: Vec<HunkLine> = Vec::new();
     for (i, line) in raw.split_inclusive(|&b| b == b'\n').skip(1).enumerate() {
-        let picked = selected.contains(&i);
-        match line.first() {
-            Some(b'+') => {
-                if picked {
-                    body.extend_from_slice(line);
-                    new_n += 1;
-                    any_change = true;
-                    prev_kept = true;
-                } else if keep == Keep::Reverse {
-                    body.push(b' ');
-                    body.extend_from_slice(&line[1..]);
-                    old_n += 1;
-                    new_n += 1;
-                    prev_kept = true;
-                } else {
-                    prev_kept = false;
-                }
-            }
-            Some(b'-') => {
-                if picked {
-                    body.extend_from_slice(line);
-                    old_n += 1;
-                    any_change = true;
-                    prev_kept = true;
-                } else if keep == Keep::Forward {
-                    body.push(b' ');
-                    body.extend_from_slice(&line[1..]);
-                    old_n += 1;
-                    new_n += 1;
-                    prev_kept = true;
-                } else {
-                    prev_kept = false;
-                }
-            }
+        let line = line.strip_suffix(b"\n").unwrap_or(line);
+        let sign = match line.first() {
             Some(b'\\') => {
                 // "\ No newline" belongs to the line before it
-                if prev_kept {
-                    body.extend_from_slice(line);
+                if let Some(l) = lines.last_mut() {
+                    l.eol = false;
                 }
+                continue;
             }
-            _ => {
-                body.extend_from_slice(line);
-                old_n += 1;
-                new_n += 1;
-                prev_kept = true;
-            }
-        }
+            Some(&s @ (b'+' | b'-')) => s,
+            _ => b' ',
+        };
+        lines.push(HunkLine {
+            sign,
+            text: line.get(1..).unwrap_or_default(),
+            eol: true,
+            picked: sign != b' ' && selected.contains(&i),
+        });
     }
-    if !any_change {
+    if !lines.iter().any(|l| l.picked) {
         return Err(bad("no changed lines selected"));
     }
-    if !body.ends_with(b"\n") {
-        body.push(b'\n');
+    // `before` signs the lines the patched file has now, `after` its result
+    let (before, after) = match keep {
+        Keep::Forward => (b'-', b'+'),
+        Keep::Reverse => (b'+', b'-'),
+    };
+    let mut picked: Vec<(u8, &HunkLine)> = Vec::new();
+    for run in lines.chunk_by(|a, b| (a.sign == b' ') == (b.sign == b' ')) {
+        if run[0].sign == b' ' {
+            picked.extend(run.iter().map(|l| (b' ', l)));
+        } else {
+            let (rows, other): (Vec<_>, Vec<_>) = run.iter().partition(|l| l.sign == before);
+            order_run(&rows, &other, keep, &mut picked);
+        }
     }
-    let mut patch = patch_header(p, path);
+    let last = picked.iter().rposition(|&(s, _)| s != before);
+    let mut body: Vec<u8> = Vec::new();
+    let (mut old_n, mut new_n) = (0u32, 0u32);
+    let mut push = |sign: u8, text: &[u8], eol: bool| {
+        old_n += (sign != b'+') as u32;
+        new_n += (sign != b'-') as u32;
+        body.push(sign);
+        body.extend_from_slice(text);
+        body.push(b'\n');
+        if !eol {
+            body.extend_from_slice(b"\\ No newline at end of file\n");
+        }
+    };
+    for (i, &(sign, l)) in picked.iter().enumerate() {
+        // a line that is no longer the last one needs a newline
+        let eol = l.eol || last != Some(i);
+        if sign == b' ' && eol != l.eol {
+            push(b'-', l.text, if before == b'-' { l.eol } else { eol });
+            push(b'+', l.text, if before == b'+' { l.eol } else { eol });
+        } else {
+            push(sign, l.text, if sign == after { eol } else { l.eol });
+        }
+    }
+    // a new or deleted file with lines left on both sides is an ordinary change
+    let mut patch = if old_n > 0 && new_n > 0 && is_new_or_deleted(p) {
+        plain_header(path)
+    } else {
+        patch_header(p, path)
+    };
+    let start = |at: u32, n: u32| if n > 0 { at.max(1) } else { at };
     patch.extend_from_slice(
         format!(
             "@@ -{},{} +{},{} @@\n",
-            h.old_start, old_n, h.new_start, new_n
+            start(h.old_start, old_n),
+            old_n,
+            start(h.new_start, new_n),
+            new_n
         )
         .as_bytes(),
     );
@@ -875,4 +957,20 @@ pub fn check_url(url: &str) -> Result<(), RpcError> {
         return Err(bad(format!("invalid URL: {url:?}")));
     }
     Ok(())
+}
+
+/// The patch creates its file; applied in reverse to the work tree it deletes
+/// it. Such a file is only in the index because of `git add -N`.
+pub fn creates_file(patch: &[u8]) -> bool {
+    patch
+        .split(|&b| b == b'\n')
+        .take_while(|l| !l.starts_with(b"@@"))
+        .any(|l| l == b"--- /dev/null")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    include!("../../../../crates/server/src/lines_patch_test.rs");
 }

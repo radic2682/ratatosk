@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use ratatosk_protocol::{
-    check_fetch_refspec, ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo, Request,
-    Response, RpcError, RpcResult, ServerMsg,
+    check_fetch_refspec, ChangeKind, ErrorCode, Event, FileChange, LfsBlob, PullMode, RepoInfo,
+    Request, Response, RpcError, RpcResult, ServerMsg,
 };
 
 use crate::diff::{self, check_rel_path, check_rev};
@@ -579,6 +579,7 @@ impl Server {
         } else {
             Some(r.writing.lock().unwrap())
         };
+        undo::drop_stale_pending(&r.undo, &root, &r.loc.git_dir, &req);
         let prep = undo::prepare(&root, &req);
         let result = self.run_mutation(id, &r, &root, req);
         undo::finish(&r.undo, &root, &r.loc.git_dir, prep, &result);
@@ -610,40 +611,29 @@ impl Server {
         match req {
             R::Stage { paths } => {
                 check_paths(&paths)?;
-                git::run_ok(
-                    git::cmd(root)
-                        .args(["add", "-A", "--"])
-                        .args(git::lits(&paths)),
-                    "add",
+                git::run_paths(
+                    || git::cmd(root),
+                    &["add", "-A"],
+                    &paths,
+                    Some(git::PATHS_ON_STDIN),
+                    Output::ok,
                 )?;
                 Ok(None)
             }
             R::Unstage { mut paths } => {
                 check_paths(&paths)?;
                 if diff::has_head(root) {
-                    // A staged rename is one row in the UI; unstaging it must
-                    // also unstage the deletion of the old path.
-                    let renames = diff::renames(root, &["--cached"])?;
-                    let sources: Vec<String> = paths
-                        .iter()
-                        .filter_map(|p| renames.get(p).cloned())
-                        .collect();
-                    paths.extend(sources);
-                    let out = git::run(
-                        git::cmd(root)
-                            .args(["reset", "-q", "HEAD", "--"])
-                            .args(git::lits(&paths)),
-                    )?;
-                    // exit 1 only means "there are still unstaged changes"
-                    if !out.ok() && out.status.code() != Some(1) {
-                        return Err(git::git_failed("reset", &out));
-                    }
+                    add_rename_sources(root, &mut paths)?;
+                    unstage(root, &paths)?;
                 } else {
-                    git::run_ok(
-                        git::cmd(root)
-                            .args(["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"])
-                            .args(git::lits(&paths)),
-                        "rm",
+                    // -f: a file edited after staging matches neither the
+                    // index nor HEAD; --cached keeps the work tree as it is
+                    git::run_paths(
+                        || git::cmd(root),
+                        &["rm", "--cached", "-r", "-f", "-q", "--ignore-unmatch"],
+                        &paths,
+                        Some(git::STASH_PATHS_ON_STDIN),
+                        Output::ok,
                     )?;
                 }
                 Ok(None)
@@ -678,27 +668,38 @@ impl Server {
             }
             R::Discard { paths } => {
                 check_paths(&paths)?;
-                let mut tracked = Vec::new();
-                for p in &paths {
-                    if diff::is_tracked(root, p)? {
-                        tracked.push(p.clone());
-                    }
+                // `git add -N` files are new files, and checking them out would
+                // leave them empty: untrack them, so clean removes them
+                let picked = |f: &str| {
+                    paths.iter().any(|p| {
+                        let rest = f.strip_prefix(p.trim_end_matches('/'));
+                        rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
+                    })
+                };
+                let mut new = diff::intent_to_add(root)?;
+                new.retain(|f| picked(f));
+                if !new.is_empty() {
+                    unindex(root, &new.into_iter().collect::<Vec<_>>())?;
                 }
+                let tracked = diff::tracked(root, &paths)?;
                 if !tracked.is_empty() {
-                    git::run_ok(
-                        git::cmd(root)
-                            .args(["checkout", "-q", "--"])
-                            .args(git::lits(&tracked)),
-                        "checkout",
+                    git::run_paths(
+                        || git::cmd(root),
+                        &["checkout", "-q"],
+                        &tracked,
+                        Some(git::PATHS_ON_STDIN),
+                        Output::ok,
                     )?;
                 }
                 // removes only untracked files, so it is safe on tracked paths too
-                git::run_ok(
-                    git::cmd(root)
-                        .args(["clean", "-f", "-d", "-q", "--"])
-                        .args(git::lits(&paths)),
-                    "clean",
-                )?;
+                git::run_paths(
+                    || git::cmd(root),
+                    &["clean", "-f", "-d", "-q"],
+                    &paths,
+                    None,
+                    Output::ok,
+                )
+                .map_err(|e| git::partly_done(e, !tracked.is_empty()))?;
                 Ok(None)
             }
             R::Ignore { pattern } => ops::ignore(root, &pattern),
@@ -863,11 +864,15 @@ impl Server {
                 remote,
                 prune,
                 refspecs,
+                background,
             } => {
                 for s in &refspecs {
                     check_fetch_refspec(s).map_err(bad)?;
                 }
                 let mut c = git::cmd(root);
+                if background {
+                    git::never_ask(root, &mut c);
+                }
                 c.args(["fetch", "--progress"]);
                 if prune {
                     c.arg("--prune");
@@ -965,11 +970,19 @@ impl Server {
                 if let Some(m) = message.as_deref().filter(|m| !m.trim().is_empty()) {
                     c.args(["-m", m]);
                 }
-                if let Some(p) = paths.as_ref().filter(|p| !p.is_empty()) {
-                    check_paths(p)?;
-                    c.arg("--").args(git::lits(p));
-                }
-                let out = git::run_ok(&mut c, "stash")?;
+                let out = match paths.filter(|p| !p.is_empty()) {
+                    Some(p) if git::too_long_for_git(&p) => {
+                        check_paths(&p)?;
+                        if !all_changes(root, git_dir, &p, include_untracked)? {
+                            return Err(bad(
+                                "too many files to stash at once on Windows; stash fewer files, or all changes",
+                            ));
+                        }
+                        git::run_ok(&mut c, "stash")?
+                    }
+                    Some(p) => stash_paths(root, &mut c, p)?,
+                    None => git::run_ok(&mut c, "stash")?,
+                };
                 Ok(summary(&out))
             }
             R::StashClear => {
@@ -1039,6 +1052,95 @@ impl Server {
             other => unreachable!("handled before run_mutation: {other:?}"),
         }
     }
+}
+
+/// A staged rename is one row in the UI, under its new path; this adds the old
+/// paths, so an operation takes the staged deletion along.
+fn add_rename_sources(root: &Path, paths: &mut Vec<String>) -> Result<(), RpcError> {
+    let renames = diff::renames(root, &["--cached"])?;
+    let sources: Vec<String> = paths
+        .iter()
+        .filter_map(|p| renames.get(p).cloned())
+        .collect();
+    paths.extend(sources);
+    Ok(())
+}
+
+fn unstage(root: &Path, paths: &[String]) -> Result<(), RpcError> {
+    git::run_paths(
+        || git::cmd(root),
+        &["reset", "-q", "HEAD"],
+        paths,
+        Some(git::PATHS_ON_STDIN),
+        // exit 1 only means "there are still unstaged changes"
+        |o| o.ok() || o.status.code() == Some(1),
+    )?;
+    Ok(())
+}
+
+/// Takes files out of the index and leaves them in the work tree.
+fn unindex(root: &Path, paths: &[String]) -> Result<(), RpcError> {
+    git::run_paths(
+        || git::cmd(root),
+        &["rm", "--cached", "-q"],
+        paths,
+        Some(git::STASH_PATHS_ON_STDIN),
+        Output::ok,
+    )?;
+    Ok(())
+}
+
+/// Stashing `paths` is the same as stashing everything.
+fn all_changes(
+    root: &Path,
+    git_dir: &Path,
+    paths: &[String],
+    untracked: bool,
+) -> Result<bool, RpcError> {
+    let picked: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+    let st = status::status(root, git_dir)?;
+    Ok(st.staged.iter().chain(&st.unstaged).all(|f| {
+        let picked = picked.contains(f.path.as_str());
+        match f.kind {
+            ChangeKind::Untracked => picked == untracked,
+            _ => picked,
+        }
+    }))
+}
+
+/// `git stash push` (in `c`) for some paths only.
+fn stash_paths(
+    root: &Path,
+    c: &mut std::process::Command,
+    mut paths: Vec<String>,
+) -> Result<Output, RpcError> {
+    check_paths(&paths)?;
+    add_rename_sources(root, &mut paths)?;
+    // git finds the paths to stash in the index, where a staged deletion is
+    // missing: unstage it, and the stash takes it from the work tree
+    let gone = diff::staged_deletions(root)?;
+    let gone: Vec<String> = paths
+        .iter()
+        .filter(|p| gone.contains(*p))
+        .cloned()
+        .collect();
+    if !gone.is_empty() {
+        unstage(root, &gone)?;
+    }
+    let out = if git::version() >= git::STASH_PATHS_ON_STDIN {
+        let input = git::paths_on_stdin(c, &paths);
+        git::run_with_input(c, Some(&input))
+    } else {
+        // one stash cannot be made in batches; too many paths fail to start
+        git::run(c.arg("--").args(git::lits(&paths)))
+    };
+    let out = out.and_then(|o| o.into_result("stash"));
+    if out.is_err() && !gone.is_empty() {
+        if let Err(e) = unindex(root, &gone) {
+            log!("staging the deletions again failed: {}", e.message);
+        }
+    }
+    out
 }
 
 fn stash_op(

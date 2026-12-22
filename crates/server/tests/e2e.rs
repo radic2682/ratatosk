@@ -1263,6 +1263,7 @@ fn fetch_pull_push_with_progress() {
         remote: None,
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     let main = c
         .refs()
@@ -1275,6 +1276,7 @@ fn fetch_pull_push_with_progress() {
         remote: Some("origin".into()),
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     c.done(Request::Pull {
         mode: PullMode::Default,
@@ -1324,6 +1326,7 @@ fn fetch_pull_push_with_progress() {
         remote: None,
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     let forced = c.call(Request::Push {
         force: true,
@@ -1364,6 +1367,7 @@ fn fetch_pull_push_with_progress() {
         remote: None,
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     c.done(Request::Checkout {
         branch: "origin/remote-only".into(),
@@ -1394,6 +1398,7 @@ fn cancel_stops_a_hanging_fetch() {
         remote: Some("slow".into()),
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     std::thread::sleep(Duration::from_millis(500));
     let t = Instant::now();
@@ -1423,6 +1428,7 @@ fn requests_run_concurrently() {
         remote: Some("slow".into()),
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     std::thread::sleep(Duration::from_millis(300));
     let t = Instant::now();
@@ -1488,7 +1494,7 @@ fn watcher_reports_outside_changes() {
 fn watcher_falls_back_to_polling() {
     let env = Env::new();
     let r = sample_repo(&env);
-    let mut c = env.serve(&[("RATATOSK_MAX_WATCHES", "2")]);
+    let mut c = env.serve(&[("RATATOSK_MAX_WATCHES", "0")]);
     let info = c.open(&r);
     assert_eq!(info.watch_mode, "poll");
     c.event("WatchDegraded", |e| {
@@ -1562,3 +1568,4 @@ fn commit_detail_caps_file_list() {
 include!("e2e_parts/more.rs");
 include!("e2e_parts/history.rs");
 include!("e2e_parts/features.rs");
+include!("e2e_parts/safety.rs");

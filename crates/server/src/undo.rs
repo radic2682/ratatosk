@@ -15,6 +15,7 @@
 //!
 //! A merge, cherry-pick, revert or rebase that stops on conflicts is kept as
 //! "pending" and becomes an entry when `Operation` (or a commit) finishes it.
+//! When it was finished or aborted elsewhere instead, it is dropped.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::diff::check_rev;
 use crate::git;
 use crate::status;
+use crate::worktree;
 
 /// Entries kept per stack.
 const MAX_ENTRIES: usize = 50;
@@ -306,6 +308,16 @@ impl Step {
                         )));
                     }
                 }
+                // deleting or moving a branch under another worktree breaks that one
+                let branch = name.strip_prefix("refs/heads/").filter(|_| now.is_some());
+                if let Some(b) = branch {
+                    let elsewhere = worktree::list(root, Some(root))?
+                        .into_iter()
+                        .find(|w| !w.is_current && w.branch.as_deref() == Some(b));
+                    if let Some(w) = elsewhere {
+                        return Err(conflict(format!("{b} is checked out in {}", w.path)));
+                    }
+                }
                 Ok(())
             }
             Step::Rename { from, to, sha } => {
@@ -480,6 +492,18 @@ struct Pending {
     head: Head,
 }
 
+/// What a gitflow finish that stopped halfway already did; finishing the same
+/// branch again continues from it, so one undo entry covers all of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowProgress {
+    pub branch: String,
+    pub steps: Vec<Step>,
+    /// Branches whose merge stopped on conflicts, with their commit before it.
+    #[serde(default)]
+    pub stopped: Vec<(String, String)>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Data {
@@ -489,6 +513,8 @@ struct Data {
     redo: Vec<Entry>,
     #[serde(default)]
     pending: Option<Pending>,
+    #[serde(default)]
+    flow: Option<FlowProgress>,
 }
 
 pub struct Journal {
@@ -690,6 +716,67 @@ pub fn record(
     journal.lock().unwrap().push(kind, label, detail, steps);
 }
 
+/// Takes what an earlier, interrupted finish of `branch` did, without the
+/// refs that are back where they were.
+pub fn take_flow(
+    journal: &Mutex<Journal>,
+    root: &Path,
+    branch: &str,
+) -> Result<FlowProgress, RpcError> {
+    let mut progress = {
+        let mut j = journal.lock().unwrap();
+        match j.data.flow.take_if(|f| f.branch == branch) {
+            Some(f) => f,
+            None => return Ok(FlowProgress::default()),
+        }
+    };
+    let mut kept = Vec::new();
+    for step in progress.steps {
+        let back = match &step {
+            Step::Ref { name, from, .. } => rev(root, name)? == *from,
+            _ => false,
+        };
+        if !back {
+            kept.push(step);
+        }
+    }
+    progress.steps = kept;
+    Ok(progress)
+}
+
+pub fn keep_flow(journal: &Mutex<Journal>, progress: FlowProgress) {
+    let mut j = journal.lock().unwrap();
+    j.data.flow = Some(progress);
+    j.save();
+}
+
+/// Journals a finished gitflow finish. The commits that concluded its merges
+/// are part of it, so their own entries on top of the stack go.
+pub fn record_flow_finish(
+    journal: &Mutex<Journal>,
+    label: String,
+    detail: Option<String>,
+    steps: Vec<Step>,
+) {
+    let mut j = journal.lock().unwrap();
+    let covered = |e: &Entry| match e.steps.as_slice() {
+        [Step::Move {
+            branch: Some(b),
+            from,
+            to,
+            ..
+        }] => steps.iter().any(|s| {
+            matches!(s, Step::Ref { name, from: f, to: t, .. }
+                if name.strip_prefix("refs/heads/") == Some(b) && f == from && t == to)
+        }),
+        _ => false,
+    };
+    while j.data.undo.last().is_some_and(covered) {
+        j.data.undo.pop();
+    }
+    j.push(UndoKind::FlowFinish, label, detail, steps);
+}
+
 /// What a journaled request looked like before it ran.
 pub struct Prep {
     kind: Option<UndoKind>,
@@ -885,6 +972,41 @@ pub fn prepare(root: &Path, req: &Request) -> Option<Prep> {
     })
 }
 
+/// Whether the operation in progress is the one `p` was kept for. It is not
+/// when that one was finished or aborted elsewhere (a terminal).
+fn still_pending(p: &Pending, root: &Path, git_dir: &Path) -> bool {
+    let op = status::operation(git_dir);
+    let same_kind = match p.kind {
+        UndoKind::Merge => op.as_deref() == Some("merge"),
+        UndoKind::CherryPick => op.as_deref() == Some("cherry-pick"),
+        UndoKind::Revert => op.as_deref() == Some("revert"),
+        _ => {
+            // HEAD moves along during a rebase; git keeps where it started
+            return op.as_deref() == Some("rebase")
+                && ["rebase-merge", "rebase-apply"].iter().any(|d| {
+                    std::fs::read_to_string(git_dir.join(d).join("orig-head"))
+                        .is_ok_and(|s| p.head.sha.as_deref() == Some(s.trim()))
+                });
+        }
+    };
+    same_kind && head(root).is_ok_and(|h| h == p.head)
+}
+
+/// Forgets a pending operation that is over, before a request that would
+/// journal its own work from where that operation started.
+pub fn drop_stale_pending(journal: &Mutex<Journal>, root: &Path, git_dir: &Path, req: &Request) {
+    if !matches!(req, Request::Commit { .. } | Request::Operation { .. }) {
+        return;
+    }
+    let mut j = journal.lock().unwrap();
+    if let Some(p) = &j.data.pending {
+        if !still_pending(p, root, git_dir) {
+            j.data.pending = None;
+            j.save();
+        }
+    }
+}
+
 fn is_merge_like(k: UndoKind) -> bool {
     matches!(
         k,
@@ -934,7 +1056,7 @@ pub fn finish(
     prep: Option<Prep>,
     result: &Result<Option<String>, RpcError>,
 ) {
-    let Some(prep) = prep else { return };
+    let Some(mut prep) = prep else { return };
     let mut j = journal.lock().unwrap();
     if let Extra::Operation(action) = prep.extra {
         settle_pending(
@@ -945,7 +1067,7 @@ pub fn finish(
         );
         return;
     }
-    let Some(kind) = prep.kind else { return };
+    let Some(mut kind) = prep.kind else { return };
     if let Err(e) = result {
         if is_merge_like(kind)
             && e.code == ErrorCode::Conflict
@@ -986,6 +1108,16 @@ pub fn finish(
     };
     let mut detail = prep.detail;
     let steps: Option<Vec<Step>> = match prep.extra {
+        // This commit concluded a merge that is not pending here (a pull's, a
+        // terminal's). Taking back only the commit would forget the merge and
+        // the next commit would lose its other parent, so undo the merge.
+        Extra::None
+            if kind == UndoKind::Commit && rev(root, "HEAD^2").is_ok_and(|p| p.is_some()) =>
+        {
+            (kind, prep.label) = (UndoKind::Merge, "Merge".into());
+            detail = summary();
+            moved(MoveMode::Keep)
+        }
         Extra::None if matches!(kind, UndoKind::Commit | UndoKind::Amend) => {
             detail = summary();
             moved(MoveMode::Soft)

@@ -273,6 +273,7 @@ fn main() {
                         remote: None,
                         prune: false,
                         refspecs: vec![],
+                        background: false,
                     })
                     .await,
                 );
@@ -285,6 +286,7 @@ fn main() {
                             remote: None,
                             prune: false,
                             refspecs: vec![],
+                            background: false,
                         },
                         Some("fetch-1".into()),
                     )

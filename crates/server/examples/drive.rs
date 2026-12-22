@@ -147,6 +147,7 @@ fn parse_step(step: &str, last_log: &[GraphRow]) -> Option<Request> {
             remote: None,
             prune: false,
             refspecs: vec![],
+            background: false,
         },
         "log" | "clog" => {
             let (o, l) = rest.split_once(':').unwrap_or((rest, "200"));

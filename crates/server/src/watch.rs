@@ -5,6 +5,10 @@
 //! burning inotify watches on them. When watches cannot be added (inotify
 //! limit, or any backend failure) the watcher falls back to polling the few
 //! files under `.git` that matter.
+//!
+//! On Windows a watched directory keeps its parents from being renamed, so
+//! there one recursive watch covers the whole tree and events from the
+//! directories the walk would skip are dropped as they arrive.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +35,14 @@ const POLL_EVERY: Duration = Duration::from_secs(1);
 const WATCH_DELAY: Duration = Duration::from_millis(30);
 /// New directories that get watches at once, at most, during a burst.
 const WATCH_CHUNK: usize = 512;
+/// One recursive watch instead of one per directory.
+const RECURSIVE: bool = cfg!(windows);
+/// Windows collects events in a 16 KB buffer and drops them without a word
+/// when it is full; this many bytes within [`BURST`] mean that it may be.
+const BURST_BYTES: usize = 8 * 1024;
+const BURST: Duration = Duration::from_millis(100);
+/// How often such bursts report that anything may have changed.
+const CATCH_UP_EVERY: Duration = Duration::from_secs(5);
 /// Work-tree paths reported per batch.
 pub const SAMPLE: usize = 20;
 
@@ -181,21 +193,27 @@ struct Notify<'a> {
     max: Option<usize>,
 }
 
-impl AddWatch for Notify<'_> {
-    fn add(&mut self, dir: &Path) -> Result<(), AddError> {
+impl Notify<'_> {
+    fn watch(&mut self, dir: &Path, mode: notify::RecursiveMode) -> Result<(), AddError> {
         if self.max.is_some_and(|m| self.count >= m) {
             return Err(AddError::Fatal(format!(
                 "watch limit of {} directories reached",
                 self.count
             )));
         }
-        match self.w.watch(dir, notify::RecursiveMode::NonRecursive) {
+        match self.w.watch(dir, mode) {
             Ok(()) => {
                 self.count += 1;
                 Ok(())
             }
             Err(e) => Err(classify_notify_error(e)),
         }
+    }
+}
+
+impl AddWatch for Notify<'_> {
+    fn add(&mut self, dir: &Path) -> Result<(), AddError> {
+        self.watch(dir, notify::RecursiveMode::NonRecursive)
     }
 }
 
@@ -367,6 +385,84 @@ fn add_git_dirs(a: &mut dyn AddWatch, cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
+/// Adds every watch for the repository (again: watched directories are no-ops).
+fn add_all(a: &mut Notify, cfg: &Config, ignored: &HashSet<PathBuf>) -> Result<(), String> {
+    if !RECURSIVE {
+        add_git_dirs(a, cfg)?;
+        if !cfg.bare {
+            add_tree(a, &cfg.root, &worktree_skip(cfg, ignored))?;
+        }
+        return Ok(());
+    }
+    let root = (!cfg.bare).then_some(&cfg.root);
+    let mut tops: Vec<&PathBuf> = Vec::new();
+    for dir in root.into_iter().chain([&cfg.common_dir, &cfg.git_dir]) {
+        if !tops.iter().any(|t| dir.starts_with(t)) {
+            tops.push(dir);
+        }
+    }
+    for dir in tops {
+        match a.watch(dir, notify::RecursiveMode::Recursive) {
+            Ok(()) => {}
+            Err(AddError::Skip) => return Err(format!("cannot watch {}", dir.display())),
+            Err(AddError::Fatal(reason)) => return Err(reason),
+        }
+    }
+    Ok(())
+}
+
+/// Finds the events of a recursive watch that come from directories the
+/// walk would have skipped.
+#[derive(Default)]
+struct Skipped {
+    ignored: HashSet<PathBuf>,
+    /// Directories seen so far, and whether they are nested repositories.
+    nested: HashMap<PathBuf, bool>,
+}
+
+impl Skipped {
+    fn contains(&mut self, cfg: &Config, p: &Path) -> bool {
+        if p.starts_with(&cfg.git_dir) || p.starts_with(&cfg.common_dir) {
+            return false;
+        }
+        if p.file_name().is_some_and(|n| n == ".git") {
+            self.nested.clear();
+        }
+        let below = |d: &&Path| *d != cfg.root && d.starts_with(&cfg.root);
+        self.ignored.contains(p)
+            || p.ancestors().skip(1).take_while(below).any(|d| {
+                self.ignored.contains(d)
+                    || match self.nested.get(d) {
+                        Some(&nested) => nested,
+                        None => {
+                            let nested = has_git_entry(d);
+                            self.nested.insert(d.to_path_buf(), nested);
+                            nested
+                        }
+                    }
+            })
+    }
+}
+
+/// Notices when events come so fast that the system may have dropped some.
+#[derive(Default)]
+struct Burst {
+    since: Option<Instant>,
+    bytes: usize,
+}
+
+impl Burst {
+    /// Counts an event for `p`; true when the buffer may have overflowed.
+    fn add(&mut self, p: &Path, now: Instant) -> bool {
+        if self.since.is_none_or(|t| now.duration_since(t) > BURST) {
+            (self.since, self.bytes) = (Some(now), 0);
+        }
+        // FILE_NOTIFY_INFORMATION: 12 bytes and the name in UTF-16
+        self.bytes += 12 + p.as_os_str().len() * 2;
+        self.bytes >= BURST_BYTES
+    }
+}
+
 // ───────────────────────── start ─────────────────────────
 
 /// Starts watching; `on_change` runs on the watcher thread.
@@ -386,15 +482,12 @@ pub fn start(cfg: Config, on_change: impl Fn(Change) + Send + 'static) -> Watch 
                 count: 0,
                 max: cfg.max_watches,
             };
-            add_git_dirs(&mut a, &cfg)?;
             let ignored = if cfg.bare {
                 HashSet::new()
             } else {
                 ignored_dirs(&cfg.root)
             };
-            if !cfg.bare {
-                add_tree(&mut a, &cfg.root, &worktree_skip(&cfg, &ignored))?;
-            }
+            add_all(&mut a, &cfg, &ignored)?;
             log!("watching {} directories ({:?})", a.count, t0.elapsed());
             let count = a.count;
             Ok((w, count, ignored))
@@ -437,6 +530,17 @@ struct Pending {
 }
 
 impl Pending {
+    /// Events are missing: anything may have changed.
+    fn lost(&mut self, cfg: &Config) {
+        self.refs = true;
+        self.index = true;
+        self.worktree = !cfg.bare;
+        self.overflow = true;
+        self.paths.clear();
+        self.last = Some(Instant::now());
+        self.first = self.first.or(self.last);
+    }
+
     fn quiet(&self) -> Duration {
         if self.worktree {
             DEBOUNCE
@@ -461,6 +565,14 @@ fn event_loop(
     // new directories waiting for watches
     let mut watch_later: Vec<PathBuf> = Vec::new();
     let mut later_since: Option<Instant> = None;
+    let mut skipped = Skipped {
+        ignored: ignored.clone(),
+        ..Skipped::default()
+    };
+    let mut burst = Burst::default();
+    // events may be missing since; when anything was last reported as changed
+    let mut lossy = false;
+    let mut caught_up: Option<Instant> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
@@ -480,7 +592,14 @@ fn event_loop(
             );
         }
         match rx.recv_timeout(wait) {
-            Ok(Ok(ev)) => {
+            Ok(Ok(mut ev)) => {
+                if RECURSIVE && !ev.paths.is_empty() {
+                    let now = Instant::now();
+                    for path in &ev.paths {
+                        lossy |= burst.add(path, now);
+                    }
+                    ev.paths.retain(|path| !skipped.contains(&cfg, path));
+                }
                 let mut new_dirs = absorb(&cfg, &ev, &mut p);
                 if std::mem::take(&mut p.rescan) {
                     // walk everything again; already watched directories are no-ops
@@ -489,11 +608,10 @@ fn event_loop(
                         count,
                         max: cfg.max_watches,
                     };
-                    let mut res = add_git_dirs(&mut a, &cfg);
-                    if res.is_ok() && !cfg.bare {
-                        res =
-                            add_tree(&mut a, &cfg.root, &worktree_skip(&cfg, &ignored)).map(|_| ());
-                    }
+                    let res = match RECURSIVE {
+                        true => Ok(()),
+                        false => add_all(&mut a, &cfg, &ignored),
+                    };
                     count = a.count;
                     if let Err(reason) = res {
                         drop(w);
@@ -529,24 +647,34 @@ fn event_loop(
                 .into_iter()
                 .partition(|d| d.starts_with(&cfg.git_dir) || d.starts_with(&cfg.common_dir));
             let skip = ignored_among(&cfg.root, &in_tree);
-            let mut a = Notify {
-                w: &mut w,
-                count,
-                max: cfg.max_watches,
-            };
-            let mut res = Ok(());
-            for d in &in_git {
-                res = res.and_then(|_| add_tree(&mut a, d, &|_: &Path| false).map(|_| ()));
+            if RECURSIVE {
+                skipped.ignored.extend(skip);
+            } else {
+                let mut a = Notify {
+                    w: &mut w,
+                    count,
+                    max: cfg.max_watches,
+                };
+                let mut res = Ok(());
+                for d in &in_git {
+                    res = res.and_then(|_| add_tree(&mut a, d, &|_: &Path| false).map(|_| ()));
+                }
+                for d in in_tree.iter().filter(|d| !skip.contains(*d)) {
+                    res = res.and_then(|_| {
+                        add_tree(&mut a, d, &worktree_skip(&cfg, &ignored)).map(|_| ())
+                    });
+                }
+                count = a.count;
+                if let Err(reason) = res {
+                    drop(w);
+                    return poll_loop(cfg, stop, polling, on_change, Some(reason));
+                }
             }
-            for d in in_tree.iter().filter(|d| !skip.contains(*d)) {
-                res = res
-                    .and_then(|_| add_tree(&mut a, d, &worktree_skip(&cfg, &ignored)).map(|_| ()));
-            }
-            count = a.count;
-            if let Err(reason) = res {
-                drop(w);
-                return poll_loop(cfg, stop, polling, on_change, Some(reason));
-            }
+        }
+        if lossy && caught_up.is_none_or(|t| t.elapsed() >= CATCH_UP_EVERY) {
+            lossy = false;
+            caught_up = Some(Instant::now());
+            p.lost(&cfg);
         }
         if let (Some(first), Some(last)) = (p.first, p.last) {
             if last.elapsed() >= p.quiet() || first.elapsed() >= MAX_DELAY {
@@ -561,10 +689,7 @@ fn absorb(cfg: &Config, ev: &notify::Event, p: &mut Pending) -> Vec<PathBuf> {
     let now = Instant::now();
     let mut new_dirs = Vec::new();
     if ev.need_rescan() {
-        p.refs = true;
-        p.index = true;
-        p.worktree = !cfg.bare;
-        p.overflow = true;
+        p.lost(cfg);
         p.rescan = true;
     } else {
         match ev.kind {
@@ -1095,11 +1220,88 @@ mod tests {
         drop(w);
     }
 
+    /// A watch must not keep folders from being renamed or deleted, as an
+    /// open handle on their subfolders does on Windows.
+    #[test]
+    fn watched_folders_can_be_renamed() {
+        let dir = init_repo();
+        let cfg = real_cfg(&dir);
+        let root = cfg.root.clone();
+        std::fs::create_dir_all(root.join("src/deep/er")).unwrap();
+        std::fs::write(root.join("src/deep/er/f.txt"), "f\n").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let w = start(cfg, move |c| {
+            let _ = tx.send(c);
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::rename(root.join("src"), root.join("moved")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(root.join("moved/deep/er/f.txt"), "changed\n").unwrap();
+        expect(
+            &rx,
+            "file in the renamed folder",
+            |c| matches!(c, Change::Batch { paths, .. } if paths.contains(&"moved/deep/er/f.txt".to_string())),
+        );
+        std::fs::remove_dir_all(root.join("moved")).unwrap();
+        assert!(!root.join("moved").exists());
+        drop(w);
+    }
+
+    #[test]
+    fn ignored_and_nested_folders_stay_silent() {
+        let dir = init_repo();
+        let cfg = real_cfg(&dir);
+        let root = cfg.root.clone();
+        std::fs::create_dir_all(root.join("build/old")).unwrap();
+        std::fs::create_dir_all(root.join("nested/sub")).unwrap();
+        git(&root.join("nested"), &["init", "-q"]);
+        let (tx, rx) = mpsc::channel();
+        let w = start(cfg, move |c| {
+            let _ = tx.send(c);
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        while rx.try_recv().is_ok() {}
+        std::fs::write(root.join("build/old/x.txt"), "x\n").unwrap();
+        std::fs::write(root.join("nested/sub/y.txt"), "y\n").unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        let got: Vec<Change> = rx.try_iter().collect();
+        assert!(got.is_empty(), "{got:?}");
+        drop(w);
+    }
+
+    #[test]
+    fn skipped_paths_and_bursts() {
+        let dir = init_repo();
+        let cfg = real_cfg(&dir);
+        let root = cfg.root.clone();
+        std::fs::create_dir_all(root.join("lib/src")).unwrap();
+        let mut s = Skipped {
+            ignored: [root.join("target")].into(),
+            ..Skipped::default()
+        };
+        assert!(s.contains(&cfg, &root.join("target")));
+        assert!(s.contains(&cfg, &root.join("target/debug/a.o")));
+        assert!(!s.contains(&cfg, &root.join("targets/a.o")));
+        assert!(!s.contains(&cfg, &root.join(".git/refs/heads/x")));
+        assert!(!s.contains(&cfg, &root.join("lib/src/a.c")));
+        // lib becomes a repository of its own
+        std::fs::create_dir_all(root.join("lib/.git")).unwrap();
+        s.contains(&cfg, &root.join("lib/.git"));
+        assert!(s.contains(&cfg, &root.join("lib/src/a.c")));
+        assert!(!s.contains(&cfg, &root.join("lib")));
+
+        let mut b = Burst::default();
+        let (t, p) = (Instant::now(), Path::new("src/main.rs"));
+        assert!((0..50).all(|_| !b.add(p, t)));
+        assert!((0..500).any(|_| b.add(p, t)));
+        assert!(!b.add(p, t + BURST * 2), "a new burst starts at zero");
+    }
+
     #[test]
     fn falls_back_to_polling_when_out_of_watches() {
         let dir = init_repo();
         let mut cfg = real_cfg(&dir);
-        cfg.max_watches = Some(1);
+        cfg.max_watches = Some(0);
         let root = cfg.root.clone();
         let (tx, rx) = mpsc::channel();
         let w = start(cfg, move |c| {

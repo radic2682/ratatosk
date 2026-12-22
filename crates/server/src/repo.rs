@@ -810,7 +810,15 @@ pub fn commit_detail(root: &Path, repo_path: &Path, sha: &str) -> Result<CommitD
     let c = commit.decode().map_err(internal)?;
     let author = c.author().map_err(internal)?;
     let committer = c.committer().map_err(internal)?;
-    let parents: Vec<String> = c.parents().map(|p| p.to_string()).collect();
+    // the parents of a shallow clone's boundary are not there; to git (and in
+    // the graph) such a commit has none
+    let shallow = repo.shallow_commits().map_err(internal)?;
+    let boundary = shallow.is_some_and(|s| s.iter().any(|b| *b == id));
+    let parents: Vec<String> = c
+        .parents()
+        .filter(|_| !boundary)
+        .map(|p| p.to_string())
+        .collect();
     let signed = c.extra_headers().find("gpgsig").is_some()
         || c.extra_headers().find("gpgsig-sha256").is_some();
     let mut message = c.message.to_str_lossy().into_owned();

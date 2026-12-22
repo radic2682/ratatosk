@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -111,6 +111,138 @@ pub fn lit(path: &str) -> String {
 
 pub fn lits(paths: &[String]) -> Vec<String> {
     paths.iter().map(|p| lit(p)).collect()
+}
+
+/// The first git whose add, checkout and reset read pathspecs from stdin.
+pub const PATHS_ON_STDIN: (u32, u32) = (2, 25);
+/// The same for stash and rm.
+pub const STASH_PATHS_ON_STDIN: (u32, u32) = (2, 26);
+
+/// Bytes of paths given to one command: Windows caps a command line at 32 KB.
+const MAX_PATH_ARGS: usize = 24_000;
+
+/// `paths` in runs that fit on a command line.
+fn path_batches(paths: &[String]) -> Vec<&[String]> {
+    let mut out = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (i, p) in paths.iter().enumerate() {
+        // the literal prefix, quotes and a space
+        let len = p.len() + 13;
+        if size + len > MAX_PATH_ARGS && i > start {
+            out.push(&paths[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += len;
+    }
+    if start < paths.len() {
+        out.push(&paths[start..]);
+    }
+    out
+}
+
+/// `git stash` hands its paths on to other gits on their command lines, even
+/// when it got them on stdin. On Windows that fails when they are too long,
+/// after the stash was made and before the work tree was cleaned.
+pub fn too_long_for_git(paths: &[String]) -> bool {
+    cfg!(windows) && path_batches(paths).len() > 1
+}
+
+/// Makes a git that talks to a remote fail instead of asking for a password,
+/// a passphrase or a host key: nobody asked for a background fetch.
+pub fn never_ask(root: &Path, c: &mut Command) {
+    // an empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS for git
+    c.env("GIT_ASKPASS", "")
+        .env("GCM_INTERACTIVE", "never")
+        // for an ssh that BatchMode cannot be given to: a path that never
+        // exists. A bare name could be found in the repository on Windows.
+        .env("SSH_ASKPASS", no_program())
+        .env("SSH_ASKPASS_REQUIRE", "force");
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let own = var("GIT_SSH_COMMAND").or_else(|| {
+        let out = run(read_cmd(root).args(["config", "core.sshCommand"])).ok()?;
+        let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.ok() && !v.is_empty()).then_some(v)
+    });
+    let quoted = |p: String| format!("'{}'", p.replace('\'', r"'\''"));
+    let own = own.or_else(|| var("GIT_SSH").map(quoted));
+    if let Some(quiet) = quiet_ssh(own.as_deref().unwrap_or("ssh")) {
+        c.env("GIT_SSH_COMMAND", quiet);
+    }
+}
+
+fn no_program() -> PathBuf {
+    std::env::current_exe().unwrap_or_default().join("none")
+}
+
+/// `command` with the option that keeps it from asking; None for a program
+/// that is not known to have one.
+fn quiet_ssh(command: &str) -> Option<String> {
+    let command = command.trim();
+    let program = match command.chars().next()? {
+        q @ ('"' | '\'') => command[1..].split(q).next()?,
+        _ => command.split_whitespace().next()?,
+    };
+    let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+    match name.strip_suffix(".exe").unwrap_or(&name) {
+        "ssh" => Some(format!("{command} -o BatchMode=yes")),
+        "plink" | "tortoiseplink" => Some(format!("{command} -batch")),
+        _ => None,
+    }
+}
+
+/// Gives `c` its paths on stdin, for a git that supports that; run it with
+/// [`run_with_input`] and the returned text.
+pub fn paths_on_stdin(c: &mut Command, paths: &[String]) -> Vec<u8> {
+    c.args(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    lits(paths).join("\0").into_bytes()
+}
+
+/// Runs `git <args> -- <paths>` for any number of paths: once, with the paths
+/// on stdin, when git is at least `stdin_since`, else in batches that stop at
+/// the first failure. `c` makes the command. Returns every run's output.
+pub fn run_paths(
+    c: impl Fn() -> Command,
+    args: &[&str],
+    paths: &[String],
+    stdin_since: Option<(u32, u32)>,
+    ok: impl Fn(&Output) -> bool,
+) -> Result<Vec<Output>, RpcError> {
+    let what = args[0];
+    if stdin_since.is_some_and(|v| version() >= v) {
+        let mut c = c();
+        c.args(args);
+        let input = paths_on_stdin(&mut c, paths);
+        let out = run_with_input(&mut c, Some(&input))?;
+        return if ok(&out) {
+            Ok(vec![out])
+        } else {
+            Err(git_failed(what, &out))
+        };
+    }
+    let mut outs = Vec::new();
+    for batch in path_batches(paths) {
+        let mut c = c();
+        let out = run(c.args(args).arg("--").args(lits(batch)))
+            .and_then(|o| {
+                if ok(&o) {
+                    Ok(o)
+                } else {
+                    Err(git_failed(what, &o))
+                }
+            })
+            .map_err(|e| partly_done(e, !outs.is_empty()))?;
+        outs.push(out);
+    }
+    Ok(outs)
+}
+
+/// Says so when a request failed after changing some of its files.
+pub fn partly_done(mut e: RpcError, partly: bool) -> RpcError {
+    if partly {
+        let (first, rest) = e.message.split_once('\n').unwrap_or((&e.message, ""));
+        e.message = format!("{first}; some of the files were already changed\n{rest}");
+    }
+    e
 }
 
 /// Like [`cmd`], for read-only commands: they must not rewrite the index as a
@@ -740,6 +872,39 @@ mod tests {
         s.feed(b"a: 1%\ra: 2%\r", t0, &mut out);
         s.finish(&mut out);
         assert_eq!(out, vec!["a: 1%", "a: 2%"]);
+    }
+
+    #[test]
+    fn path_batches_fit_a_command_line_and_keep_every_path() {
+        assert!(path_batches(&[]).is_empty());
+        let paths: Vec<String> = (0..3000).map(|i| format!("dir/file {i}.txt")).collect();
+        let batches = path_batches(&paths);
+        assert!(batches.len() > 1);
+        assert!(batches.iter().all(|b| lits(b).join("\" \"").len() < 30_000));
+        assert_eq!(batches.concat(), paths);
+        let long = vec!["x".repeat(MAX_PATH_ARGS * 2), "y".into()];
+        assert_eq!(path_batches(&long).len(), 2);
+    }
+
+    #[test]
+    fn quiet_ssh_keeps_the_users_command() {
+        let q = |c: &str| quiet_ssh(c);
+        assert_eq!(q("ssh").unwrap(), "ssh -o BatchMode=yes");
+        assert_eq!(
+            q("/usr/bin/ssh -i ~/.ssh/work").unwrap(),
+            "/usr/bin/ssh -i ~/.ssh/work -o BatchMode=yes"
+        );
+        assert_eq!(
+            q(r#""C:/Program Files/OpenSSH/ssh.exe" -v"#).unwrap(),
+            r#""C:/Program Files/OpenSSH/ssh.exe" -v -o BatchMode=yes"#
+        );
+        assert_eq!(
+            q(r"'C:\Program Files\PuTTY\plink.exe'").unwrap(),
+            r"'C:\Program Files\PuTTY\plink.exe' -batch"
+        );
+        assert_eq!(q("my-ssh-wrapper"), None);
+        assert_eq!(q("SSH_AUTH_SOCK=/x ssh"), None);
+        assert_eq!(q(""), None);
     }
 
     #[test]

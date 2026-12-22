@@ -17,7 +17,7 @@ use crate::diff::check_rev;
 use crate::git;
 use crate::ops::{conflict_or_failure, Stream};
 use crate::status;
-use crate::undo::{self, Head, Journal, Step};
+use crate::undo::{self, FlowProgress, Head, Journal, Step};
 
 fn bad(message: impl Into<String>) -> RpcError {
     RpcError {
@@ -270,6 +270,157 @@ fn merge_into(
     Ok(Some((old, new)))
 }
 
+/// Records that a ref moved, joining on to an earlier move of the same ref.
+fn ref_moved(steps: &mut Vec<Step>, ref_name: String, old: Option<String>, new: Option<String>) {
+    for s in steps.iter_mut() {
+        if let Step::Ref { name, to, .. } = s {
+            if *name == ref_name && *to == old {
+                *to = new;
+                return;
+            }
+        }
+    }
+    steps.push(Step::Ref {
+        name: ref_name,
+        from: old,
+        to: new,
+        config: Vec::new(),
+    });
+}
+
+/// The commit that followed `old` on branch `target`.
+fn next_on(root: &Path, target: &str, old: &str) -> Result<Option<String>, RpcError> {
+    let out = git::run(git::read_cmd(root).args([
+        "rev-list",
+        "--first-parent",
+        &format!("{old}..refs/heads/{target}"),
+        "--",
+    ]))?;
+    let shas = String::from_utf8_lossy(&out.stdout).into_owned();
+    let Some(next) = shas.lines().last().filter(|_| out.ok()) else {
+        return Ok(None);
+    };
+    let parent = undo::rev(root, &format!("{next}^1"))?;
+    Ok((parent.as_deref() == Some(old)).then(|| next.to_string()))
+}
+
+/// Merges the flow branch into `target` and records it, also when an earlier
+/// finish stopped on this merge and the user has concluded it since.
+fn merge_step(
+    root: &Path,
+    git_dir: &Path,
+    target: &str,
+    sha: &str,
+    progress: &mut FlowProgress,
+    stream: Stream,
+) -> Result<(), RpcError> {
+    let at = progress.stopped.iter().position(|(t, _)| t == target);
+    let stopped = at.map(|i| progress.stopped.remove(i));
+    let ref_name = format!("refs/heads/{target}");
+    match merge_into(root, git_dir, target, &progress.branch, sha, stream) {
+        Ok(Some((old, new))) => ref_moved(&mut progress.steps, ref_name, Some(old), Some(new)),
+        Ok(None) => {
+            if let Some((_, old)) = stopped {
+                // when the branch was rewritten since, a step that cannot match
+                // keeps undo from claiming it put the branch back
+                let new = next_on(root, target, &old)?.unwrap_or_else(|| old.clone());
+                ref_moved(&mut progress.steps, ref_name, Some(old), Some(new));
+            }
+        }
+        Err(e) => {
+            if e.code == ErrorCode::Conflict {
+                let old = branch_sha(root, target)?;
+                progress.stopped.extend(old.map(|o| (target.into(), o)));
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// The part of a finish that can stop on conflicts and be continued.
+#[allow(clippy::too_many_arguments)]
+fn merge_and_tag(
+    root: &Path,
+    git_dir: &Path,
+    cfg: &FlowConfig,
+    kind: FlowKind,
+    name: &str,
+    sha: &str,
+    tag_message: Option<&str>,
+    progress: &mut FlowProgress,
+    stream: Stream,
+) -> Result<(), RpcError> {
+    if kind != FlowKind::Feature {
+        merge_step(root, git_dir, &cfg.main, sha, progress, stream)?;
+        let tag = format!("{}{name}", cfg.prefixes.version_tag);
+        check_rev("tag name", &tag)?;
+        if undo::rev(root, &format!("refs/tags/{tag}"))?.is_none() {
+            let default = format!(
+                "{} {name}",
+                if kind == FlowKind::Release {
+                    "Release"
+                } else {
+                    "Hotfix"
+                }
+            );
+            let msg = tag_message
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or(&default);
+            git::run_with_input(
+                git::cmd(root)
+                    .args(["tag", "-a", &tag, "--cleanup=whitespace", "-F", "-"])
+                    .arg(format!("refs/heads/{}", cfg.main)),
+                Some(msg.as_bytes()),
+            )?
+            .into_result("tag")?;
+            if let Some(obj) = undo::rev(root, &format!("refs/tags/{tag}"))? {
+                ref_moved(
+                    &mut progress.steps,
+                    format!("refs/tags/{tag}"),
+                    None,
+                    Some(obj),
+                );
+            }
+        }
+    }
+    merge_step(root, git_dir, &cfg.develop, sha, progress, stream)
+}
+
+/// The end of a finish: switches to develop and deletes the flow branch.
+fn leave_branch(
+    root: &Path,
+    develop: &str,
+    branch: &str,
+    sha: String,
+    delete_branch: bool,
+) -> Result<Vec<Step>, RpcError> {
+    let now = undo::head(root)?;
+    if now.branch.as_deref() != Some(develop) {
+        git::run_ok(
+            git::cmd(root).args(["checkout", "-q", develop, "--"]),
+            "checkout",
+        )?;
+    }
+    let after = undo::head(root)?;
+    let from = Head {
+        branch: Some(branch.to_string()),
+        sha: Some(sha.clone()),
+    };
+    let mut steps = vec![Step::Switch { from, to: after }];
+    if delete_branch {
+        let config = undo::branch_config(root, branch);
+        git::run_ok(git::cmd(root).args(["branch", "-d", branch]), "branch")?;
+        steps.push(Step::Ref {
+            name: format!("refs/heads/{branch}"),
+            from: Some(sha),
+            to: None,
+            config,
+        });
+    }
+    Ok(steps)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn finish(
     root: &Path,
@@ -296,80 +447,34 @@ pub fn finish(
             "the work tree has changes; commit, stash or discard them first",
         ));
     }
-    let mut steps: Vec<Step> = Vec::new();
-    let ref_step = |name: String, from: Option<String>, to: Option<String>| Step::Ref {
+    let mut progress = undo::take_flow(journal, root, &branch)?;
+    progress.branch = branch.clone();
+    let merged = merge_and_tag(
+        root,
+        git_dir,
+        &cfg,
+        kind,
         name,
-        from,
-        to,
-        config: Vec::new(),
-    };
-    if kind != FlowKind::Feature {
-        if let Some((old, new)) = merge_into(root, git_dir, &cfg.main, &branch, &sha, stream)? {
-            steps.push(ref_step(
-                format!("refs/heads/{}", cfg.main),
-                Some(old),
-                Some(new),
-            ));
+        &sha,
+        tag_message,
+        &mut progress,
+        stream,
+    );
+    if let Err(e) = merged {
+        undo::keep_flow(journal, progress);
+        return Err(e);
+    }
+    let left = match leave_branch(root, &cfg.develop, &branch, sha, delete_branch) {
+        Ok(left) => left,
+        Err(e) => {
+            undo::keep_flow(journal, progress);
+            return Err(e);
         }
-        let tag = format!("{}{name}", cfg.prefixes.version_tag);
-        check_rev("tag name", &tag)?;
-        if undo::rev(root, &format!("refs/tags/{tag}"))?.is_none() {
-            let default = format!(
-                "{} {name}",
-                if kind == FlowKind::Release {
-                    "Release"
-                } else {
-                    "Hotfix"
-                }
-            );
-            let msg = tag_message
-                .filter(|m| !m.trim().is_empty())
-                .unwrap_or(&default);
-            git::run_with_input(
-                git::cmd(root)
-                    .args(["tag", "-a", &tag, "-F", "-"])
-                    .arg(format!("refs/heads/{}", cfg.main)),
-                Some(msg.as_bytes()),
-            )?
-            .into_result("tag")?;
-            if let Some(obj) = undo::rev(root, &format!("refs/tags/{tag}"))? {
-                steps.push(ref_step(format!("refs/tags/{tag}"), None, Some(obj)));
-            }
-        }
-    }
-    if let Some((old, new)) = merge_into(root, git_dir, &cfg.develop, &branch, &sha, stream)? {
-        steps.push(ref_step(
-            format!("refs/heads/{}", cfg.develop),
-            Some(old),
-            Some(new),
-        ));
-    }
-    let now = undo::head(root)?;
-    if now.branch.as_deref() != Some(cfg.develop.as_str()) {
-        git::run_ok(
-            git::cmd(root).args(["checkout", "-q", &cfg.develop, "--"]),
-            "checkout",
-        )?;
-    }
-    let after = undo::head(root)?;
-    let from = Head {
-        branch: Some(branch.clone()),
-        sha: Some(sha.clone()),
     };
-    steps.push(Step::Switch { from, to: after });
-    if delete_branch {
-        let config = undo::branch_config(root, &branch);
-        git::run_ok(git::cmd(root).args(["branch", "-d", &branch]), "branch")?;
-        steps.push(Step::Ref {
-            name: format!("refs/heads/{branch}"),
-            from: Some(sha),
-            to: None,
-            config,
-        });
-    }
-    undo::record(
+    let mut steps = progress.steps;
+    steps.extend(left);
+    undo::record_flow_finish(
         journal,
-        UndoKind::FlowFinish,
         format!("Finish {} {name}", word(kind)),
         Some(branch.clone()),
         steps,

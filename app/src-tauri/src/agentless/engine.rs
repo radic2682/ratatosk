@@ -11,8 +11,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ratatosk_protocol::{
-    read_frame, write_frame, ClientMsg, CommitDetail, ConflictSide, DiffTarget, DirEntry,
-    ErrorCode, Event, FileDiff, GraphOrder, OperationAction, PullMode, RepoInfo, Request,
+    read_frame, write_frame, ChangeKind, ClientMsg, CommitDetail, ConflictSide, DiffTarget,
+    DirEntry, ErrorCode, Event, FileDiff, GraphOrder, OperationAction, PullMode, RepoInfo, Request,
     ResetMode, Response, RpcError, RpcResult, ServerMsg, Status, PROTOCOL_VERSION,
 };
 
@@ -878,6 +878,7 @@ impl Engine {
                 remote,
                 prune,
                 refspecs,
+                background,
             } => {
                 for s in &refspecs {
                     ratatosk_protocol::check_fetch_refspec(s)
@@ -897,7 +898,8 @@ impl Engine {
                     }
                     None => String::new(),
                 };
-                let mut args = vec![root, (if prune { "1" } else { "0" }).into(), remote];
+                let flag = |on: bool| String::from(if on { "1" } else { "0" });
+                let mut args = vec![root, flag(prune), flag(background), remote];
                 args.extend(refspecs);
                 let r = ensure_ok("fetch", self.stream(id, "fetch", &args, b"", None)?)?;
                 done(parse::summary(&r.out, &r.err))
@@ -936,9 +938,11 @@ impl Engine {
                 paths,
             } => {
                 let root = self.worktree()?;
-                let paths = paths.filter(|p| !p.is_empty()).unwrap_or_default();
+                let mut paths = paths.filter(|p| !p.is_empty()).unwrap_or_default();
+                let mut gone = Vec::new();
                 if !paths.is_empty() {
                     check_paths(&paths)?;
+                    gone = self.staged_deletions(&mut paths)?;
                 }
                 let msg = message.filter(|m| !m.trim().is_empty()).unwrap_or_default();
                 let mut args = vec![
@@ -948,7 +952,19 @@ impl Engine {
                     (if paths.is_empty() { "" } else { "1" }).into(),
                 ];
                 args.extend(paths.iter().map(|p| lit(p)));
-                let r = ensure_ok("stash", self.call_owned("stash", &args, b"")?)?;
+                // git finds the paths to stash in the index, where a staged
+                // deletion is missing: unstage it, and the stash takes it
+                // from the work tree
+                let mut deleted = vec![args[0].clone()];
+                deleted.extend(gone.iter().map(|p| lit(p)));
+                if !gone.is_empty() {
+                    ensure_ok("reset", self.call_owned("unstage", &deleted, b"")?)?;
+                }
+                let r = self.call_owned("stash", &args, b"")?;
+                if !r.ok() && !gone.is_empty() {
+                    self.call_owned("rmc", &deleted, b"")?;
+                }
+                let r = ensure_ok("stash", r)?;
                 done(parse::summary(&r.out, &r.err))
             }
             Q::StashClear => {
@@ -1404,7 +1420,7 @@ impl Engine {
             }
         }
         for f in &mut p.unstaged {
-            if f.kind != ratatosk_protocol::ChangeKind::Untracked {
+            if f.kind != ChangeKind::Untracked {
                 if let Some(&(a, r)) = unstaged.get(&f.path) {
                     (f.added, f.removed) = (a, r);
                 }
@@ -1776,7 +1792,32 @@ impl Engine {
                 false,
             ),
         };
-        self.apply(&patch, false, true, recount)
+        self.apply(&patch, false, true, recount)?;
+        if parse::creates_file(&patch) {
+            let root = self.worktree()?;
+            ensure_ok("rm", self.call("rmc", &[&root, &lit(path)], b"")?)?;
+        }
+        Ok(())
+    }
+
+    /// The staged deletions among `paths`. A staged rename is one row under
+    /// its new path; its old path is added to both lists.
+    fn staged_deletions(&mut self, paths: &mut Vec<String>) -> R<Vec<String>> {
+        let mut gone = Vec::new();
+        for f in self.status()?.staged {
+            if !paths.contains(&f.path) {
+                continue;
+            }
+            match f.kind {
+                ChangeKind::Deleted => gone.push(f.path),
+                ChangeKind::Renamed => {
+                    paths.extend(f.old_path.clone());
+                    gone.extend(f.old_path);
+                }
+                _ => {}
+            }
+        }
+        Ok(gone)
     }
 
     fn unstage(&mut self, mut paths: Vec<String>) -> R<Response> {

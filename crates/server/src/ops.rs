@@ -150,7 +150,8 @@ pub fn operation(
     c.args(["-c", "core.editor=true"]);
     match (op.as_str(), action) {
         ("merge", OperationAction::Abort) => c.args(["merge", "--abort"]),
-        ("merge", OperationAction::Continue) => c.args(["commit", "--no-edit"]),
+        // without an editor git would keep the "# Conflicts:" lines it prepared
+        ("merge", OperationAction::Continue) => c.args(["commit", "--no-edit", "--cleanup=strip"]),
         ("merge", OperationAction::Skip) => {
             return Err(bad("a merge cannot be skipped; abort or continue it"))
         }
@@ -320,7 +321,8 @@ pub fn create_tag(
     match message.filter(|m| !m.trim().is_empty()) {
         Some(m) => {
             let mut c = git::cmd(root);
-            c.args(["tag", "-a", "-F", "-", name, target]);
+            // lines starting with # are part of the message
+            c.args(["tag", "-a", "--cleanup=whitespace", "-F", "-", name, target]);
             git::run_with_input(&mut c, Some(m.as_bytes()))?.into_result("tag")?;
         }
         None => {

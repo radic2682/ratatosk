@@ -411,6 +411,10 @@ pub enum Request {
         /// (`+refs/pull/7/head:refs/remotes/origin/pr/7`) from the base remote.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         refspecs: Vec<String>,
+        /// Nobody asked for this fetch (auto fetch): fail instead of asking
+        /// for a password, a passphrase or a host key.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        background: bool,
     },
     Pull {
         #[serde(default)]
@@ -1992,18 +1996,32 @@ mod tests {
         let old: Request =
             serde_json::from_str(r#"{"type":"fetch","remote":"origin","prune":false}"#).unwrap();
         match old {
-            Request::Fetch { refspecs, .. } => assert!(refspecs.is_empty()),
+            Request::Fetch {
+                refspecs,
+                background,
+                ..
+            } => assert!(refspecs.is_empty() && !background),
             _ => panic!("not a fetch"),
         }
         let r = Request::Fetch {
             remote: Some("origin".into()),
             prune: false,
             refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+            background: false,
         };
         let s = serde_json::to_string(&r).unwrap();
         assert!(s.contains(r#""refspecs":["+refs/pull/7/head:refs/remotes/origin/pr/7"]"#));
         let back: Request = serde_json::from_str(&s).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), s);
+        assert!(!s.contains("background"));
+        let quiet = r#"{"type":"fetch","remote":null,"background":true}"#;
+        assert!(matches!(
+            serde_json::from_str(quiet).unwrap(),
+            Request::Fetch {
+                background: true,
+                ..
+            }
+        ));
     }
 
     #[test]

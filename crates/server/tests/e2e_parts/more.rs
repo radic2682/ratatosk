@@ -833,6 +833,7 @@ fn tags_remotes_ignore_commit_options_stash() {
         remote: None,
         prune: false,
         refspecs: vec![],
+        background: false,
     });
     assert!(c.refs().remotes[0]
         .branches
@@ -844,6 +845,7 @@ fn tags_remotes_ignore_commit_options_stash() {
         remote: Some("origin".into()),
         prune: true,
         refspecs: vec![],
+        background: false,
     });
     assert!(!c.refs().remotes[0]
         .branches
@@ -1409,6 +1411,7 @@ fn fetch_pr_head_by_refspec_after_fork_is_gone() {
         remote: Some("origin".into()),
         prune: false,
         refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+        background: false,
     });
     c.wait(id).unwrap();
     assert!(c.refs().remotes[0]
@@ -1439,6 +1442,7 @@ fn fetch_pr_head_by_refspec_after_fork_is_gone() {
         remote: Some("origin".into()),
         prune: false,
         refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+        background: false,
     });
     assert_eq!(env.git(&r, &["rev-parse", "origin/pr/7"]), new_sha);
 
@@ -1455,6 +1459,7 @@ fn fetch_pr_head_by_refspec_after_fork_is_gone() {
                 remote: remote.map(Into::into),
                 prune: false,
                 refspecs: vec![spec.into()],
+                background: false,
             })
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::BadRequest, "{spec}: {err:?}");
@@ -1465,6 +1470,7 @@ fn fetch_pr_head_by_refspec_after_fork_is_gone() {
             remote: Some("origin".into()),
             prune: false,
             refspecs: vec!["+refs/pull/99/head:refs/remotes/origin/pr/99".into()],
+            background: false,
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::GitFailed, "{err:?}");

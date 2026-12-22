@@ -312,6 +312,7 @@ fn live_agentless_round_trip() {
             remote: Some("origin".into()),
             prune: false,
             refspecs: vec!["+refs/pull/7/head:refs/remotes/origin/pr/7".into()],
+            background: false,
         },
     );
     let pr = remote(&format!("git -C {work} rev-parse refs/remotes/origin/pr/7"));
@@ -322,6 +323,7 @@ fn live_agentless_round_trip() {
                 remote: Some("origin".into()),
                 prune: false,
                 refspecs: vec!["--upload-pack=touch PWNED".into()],
+                background: false,
             },
             T,
         )
@@ -491,6 +493,159 @@ fn time_open(mode: ConnectMode) -> (Duration, Duration, Duration, u32) {
     let page = t2.elapsed();
     s.disconnect_blocking(Duration::from_secs(5));
     (connected, opened, page, total)
+}
+
+/// Stash, unstage, discard and messages: what must not lose or mix up work.
+#[test]
+#[ignore]
+fn live_agentless_keeps_work() {
+    let dir = format!("/home/dev/qa/agentless-keeps-{}", std::process::id());
+    remote(&format!(
+        "set -e; rm -rf {dir}; mkdir -p {dir}/new; cd {dir}; git init -q work; cd work; \
+         git config user.name Tester; git config user.email tester@example.invalid; \
+         printf 'a\nb\n' > f; seq 1 9 > old.txt; echo g > gone.txt; \
+         git add .; git commit -q -m init; cd ../new; git init -q; echo a > a.txt"
+    ));
+    let work = format!("{dir}/work");
+    let git = |args: &str| remote(&format!("git -C {work} {args}"));
+    let s = connect(ConnectMode::Agentless, Arc::new(Sink::default()));
+    rpc(&s, Request::OpenRepo { path: work.clone() });
+    let hunk = |path: &str| match rpc(
+        &s,
+        Request::Diff {
+            target: DiffTarget::Unstaged,
+            path: path.into(),
+            ignore_whitespace: false,
+        },
+    ) {
+        Response::Diff { mut diff } => diff.hunks.remove(0),
+        other => panic!("{other:?}"),
+    };
+
+    // one changed line of two: -a -b +A +B
+    remote(&format!("printf 'A\nB\n' > {work}/f"));
+    let h = hunk("f");
+    rpc(
+        &s,
+        Request::StageLines {
+            path: "f".into(),
+            hunk: 0,
+            lines: vec![0, 2],
+            reverse: false,
+            hunk_id: Some(h.id),
+        },
+    );
+    assert_eq!(git("show :f"), "A\nb\n");
+    git("reset -q --hard");
+
+    // a staged rename and a staged deletion, stashed and popped
+    git("mv old.txt new.txt");
+    git("rm -q gone.txt");
+    rpc(
+        &s,
+        Request::StashSave {
+            message: None,
+            include_untracked: false,
+            paths: Some(vec!["new.txt".into(), "gone.txt".into()]),
+        },
+    );
+    assert_eq!(git("status --porcelain"), "");
+    rpc(
+        &s,
+        Request::StashPop {
+            index: 0,
+            sha: None,
+        },
+    );
+    let files = remote(&format!("ls {work}"));
+    assert_eq!(
+        files.split_whitespace().collect::<Vec<_>>(),
+        ["f", "new.txt"]
+    );
+    git("reset -q --hard");
+    git("clean -fdq");
+
+    // `git add -N` files go away, whole and as a hunk
+    remote(&format!(
+        "cd {work}; echo 1 > n1; echo 2 > n2; echo x >> f; git add -N n1 n2"
+    ));
+    rpc(
+        &s,
+        Request::Discard {
+            paths: vec!["n1".into(), "f".into()],
+        },
+    );
+    let h = hunk("n2");
+    rpc(
+        &s,
+        Request::DiscardHunk {
+            path: "n2".into(),
+            hunk: 0,
+            lines: None,
+            hunk_id: Some(h.id),
+        },
+    );
+    assert_eq!(git("status --porcelain"), "");
+
+    rpc(
+        &s,
+        Request::CreateTag {
+            name: "v1".into(),
+            target: "HEAD".into(),
+            message: Some("# One\n\n#12 fixed".into()),
+        },
+    );
+    assert_eq!(
+        git("tag -l --format='%(contents)' v1").trim(),
+        "# One\n\n#12 fixed"
+    );
+
+    // a merge that stopped, continued
+    remote(&format!(
+        "cd {work}; git checkout -q -b other; echo o > f; git commit -q -am o; \
+         git checkout -q -; echo m > f; git commit -q -am m"
+    ));
+    let merge = Request::Merge {
+        branch: "other".into(),
+    };
+    assert!(s.rpc_blocking(merge, T).is_err());
+    remote(&format!("cd {work}; echo both > f; git add f"));
+    rpc(
+        &s,
+        Request::Operation {
+            action: ratatosk_protocol::OperationAction::Continue,
+        },
+    );
+    assert!(!git("log -1 --format=%B").contains('#'));
+
+    // nothing to fetch from: fails at once, asks nothing
+    git("remote add origin ssh://nobody@localhost:2222/none.git");
+    let t = Instant::now();
+    let fetch = Request::Fetch {
+        remote: Some("origin".into()),
+        prune: false,
+        refspecs: vec![],
+        background: true,
+    };
+    assert!(s.rpc_blocking(fetch, T).is_err());
+    assert!(t.elapsed() < Duration::from_secs(20));
+
+    // before the first commit
+    rpc(
+        &s,
+        Request::OpenRepo {
+            path: format!("{dir}/new"),
+        },
+    );
+    let paths = || vec!["a.txt".to_string()];
+    rpc(&s, Request::Stage { paths: paths() });
+    remote(&format!("echo b >> {dir}/new/a.txt"));
+    rpc(&s, Request::Unstage { paths: paths() });
+    let st = status(&s);
+    assert!(st.staged.is_empty() && st.unstaged.len() == 1);
+    assert_eq!(remote(&format!("cat {dir}/new/a.txt")), "a\nb\n");
+    s.disconnect();
+    remote(&format!("rm -rf {dir}"));
 }
 
 #[test]
