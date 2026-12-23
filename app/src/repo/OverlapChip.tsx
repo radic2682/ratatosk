@@ -89,7 +89,7 @@ export function OverlapChip({ state, compact, onRefresh, onPick }: { state: Over
 /** Tag on a changes-list row whose file is also changed on another branch. */
 export function OverlapTag({ touches }: { touches: Touch[] }) {
   return (
-    <span className="ftag ov-tag" data-tip={t("다른 브랜치에서도 바뀜: {who}", { who: touchLabel(touches) })}>
+    <span className="ftag ov-tag" data-tip={t("다른 원격 브랜치에서도 바꾼 파일입니다: {who}", { who: touchLabel(touches) })}>
       <TriangleAlert size={10} />
       {t("겹침")}
     </span>

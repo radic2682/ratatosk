@@ -1,5 +1,5 @@
 import { createContext, Fragment, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Minus, Plus, Scissors, Space, Undo2, WrapText } from "lucide-react";
+import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Minus, Plus, Scissors, Space, Trash2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import { emptyDiffMessage } from "../core/changes";
 import { maxLineNo, splitRows } from "../core/diff";
@@ -300,7 +300,7 @@ const HunkView = memo(function HunkView({
             </button>
             {side === "unstaged" && (
               <button type="button" className="hunk-btn danger" disabled={busy} onClick={() => onLines(hi, h, sel, "discard")}>
-                <Undo2 size={12} />
+                <Trash2 size={12} />
                 {t("선택한 줄 버리기")}
               </button>
             )}
@@ -313,7 +313,7 @@ const HunkView = memo(function HunkView({
           <>
             {side === "unstaged" && (
               <button type="button" className="hunk-btn danger icon" disabled={busy} data-tip={t("이 부분 버리기")} aria-label={t("이 부분 버리기")} onClick={() => onHunk(hi, h, "discard")}>
-                <Undo2 size={12} />
+                <Trash2 size={12} />
               </button>
             )}
             <button type="button" className={cx("hunk-btn", stageKind)} disabled={busy} data-tip={side === "staged" ? t("이 부분 빼기") : t("이 부분 스테이징")} onClick={() => onHunk(hi, h, stageKind)}>

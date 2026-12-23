@@ -104,7 +104,7 @@ test.describe("staging files", () => {
     await open(page, "main");
     const tag = file(unstagedList(page), "canvas.ts").locator(".ov-tag");
     await expect(tag).toHaveText("겹침");
-    await expect(tag).toHaveAttribute("data-tip", /다른 브랜치에서도 바뀜: origin\/main/);
+    await expect(tag).toHaveAttribute("data-tip", /다른 원격 브랜치에서도 바꾼 파일입니다: origin\/main/);
     await expect(file(unstagedList(page), "svg-renderer.ts").locator(".ov-tag")).toHaveCount(0);
   });
 

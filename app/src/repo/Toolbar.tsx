@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Search,
   Undo2,
+  ArrowRightLeft,
   Unlink,
   X,
   SquareTerminal,
@@ -93,6 +94,12 @@ function TB({
  */
 const MAX_TIER = 7;
 
+function backBranch(local: Branch[], headSha: string | null, prev: string | null): Branch | undefined {
+  const pick = (list: Branch[]) => [prev, "main", "master"].map((n) => list.find((b) => b.name === n)).find(Boolean);
+  const here = local.filter((b) => b.sha === headSha);
+  return pick(here) ?? here[0] ?? pick(local);
+}
+
 export type SearchSize = "full" | "compact" | "icon";
 
 export function Toolbar({
@@ -113,6 +120,8 @@ export function Toolbar({
   pullModeLabel,
   onCheckout,
   onNewBranch,
+  prevBranch = null,
+  bare = false,
   onStash,
   onPop,
   termOpen,
@@ -141,6 +150,10 @@ export function Toolbar({
   pullModeLabel: string;
   onCheckout: (branch: string, remote: boolean) => void;
   onNewBranch: () => void;
+  /** The branch HEAD was on before it was detached, if known. */
+  prevBranch?: string | null;
+  /** A bare repository cannot switch branches. */
+  bare?: boolean;
   onStash: () => void;
   onPop: () => void;
   /** Built-in terminal (Ctrl+`). */
@@ -200,6 +213,9 @@ export function Toolbar({
   const locals = (refs?.local ?? []).filter(match);
   const remotes = (refs?.remotes ?? []).flatMap((r) => r.branches).filter(match);
   const hasStash = (refs?.stashes.length ?? 0) > 0;
+  // Where to go back to from a detached HEAD: a branch at this very commit, else the one HEAD
+  // was on, else the default branch.
+  const wayBack = detached && !bare ? backBranch(refs?.local ?? [], headSha, prevBranch) : undefined;
 
   const undoTip = !undo.label ? t("되돌릴 작업이 없습니다") : undo.blocked ? t("지금은 되돌릴 수 없습니다: {why}", { why: undoReason(undo.blocked) }) : undo.label;
   const redoTip = !redo.label ? t("다시 실행할 작업이 없습니다") : redo.blocked ? t("지금은 다시 실행할 수 없습니다: {why}", { why: undoReason(redo.blocked) }) : redo.label;
@@ -314,6 +330,39 @@ export function Toolbar({
         </button>
         {open && (
           <div className="menu branch-menu" role="menu">
+            {detached && !readOnly && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-i"
+                  disabled={offline || !headSha}
+                  onClick={() => {
+                    setOpen(false);
+                    onNewBranch();
+                  }}
+                >
+                  <GitBranchPlus size={13} className="menu-ic" />
+                  <span className="menu-t">{t("여기서 새 브랜치 만들기")}</span>
+                </button>
+                {wayBack && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-i"
+                    disabled={offline}
+                    onClick={() => {
+                      setOpen(false);
+                      onCheckout(wayBack.name, false);
+                    }}
+                  >
+                    <ArrowRightLeft size={13} className="menu-ic" />
+                    <span className="menu-t">{t("{name:으로} 전환", { name: wayBack.name })}</span>
+                  </button>
+                )}
+                <div className="menu-sep" role="separator" />
+              </>
+            )}
             <input
               className="input sm"
               placeholder={t("브랜치 찾기")}

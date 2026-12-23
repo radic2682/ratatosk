@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useScrollFade } from "../ui/useScrollFade";
 
 const MergeEditor = lazy(() => import("./MergeEditor").then((m) => ({ default: m.MergeEditor })));
-import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, History, Lock, LockOpen, Minus, Plus, Settings2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
+import { Check, CircleCheck, Copy, EyeOff, FileClock, GitBranch, GitMerge, History, Lock, LockOpen, Minus, Plus, Settings2, Trash2, TriangleAlert, Undo2, UserPlus, Users, X } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import type { FileChange, FileDiff, Hunk, LfsLockInfo, Request, RpcError } from "../protocol";
 import { changedCount } from "../core/changes";
@@ -110,7 +110,7 @@ const ChangeRow = memo(function ChangeRow({
         ) : (
           <>
             <IconButton tip={t("변경 버리기")} className="sm danger" disabled={offline} onClick={() => api.discard([f.path])}>
-              <Undo2 size={14} />
+              <Trash2 size={14} />
             </IconButton>
             <IconButton tip={t("스테이징")} className="sm" disabled={offline} onClick={() => api.stage([f.path])}>
               <Plus size={14} />
@@ -435,6 +435,7 @@ export function ChangesPanel({
     setSummary((s) => s || back.summary);
     setDesc((d) => d || back.description);
     setCoAuthors((c) => (c.length ? c : back.coAuthors));
+    return back;
   };
   /** Soft-resets the last commit and puts its message back in an empty commit box. */
   const undoLast = async () => {
@@ -446,23 +447,50 @@ export function ChangesPanel({
         msg = undefined;
       }
     }
-    const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("되돌리지 못했습니다"));
+    const ok = await api.run({ type: "reset", target: "HEAD~1", mode: "soft" }, t("마지막 커밋을 풀지 못했습니다"));
     if (!ok) return;
-    if (msg) putBack(msg);
-    undoneToast(!!msg);
+    const back = msg ? putBack(msg) : undefined;
+    let undoId: number | null = null;
+    try {
+      const { undo } = await call(sessionId, { type: "undoInfo" }, "undo");
+      if (undo?.kind === "reset") undoId = undo.id;
+    } catch {
+      /* no undo button on the toast */
+    }
+    undoneToast(!!msg, undoId === null ? undefined : () => void restoreCommit(undoId, back));
   };
-  const undoneToast = (message: boolean) =>
-    api.toast({ kind: "info", text: t("마지막 커밋을 되돌렸습니다"), sub: message ? t("파일은 스테이징된 채로, 메시지는 커밋 칸에 남겼습니다.") : t("바뀐 파일은 스테이징된 채로 남았습니다.") }, 5000);
-  /** Undoes the commit just made through the server's undo journal, which refuses when HEAD has moved since. */
-  const undoCommit = async (id: number, message: string) => {
-    const ok = await api.run({ type: "undo", id }, t("되돌리지 못했습니다"), {
+  const undoneToast = (message: boolean, undo?: () => void) =>
+    api.toast(
+      {
+        kind: "info",
+        text: t("마지막 커밋을 풀었습니다"),
+        sub: message ? t("파일은 스테이징된 채로, 메시지는 커밋 칸에 남겼습니다.") : t("바뀐 파일은 스테이징된 채로 남았습니다."),
+        action: undo ? { label: t("되돌리기"), run: undo } : undefined,
+      },
+      undo ? 8000 : 5000,
+    );
+  /** Runs one step of the server's undo journal, which refuses when HEAD has moved since. */
+  const journalUndo = (id: number) =>
+    api.run({ type: "undo", id }, t("되돌리지 못했습니다"), {
       onError: (err) => {
         if (err.code !== "conflict") return false;
         api.setError({ title: t("되돌리지 못했습니다"), hint: t("그 뒤에 저장소가 바뀌었습니다. 바뀐 내용을 정리한 뒤 다시 시도하세요."), detail: err.message });
         return true;
       },
     });
-    if (!ok) return;
+  /** Brings the unpicked commit back and takes its untouched message out of the box again. */
+  const restoreCommit = async (id: number, back: ReturnType<typeof splitMessage> | undefined) => {
+    if (!(await journalUndo(id))) return;
+    if (back) {
+      setSummary((s) => (s === back.summary ? "" : s));
+      setDesc((d) => (d === back.description ? "" : d));
+      setCoAuthors((c) => (c === back.coAuthors ? [] : c));
+    }
+    api.toast({ kind: "info", text: t("되돌렸습니다") }, 5000);
+  };
+  /** Undoes the commit just made. */
+  const undoCommit = async (id: number, message: string) => {
+    if (!(await journalUndo(id))) return;
     putBack(message);
     undoneToast(true);
   };
@@ -531,7 +559,7 @@ export function ChangesPanel({
     else {
       if (f.kind === "conflicted") items.push({ label: t("해결한 것으로 스테이징"), icon: <Check size={13} />, onSelect: () => void stageResolved(f.path) });
       else items.push({ label: t("스테이징"), icon: <Plus size={13} />, onSelect: () => void stage([f.path]) });
-      items.push({ label: t("변경 버리기"), icon: <Undo2 size={13} />, danger: true, onSelect: () => setDiscard([f.path]) });
+      items.push({ label: t("변경 버리기"), icon: <Trash2 size={13} />, danger: true, onSelect: () => setDiscard([f.path]) });
     }
     if (f.kind === "conflicted") {
       items.push({ kind: "sep" });
@@ -680,7 +708,7 @@ export function ChangesPanel({
           ) : (
             <>
               <IconButton tip={t("변경 버리기")} className="danger" disabled={selBusy} onClick={() => setDiscard([sel.path])}>
-                <Undo2 size={15} />
+                <Trash2 size={15} />
               </IconButton>
               {fileBtn(compact, t("파일 스테이징"), <Plus size={14} />, () => void stage([sel.path]), true)}
             </>
@@ -854,7 +882,7 @@ export function ChangesPanel({
           </div>
         )}
         <div className="crow">
-          <Checkbox checked={amend} onChange={toggleAmend} label="Amend" disabled={offline || !api.info.headSha} />
+          <Checkbox checked={amend} onChange={toggleAmend} label="Amend" tip={t("새 커밋 대신 마지막 커밋에 덧붙여 다시 만듭니다")} disabled={offline || !api.info.headSha} />
           <AiMessageButton
             api={api}
             sessionId={sessionId}
@@ -887,7 +915,7 @@ export function ChangesPanel({
         {canUndo && (
           <button type="button" className="link-btn undo-last" onClick={() => void undoLast()} data-tip={t("Push 전인 마지막 커밋을 풉니다. 파일은 스테이징된 채로, 메시지는 커밋 칸에 남깁니다.")}>
             <Undo2 size={12} />
-            {t("마지막 커밋 되돌리기")}
+            {t("마지막 커밋 풀기")}
           </button>
         )}
       </div>

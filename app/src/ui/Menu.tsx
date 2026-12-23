@@ -1,7 +1,7 @@
 // Our own context/popup menu: rendered in a portal at a point or under an
 // anchor, kept inside the window, fully keyboard driven (arrows, Home/End,
 // Enter/Space, Esc, type-ahead), and closes on outside click or blur.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { cx } from "./util";
@@ -16,6 +16,8 @@ export type MenuItem =
       disabled?: boolean;
       /** Shown as a tooltip, e.g. why it is disabled. */
       tip?: string;
+      /** A short second line saying what the item does. */
+      hint?: string;
       checked?: boolean;
       /** Stays in a read-only tab's menu (core/viewMode.ts); every other item is left out there. */
       read?: boolean;
@@ -33,6 +35,7 @@ export interface MenuState {
 }
 
 export function Menu({ state, onClose }: { state: MenuState; onClose: () => void }) {
+  const hintId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: state.x, top: state.y });
   const actionable = state.items.map((it, i) => (it.kind === "sep" || it.kind === "header" || it.disabled ? -1 : i)).filter((i) => i >= 0);
@@ -112,14 +115,25 @@ export function Menu({ state, onClose }: { state: MenuState; onClose: () => void
             type="button"
             role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
             aria-checked={it.checked}
-            className={cx("menu-i", i === cur && "cur", it.danger && "danger")}
+            className={cx("menu-i", i === cur && "cur", it.danger && "danger", it.hint && "hinted")}
+            aria-label={it.hint ? it.label : undefined}
+            aria-describedby={it.hint ? `${hintId}${i}` : undefined}
             disabled={it.disabled}
             data-tip={it.tip}
             onMouseEnter={() => !it.disabled && setCur(i)}
             onClick={() => choose(i)}
           >
             <span className="menu-ic">{it.checked ? <Check size={13} /> : it.icon}</span>
-            <span className="menu-t">{it.label}</span>
+            {it.hint ? (
+              <span className="menu-col">
+                <span className="menu-t">{it.label}</span>
+                <span className="menu-hint" id={`${hintId}${i}`}>
+                  {it.hint}
+                </span>
+              </span>
+            ) : (
+              <span className="menu-t">{it.label}</span>
+            )}
             {it.kbd && <kbd className="menu-kbd">{it.kbd}</kbd>}
           </button>
         );

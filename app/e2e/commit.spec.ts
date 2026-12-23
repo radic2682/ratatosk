@@ -103,6 +103,8 @@ test.describe("committing", () => {
     await view(page).getByRole("option").filter({ hasText: "canvas.ts" }).dblclick();
     await summaryBox(page).fill("From description");
     await descBox(page).fill("details");
+    // The shortcut does nothing until the staged file has arrived.
+    await expect(commitBtn(page)).toBeEnabled();
     await descBox(page).press("Control+Enter");
     await expect(rows(page).nth(1)).toContainText("From description");
     expect((await sent(page, "commit"))[1]).toMatchObject({ message: "From description\n\ndetails" });
@@ -368,7 +370,7 @@ test.describe("undo the last commit", () => {
     await openOpts(page);
     await opts(page).getByLabel("Signed-off-by 붙이기").check();
     await commitOne(page, "Will be undone", "Body text\nsecond line");
-    const link = view(page).getByRole("button", { name: "마지막 커밋 되돌리기" });
+    const link = view(page).getByRole("button", { name: "마지막 커밋 풀기" });
     await expect(link).toBeVisible();
     await link.click();
 
@@ -377,12 +379,24 @@ test.describe("undo the last commit", () => {
     // Signed-off-by is dropped (the checkbox adds it again); the co-author comes back as a chip.
     await expect(view(page).locator(".coauthors .chip")).toHaveText(coName);
     await expect(row(page, "Will be undone")).toHaveCount(0);
-    await expect(toast(page).filter({ hasText: "마지막 커밋을 되돌렸습니다" })).toContainText("메시지는 커밋 칸에 남겼습니다");
+    await expect(toast(page).filter({ hasText: "마지막 커밋을 풀었습니다" })).toContainText("메시지는 커밋 칸에 남겼습니다");
     // The files are staged again, ready to commit.
     await expect(stagedHead(page)).not.toContainText("스테이징됨 0");
     await expect(commitBtn(page)).toBeEnabled();
     const reset = (await sent(page, "reset"))[0];
     expect(reset).toMatchObject({ target: "HEAD~1", mode: "soft" });
+  });
+
+  test("the 되돌리기 button on the 풀기 toast brings the commit back and empties the box", async ({ page }) => {
+    await open(page, "lines");
+    await commitOne(page, "Back and forth", "again");
+    await view(page).getByRole("button", { name: "마지막 커밋 풀기" }).click();
+    await expect(summaryBox(page)).toHaveValue("Back and forth");
+    await toast(page).filter({ hasText: "마지막 커밋을 풀었습니다" }).getByRole("button", { name: "되돌리기" }).click();
+    await expect(row(page, "Back and forth")).toHaveCount(1);
+    await expect(summaryBox(page)).toHaveValue("");
+    await expect(descBox(page)).toHaveValue("");
+    expect(await sent(page, "undo")).toHaveLength(1);
   });
 
   test("the 되돌리기 button on the commit toast restores the message", async ({ page }) => {
@@ -457,7 +471,7 @@ test.describe("undo the last commit", () => {
   test("an unpushed commit made elsewhere comes back with its own message", async ({ page }) => {
     await open(page, "lines");
     // The branch is ahead of its upstream, so its tip may be undone from the box.
-    const link = view(page).getByRole("button", { name: "마지막 커밋 되돌리기" });
+    const link = view(page).getByRole("button", { name: "마지막 커밋 풀기" });
     await expect(link).toBeVisible();
     const headText = await rows(page).nth(1).innerText();
     await link.click();
@@ -471,8 +485,8 @@ test.describe("undo the last commit", () => {
   test("a typed message is not overwritten by an undo", async ({ page }) => {
     await open(page, "lines");
     await summaryBox(page).fill("Already typing");
-    await view(page).getByRole("button", { name: "마지막 커밋 되돌리기" }).click();
-    await expect(toast(page).filter({ hasText: "마지막 커밋을 되돌렸습니다" })).toBeVisible();
+    await view(page).getByRole("button", { name: "마지막 커밋 풀기" }).click();
+    await expect(toast(page).filter({ hasText: "마지막 커밋을 풀었습니다" })).toBeVisible();
     await expect(summaryBox(page)).toHaveValue("Already typing");
   });
 
@@ -489,7 +503,7 @@ test.describe("undo the last commit", () => {
 
   test("a pushed or first commit has no undo link", async ({ page }) => {
     await open(page, "empty");
-    await expect(view(page).getByRole("button", { name: "마지막 커밋 되돌리기" })).toHaveCount(0);
+    await expect(view(page).getByRole("button", { name: "마지막 커밋 풀기" })).toHaveCount(0);
   });
 });
 
@@ -514,7 +528,7 @@ test.describe("first commit and conflicts", () => {
     expect((await sent(page, "commit"))[0]).toMatchObject({ message: "Initial commit", amend: false });
     // Now there is a commit to amend, but a root commit can't be undone with a soft reset.
     await expect(view(page).getByLabel("Amend", { exact: true })).toBeEnabled();
-    await expect(view(page).getByRole("button", { name: "마지막 커밋 되돌리기" })).toHaveCount(0);
+    await expect(view(page).getByRole("button", { name: "마지막 커밋 풀기" })).toHaveCount(0);
   });
 
   test("conflicts: commit is refused until they are resolved", async ({ page }) => {

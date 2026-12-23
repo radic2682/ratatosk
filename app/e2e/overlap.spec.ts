@@ -84,7 +84,7 @@ test.describe("overlap chip", () => {
     const tag = fileRow(page, "canvas.ts").locator(".ov-tag");
     await expect(tag).toHaveText("겹침");
     const tip = await tag.getAttribute("data-tip");
-    expect(tip).toContain("다른 브랜치에서도 바뀜:");
+    expect(tip).toContain("다른 원격 브랜치에서도 바꾼 파일입니다:");
     expect(tip).toContain("Alex Kim");
     await expect(fileRow(page, "lanes.ts").locator(".ov-tag")).toHaveCount(0);
   });

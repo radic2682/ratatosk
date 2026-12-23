@@ -460,6 +460,29 @@ test.describe("detached HEAD", () => {
     await expect(currentBranch(page)).toHaveText(/^분리된 HEAD/);
     await expect(tb(page, "분리된 HEAD에서는 쓸 수 없습니다").first()).toBeDisabled();
   });
+
+  test("detached preset: the branch menu leads back to the default branch", async ({ page }) => {
+    await open(page, "detached");
+    await view(page).locator(".toolbar .pick").click();
+    await expect(view(page).locator(".branch-menu").getByRole("menuitem", { name: "여기서 새 브랜치 만들기" })).toBeVisible();
+    await view(page).locator(".branch-menu").getByRole("menuitem", { name: /^main으로 전환$/ }).click();
+    await confirmBtn(page, "전환").click();
+    await expect(currentBranch(page)).toHaveText("main");
+  });
+
+  test("after detaching, the menu offers the branch HEAD was on, or a new branch here", async ({ page }) => {
+    await openPlain(page);
+    await ctx(page, rows(page).nth(5), "이 커밋으로 전환 (분리된 HEAD)");
+    await confirmBtn(page, "전환").click();
+    await expect(currentBranch(page)).toHaveText(/^분리된 HEAD/);
+    await view(page).locator(".toolbar .pick").click();
+    const branches = view(page).locator(".branch-menu");
+    await expect(branches.getByRole("menuitem", { name: /^feature\/graph-canvas(로|으로) 전환$/ })).toBeVisible();
+    await branches.getByRole("menuitem", { name: "여기서 새 브랜치 만들기" }).click();
+    await dialog(page).getByRole("textbox").fill("topic/from-detached");
+    await dialog(page).getByRole("button", { name: "만들기" }).click();
+    await expect(currentBranch(page)).toHaveText("topic/from-detached");
+  });
 });
 
 test.describe("cherry-pick, revert, reset", () => {

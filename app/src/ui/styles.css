@@ -2308,6 +2308,17 @@ code,
   font-size: 12.5px;
   line-height: 1.55;
 }
+.ci-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.ci-acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .ci-author {
   display: flex;
   align-items: center;
@@ -3538,7 +3549,7 @@ code,
   z-index: 120;
   min-width: 220px;
   max-width: 360px;
-  max-height: min(560px, calc(100vh - 16px));
+  max-height: min(640px, calc(100vh - 16px));
   overflow-y: auto;
   outline: none;
   animation: fade var(--dur) ease-out;
@@ -3549,6 +3560,21 @@ code,
 }
 .ctx-menu .menu-h {
   flex: none;
+}
+.ctx-menu .menu-i.hinted {
+  height: auto;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.menu-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.menu-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 .menu-i.cur {
   background: var(--chrome-hover);

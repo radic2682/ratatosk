@@ -205,6 +205,14 @@ export function RepoView({
   const selectedDisplay = sel.kind === "row" ? sel.index + wipOff : sel.kind === "wip" && hasWip ? 0 : null;
   const selSha = sel.kind === "row" ? sel.sha ?? api.get(sel.index)?.sha ?? null : null;
   const headBranch = status?.branch !== undefined ? status.branch : api.info.headBranch;
+  /** The branch HEAD was last on in this tab: the way back from a detached HEAD. */
+  const lastBranch = useRef<string | null>(null);
+  if (headBranch) lastBranch.current = headBranch;
+  // The viewed stash as it is listed now (its index moves); once popped or dropped, leave the view.
+  const viewedStash = sel.kind === "stash" ? refs?.stashes.find((s) => s.sha === sel.stash.sha) : undefined;
+  useEffect(() => {
+    if (sel.kind === "stash" && refs && !viewedStash) setSel({ kind: "wip" });
+  }, [sel, refs, viewedStash]);
   // Bare repository: no work tree, so no staging, commits or work-tree actions.
   const bare = !!api.info.bare;
   const close = useCallback(() => setDialog(null), []);
@@ -519,6 +527,10 @@ export function RepoView({
         onClose={c}
       />
     ));
+
+  /** One line under each Reset item of a menu. */
+  const resetHint = (mode: ResetMode) =>
+    mode === "soft" ? t("커밋만 풀고 변경은 스테이징된 채로 둡니다") : mode === "mixed" ? t("커밋을 풀고 변경은 작업 폴더에 둡니다") : t("커밋과 변경을 모두 버립니다");
 
   const askReset = (rev: string, label: string, mode: ResetMode) => {
     const what: Record<ResetMode, string> = {
@@ -872,9 +884,9 @@ export function RepoView({
           onSelect: () =>
             menu.open({ clientX: at.x, clientY: at.y }, [
               { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: dr.branch }) },
-              { label: "Soft", icon: <RotateCcw size={13} />, onSelect: () => askReset(dr.sha, short, "soft") },
-              { label: "Mixed", icon: <RotateCcw size={13} />, onSelect: () => askReset(dr.sha, short, "mixed") },
-              { label: "Hard", icon: <RotateCcw size={13} />, danger: true, onSelect: () => askReset(dr.sha, short, "hard") },
+              { label: "Soft", icon: <RotateCcw size={13} />, hint: resetHint("soft"), onSelect: () => askReset(dr.sha, short, "soft") },
+              { label: "Mixed", icon: <RotateCcw size={13} />, hint: resetHint("mixed"), onSelect: () => askReset(dr.sha, short, "mixed") },
+              { label: "Hard", icon: <RotateCcw size={13} />, danger: true, hint: resetHint("hard"), onSelect: () => askReset(dr.sha, short, "hard") },
             ]),
         };
       }
@@ -952,6 +964,7 @@ export function RepoView({
       {
         label: t("Revert"),
         icon: <Undo2 size={13} />,
+        hint: t("변경을 거꾸로 적용한 새 커밋을 만듭니다"),
         disabled: bare || offline || row.parents.length > 1,
         tip: row.parents.length > 1 ? t("Merge 커밋은 되돌릴 수 없습니다") : undefined,
         onSelect: () => askConfirm(t("Revert"), t("{sha}의 변경을 거꾸로 적용한 새 커밋을 만듭니다.", { sha: row.short }), t("Revert"), { type: "revert", sha: row.sha }, t("Revert하지 못했습니다")),
@@ -964,9 +977,9 @@ export function RepoView({
         onSelect: () => openRebase(row.sha, row.short),
       },
       { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" }) },
-      { label: "Soft", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, onSelect: () => askReset(row.sha, row.short, "soft") },
-      { label: "Mixed", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, onSelect: () => askReset(row.sha, row.short, "mixed") },
-      { label: "Hard", icon: <RotateCcw size={13} />, danger: true, disabled: bare || offline || isHead, onSelect: () => askReset(row.sha, row.short, "hard") },
+      { label: "Soft", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, hint: resetHint("soft"), onSelect: () => askReset(row.sha, row.short, "soft") },
+      { label: "Mixed", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, hint: resetHint("mixed"), onSelect: () => askReset(row.sha, row.short, "mixed") },
+      { label: "Hard", icon: <RotateCcw size={13} />, danger: true, disabled: bare || offline || isHead, hint: resetHint("hard"), onSelect: () => askReset(row.sha, row.short, "hard") },
       { kind: "sep" },
       { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
       {
@@ -1300,7 +1313,7 @@ export function RepoView({
       { id: "tag", group: g.branch, label: t("HEAD에 태그 붙이기…"), disabled: offline || !api.info.headSha, run: () => api.info.headSha && newTag(api.info.headSha) },
       { id: "stash", group: g.changes, label: t("Stash…"), disabled: bare || offline || !hasWip, run: openStashDialog },
       { id: "pop", group: g.changes, label: t("Pop: 마지막 Stash 되살리기"), disabled: offline || !refs?.stashes.length, run: () => refs?.stashes[0] && void stashRun("pop", refs.stashes[0]) },
-      { id: "undoCommit", group: g.changes, label: t("마지막 커밋 되돌리기 (Soft Reset)"), disabled: offline || !api.info.headSha, run: () => askReset("HEAD~1", "HEAD~1", "soft") },
+      { id: "undoCommit", group: g.changes, label: t("마지막 커밋 풀기 (Soft Reset)"), disabled: offline || !api.info.headSha, run: () => askReset("HEAD~1", "HEAD~1", "soft") },
       { id: "wip", group: g.view, label: t("작업 중인 변경 보기"), run: () => setSel({ kind: "wip" }) },
       { id: "search", group: g.view, label: t("커밋 검색"), kbd: "Ctrl K", run: () => searchRef.current?.focus() },
       { id: "showall", group: g.view, label: t("숨긴 브랜치 모두 보이기"), disabled: !filter.hidden.length && !filter.solo.length, run: clearFilter },
@@ -1489,6 +1502,8 @@ export function RepoView({
               pullModeLabel={PULL_LABEL()[pullMode]}
               onCheckout={askCheckout}
               onNewBranch={() => newBranch(null)}
+              prevBranch={lastBranch.current}
+              bare={bare}
               onStash={openStashDialog}
               onPop={() => refs?.stashes[0] && void stashRun("pop", refs.stashes[0])}
               termOpen={term.open}
@@ -1631,7 +1646,7 @@ export function RepoView({
             </div>
             <DiffHost.Provider value={graphHost}>
               {sel.kind === "stash" ? (
-                <CommitInfo key={sel.stash.sha} sessionId={sessionId} sha={sel.stash.sha} row={undefined} onJump={jumpToSha} onHistory={onHistory} stash={{ index: sel.stash.index, message: sel.stash.message }} />
+                <CommitInfo key={sel.stash.sha} sessionId={sessionId} sha={sel.stash.sha} row={undefined} onJump={jumpToSha} onHistory={onHistory} stash={{ index: sel.stash.index, message: sel.stash.message }} stashActions={viewedStash && { offline, bare, run: (action) => onStash(action, viewedStash) }} />
               ) : sel.kind === "row" ? (
                 selSha ? (
                   <CommitInfo key={selSha} sessionId={sessionId} sha={selSha} row={selRow?.sha === selSha ? selRow : undefined} onJump={jumpToSha} onHistory={onHistory} onBlame={onBlame} />

@@ -38,9 +38,9 @@ export function Spinner({ size = 14 }: { size?: number }) {
   return <LoaderCircle size={size} className="spin" aria-hidden="true" />;
 }
 
-export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean }) {
+export function Checkbox({ checked, onChange, label, disabled, tip }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean; tip?: string }) {
   return (
-    <label className={cx("chk", disabled && "disabled")}>
+    <label className={cx("chk", disabled && "disabled")} data-tip={tip}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="box" aria-hidden="true">
         {checked && <Check size={11} strokeWidth={3} />}

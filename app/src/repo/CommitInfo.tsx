@@ -1,7 +1,7 @@
 import { Avatar } from "../ui/Avatar";
 import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, FileClock, History, ShieldAlert, ShieldCheck, ShieldX } from "lucide-react";
+import { ArchiveRestore, ArrowRightLeft, Check, Copy, FileClock, History, ShieldAlert, ShieldCheck, ShieldX, Trash2 } from "lucide-react";
 import { useMenu, type MenuItem } from "../ui/Menu";
 import { call, toRpcError } from "../bridge";
 import type { CommitDetail, DiffTarget, FileChange, FileDiff, GraphRow, SignatureInfo } from "../protocol";
@@ -9,7 +9,7 @@ import { reflow } from "../core/text";
 import { cx } from "../ui/util";
 import { absTime, fmtNum, relTime } from "../core/time";
 import { t } from "../i18n";
-import { Details, IconButton, Spinner } from "../ui/primitives";
+import { Button, Details, IconButton, Spinner } from "../ui/primitives";
 import { DiffHost, DiffOverlay } from "./DiffView";
 import { FileRow } from "./FileRow";
 import { RefChip } from "./Graph";
@@ -47,6 +47,7 @@ export function CommitInfo({
   onHistory,
   onBlame,
   stash,
+  stashActions,
 }: {
   sessionId: string;
   sha: string;
@@ -56,6 +57,8 @@ export function CommitInfo({
   onBlame?: (path: string, rev: string) => void;
   /** Showing a stash: the header says so and parents aren't commits to jump to. */
   stash?: { index: number; message: string };
+  /** 적용 / Pop / 지우기 for the shown stash; a bare repository has nowhere to apply it. */
+  stashActions?: { offline: boolean; bare: boolean; run: (action: "apply" | "pop" | "drop") => void };
 }) {
   const menu = useMenu();
   /** Bumped when a file is opened from the keyboard: focus goes into its diff. */
@@ -201,6 +204,22 @@ export function CommitInfo({
                 </button>
               )}
             </>
+          )}
+          {stashActions && (
+            <div className="ci-acts">
+              <Button className="xs" tip={t("적용하고 Stash는 남기기")} disabled={stashActions.offline || stashActions.bare} onClick={() => stashActions.run("apply")}>
+                <ArchiveRestore size={13} />
+                {t("적용")}
+              </Button>
+              <Button className="xs" tip={t("Pop: 적용하고 지우기")} disabled={stashActions.offline || stashActions.bare} onClick={() => stashActions.run("pop")}>
+                <ArrowRightLeft size={13} />
+                {t("Pop")}
+              </Button>
+              <Button className="xs" disabled={stashActions.offline} onClick={() => stashActions.run("drop")}>
+                <Trash2 size={13} />
+                {t("지우기")}
+              </Button>
+            </div>
           )}
           <div className="ci-author">
             <Avatar name={author} email={email} size="lg" fetch />

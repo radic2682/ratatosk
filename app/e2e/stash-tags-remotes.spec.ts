@@ -200,6 +200,23 @@ test.describe("stash: contents", () => {
     await expect(files.filter({ hasText: "svg-renderer.ts" }).locator(".badge")).toHaveAttribute("aria-label", "삭제");
   });
 
+  test("the stash view applies, pops and drops; a stash that is gone leaves the view", async ({ page }) => {
+    await open(page, "stashview");
+    const panel = view(page).locator(".panel-body").filter({ has: page.locator(".ci-acts") });
+    await expect(panel.getByRole("button", { name: "적용" })).toBeEnabled();
+    await panel.getByRole("button", { name: "지우기" }).click();
+    await confirmBtn(page, "지우기").click();
+    await expect(stashRows(page)).toHaveCount(1);
+    await expect(view(page).locator(".ci-acts")).toHaveCount(0);
+    await expect(view(page).getByRole("tab", { name: "작업 중인 변경" })).toHaveAttribute("aria-selected", "true");
+
+    await stashRows(page).first().click();
+    await view(page).locator(".ci-acts").getByRole("button", { name: "Pop" }).click();
+    await expect(view(page).locator(".ci-acts")).toHaveCount(0);
+    expect(await requests(page, "stashDrop")).toHaveLength(1);
+    expect(await requests(page, "stashPop")).toHaveLength(1);
+  });
+
   test("view from the row menu", async ({ page }) => {
     await openPlain(page);
     await stash(page, "작업 중").click({ button: "right" });
