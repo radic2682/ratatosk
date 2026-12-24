@@ -43,17 +43,57 @@ const GEO_VARS: Record<keyof Geometry, string> = {
   dim: "--graph-dim",
 };
 
-/** Reads the graph tokens (numbers in px) into GEO; returns true when anything changed. */
-export function readGeometry(get: (name: string) => string): boolean {
+/** The unscaled sizes; GEO is these at the graph zoom level. */
+const BASE: Geometry = { ...GEO };
+let scale = 1;
+
+/** The graph zoom level GEO is at (1 = 100%). */
+export const graphScale = () => scale;
+/** Lines and text grow and shrink half as fast as the layout, so they stay readable and light. */
+export const softScale = (k = scale) => 1 + (k - 1) / 2;
+
+function applyScale(): boolean {
+  const k = scale;
+  const half = (v: number) => Math.round(v * 2) / 2;
+  const next: Geometry = {
+    row: Math.round(BASE.row * k),
+    lane: Math.round(BASE.lane * k),
+    pad: Math.round(BASE.pad * k),
+    node: BASE.node * k,
+    merge: BASE.merge * k,
+    ring: BASE.ring * k,
+    ringMerge: BASE.ringMerge * k,
+    gap: BASE.gap * softScale(k),
+    line: BASE.line * softScale(k),
+    elbow: BASE.elbow * k,
+    // Never smaller than a readable 7px; disks too small for that draw no initials at all.
+    initials: k < 1 ? Math.max(Math.min(BASE.initials, 7), half(BASE.initials * k)) : BASE.initials * k,
+    dim: BASE.dim,
+  };
   let changed = false;
-  for (const k of Object.keys(GEO_VARS) as (keyof Geometry)[]) {
-    const v = parseFloat(get(GEO_VARS[k]));
-    if (Number.isFinite(v) && v > 0 && GEO[k] !== v) {
-      GEO[k] = v;
+  for (const key of Object.keys(next) as (keyof Geometry)[]) {
+    if (GEO[key] !== next[key]) {
+      GEO[key] = next[key];
       changed = true;
     }
   }
   return changed;
+}
+
+/** Scales the graph geometry (graph zoom). */
+export function setGraphScale(k: number) {
+  if (k === scale) return;
+  scale = k;
+  applyScale();
+}
+
+/** Reads the graph tokens (numbers in px, at 100%) into GEO; returns true when anything changed. */
+export function readGeometry(get: (name: string) => string): boolean {
+  for (const k of Object.keys(GEO_VARS) as (keyof Geometry)[]) {
+    const v = parseFloat(get(GEO_VARS[k]));
+    if (Number.isFinite(v) && v > 0) BASE[k] = v;
+  }
+  return applyScale();
 }
 
 /** Initials are drawn only on disks large enough to read them. */
@@ -95,8 +135,8 @@ export const MSG_MIN = 280;
 /** Every state starts the graph pane's content this far from its left edge (chips, or lane 0's dot). */
 export const LEFT_INSET = 12;
 
-export function graphWidth(laneCount: number, max: number): number {
-  return Math.min(max, Math.max(GRAPH_MIN_W, GEO.pad * 2 + laneCount * GEO.lane));
+export function graphWidth(laneCount: number, max: number, min = GRAPH_MIN_W): number {
+  return Math.min(max, Math.max(min, GEO.pad * 2 + laneCount * GEO.lane));
 }
 
 /** Width the chip and graph columns share: the pane less the fixed columns and MSG_MIN. */
@@ -117,20 +157,21 @@ export interface ColumnFit {
  * up to GRAPH_SHARE of the pane (or the width the user dragged); the chip column takes what is
  * left up to its need, so chips truncate (and then show only a count) before lanes are cut.
  */
-export function fitColumns(o: { paneW: number; fixed: number; laneCount: number; chipNeed: number; graphMax: number; userW: number | null }): ColumnFit {
+export function fitColumns(o: { paneW: number; fixed: number; laneCount: number; chipNeed: number; graphMax: number; userW: number | null; minW?: number }): ColumnFit {
   const budget = columnBudget(o.paneW, o.fixed);
   // With chips on screen the chip column keeps room for a count pill (CHIP_MIN).
-  const graphRoom = Math.max(GRAPH_MIN_W, budget - (o.chipNeed > 0 ? CHIP_MIN : REF_GUTTER));
-  const graphW = o.userW !== null ? Math.max(GRAPH_MIN_W, Math.min(o.userW, graphRoom)) : Math.min(graphWidth(o.laneCount, o.graphMax), graphRoom);
-  const refRoom = Math.max(REF_GUTTER, budget - graphW);
-  const refW = o.chipNeed > 0 ? Math.max(Math.min(CHIP_MIN, o.chipNeed), Math.min(o.chipNeed, refRoom)) : REF_GUTTER;
+  const gutter = refGutter();
+  const graphRoom = Math.max(GRAPH_MIN_W, budget - (o.chipNeed > 0 ? CHIP_MIN : gutter));
+  const graphW = o.userW !== null ? Math.max(GRAPH_MIN_W, Math.min(o.userW, graphRoom)) : Math.min(graphWidth(o.laneCount, o.graphMax, o.minW), graphRoom);
+  const refRoom = Math.max(gutter, budget - graphW);
+  const refW = o.chipNeed > 0 ? Math.max(Math.min(CHIP_MIN, o.chipNeed), Math.min(o.chipNeed, refRoom)) : gutter;
   return { refW, graphW, clipped: lanesWidth(o.laneCount) > graphW + 4 };
 }
 
 /** x of a row's dot in the graph column: its lane, or pinned inside the right edge when the lane is cut off. */
 export function dotX(lane: number, graphW: number): { x: number; pinned: boolean } {
   const x = laneX(lane);
-  const max = graphW - GEO.node - PIN_MARK;
+  const max = graphW - GEO.node - PIN_MARK * scale;
   return x > max ? { x: Math.max(GEO.pad, max), pinned: true } : { x, pinned: false };
 }
 /** Room right of a pinned dot for its overflow mark. */
@@ -180,7 +221,7 @@ export const HEAD_GLOW = 2.5;
 /** Photo nodes use the same disk radius and gap as initials disks: no border (style B2). */
 export function clipRadius(merge: boolean, head: boolean): number {
   // HEAD: room for the ring and its glow.
-  if (head) return (merge ? GEO.ringMerge : GEO.ring) + HEAD_GLOW;
+  if (head) return (merge ? GEO.ringMerge : GEO.ring) + HEAD_GLOW * scale;
   return (merge ? GEO.merge : GEO.node) + GEO.gap;
 }
 
@@ -249,6 +290,8 @@ export function shade(color: string, pct: number): string {
  * puts lane 0's dot (pad − node from the graph column's left) at LEFT_INSET from the pane edge.
  */
 export const REF_GUTTER = LEFT_INSET - (16 - 9);
+/** REF_GUTTER at the graph zoom level. */
+export const refGutter = () => Math.max(0, LEFT_INSET - (GEO.pad - GEO.node));
 export const REF_MAX = 240;
 /** Narrowest chip column while chips are on screen: room for a count pill. */
 export const CHIP_MIN = 48;
@@ -274,7 +317,7 @@ export function chipGroupWidth(chips: Chip[], measure: (text: string) => number)
 /** Column width for the rows on screen. */
 export function refColumnWidth(groups: number[], max = REF_MAX): number {
   const need = Math.max(0, ...groups);
-  return need === 0 ? REF_GUTTER : Math.min(max, Math.max(REF_GUTTER, need));
+  return need === 0 ? refGutter() : Math.min(max, Math.max(refGutter(), need));
 }
 
 // ───────────── compact Log encoding ─────────────

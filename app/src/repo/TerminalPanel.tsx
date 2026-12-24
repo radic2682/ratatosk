@@ -49,7 +49,25 @@ function themeOf() {
   };
 }
 
-function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target: string; cwd: string; visible: boolean; theme: string; onExit: () => void; focusNonce: number }) {
+/** A line to run, from the command palette. */
+export interface TermRun {
+  line: string;
+  nonce: number;
+}
+
+interface TermHandle {
+  /** Runs the line in this shell; false when it is not waiting for a command. */
+  take(line: string): boolean;
+}
+
+/** The shell is ready once it has printed something and then stayed quiet this long. */
+const READY_QUIET_MS = 400;
+/** A shell that prints nothing gets its lines anyway: the pty keeps them until it reads. */
+const READY_MAX_MS = 10_000;
+/** The text left of the cursor ends like a prompt (not a pager, an editor or a half-typed line). */
+const PROMPT_END = /[$#%>❯➜»λ✗✔]\s*$/;
+
+function TermView({ target, cwd, visible, theme, onExit, focusNonce, queue, onHandle }: { target: string; cwd: string; visible: boolean; theme: string; onExit: () => void; focusNonce: number; queue: string[]; onHandle: (h: TermHandle | null) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -117,9 +135,52 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
     // exiting) other terminals' output must not pile up here.
     let opening = true;
     let alive = true;
+    const send = (s: string) => idRef.current && void bridge.terminalWrite(idRef.current, b64(enc.encode(s))).catch(() => {});
+    // Lines from the palette wait in `queue` until the shell is ready.
+    let ready = false;
+    let dead = false;
+    let quiet = 0;
+    let latest = 0;
+    const flush = () => {
+      if (!ready || !idRef.current) return;
+      if (queue.length) term.scrollToBottom();
+      for (const l of queue.splice(0)) send(`${l}\r`);
+    };
+    const settle = () => {
+      ready = true;
+      clearTimeout(quiet);
+      clearTimeout(latest);
+      flush();
+    };
+    const atPrompt = () => {
+      const b = term.buffer.active;
+      return b.type === "normal" && PROMPT_END.test(b.getLine(b.baseY + b.cursorY)?.translateToString(false, 0, b.cursorX) ?? "");
+    };
+    onHandle({
+      take: (l) => {
+        if (dead || (ready && !atPrompt())) return false;
+        queue.push(l);
+        flush();
+        return true;
+      },
+    });
+    let printed = false;
     const handle = (p: TerminalPayload) => {
-      if (p.data) term.write(unb64(p.data));
+      if (p.data) {
+        const bytes = unb64(p.data);
+        term.write(bytes);
+        if (!ready) {
+          // Escape sequences alone (ConPTY clearing the screen) are not a prompt yet.
+          printed ||= /\S/.test(new TextDecoder().decode(bytes).replace(/\x1b(\][^\x07\x1b]*(\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|.)/g, ""));
+          if (printed) {
+            clearTimeout(quiet);
+            quiet = window.setTimeout(settle, READY_QUIET_MS);
+          }
+        }
+      }
       if (p.exit) {
+        dead = true;
+        queue.length = 0;
         term.write(`\r\n\x1b[2m${t("터미널이 끝났습니다.")}${p.exit.code !== null ? ` (${p.exit.code})` : ""}\x1b[0m\r\n`);
         idRef.current = null;
         exitRef.current();
@@ -139,15 +200,18 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
         }
         idRef.current = terminalId;
         opening = false;
+        latest = window.setTimeout(settle, READY_MAX_MS);
         for (const p of early.splice(0)) if (p.terminalId === terminalId) handle(p);
       })
       .catch((e) => {
         opening = false;
         early.length = 0;
+        dead = true;
+        queue.length = 0;
         term.write(`\x1b[31m${t("터미널을 열지 못했습니다.")}\x1b[0m ${toRpcError(e).message}\r\n`);
       });
 
-    const data = term.onData((s) => idRef.current && void bridge.terminalWrite(idRef.current, b64(enc.encode(s))).catch(() => {}));
+    const data = term.onData(send);
     const bin = term.onBinary((s) => idRef.current && void bridge.terminalWrite(idRef.current, btoa(s)).catch(() => {}));
     const resize = term.onResize(({ cols, rows }) => idRef.current && void bridge.terminalResize(idRef.current, cols, rows).catch(() => {}));
     const ro = new ResizeObserver(() => {
@@ -162,6 +226,9 @@ function TermView({ target, cwd, visible, theme, onExit, focusNonce }: { target:
     ro.observe(el);
     return () => {
       alive = false;
+      clearTimeout(quiet);
+      clearTimeout(latest);
+      onHandle(null);
       ro.disconnect();
       off();
       data.dispose();
@@ -209,6 +276,8 @@ export function TerminalPanel({
   onHeight,
   onHide,
   focusNonce,
+  run,
+  onRunTaken,
 }: {
   target: string;
   cwd: string;
@@ -218,20 +287,34 @@ export function TerminalPanel({
   onHeight: (h: number) => void;
   onHide: () => void;
   focusNonce: number;
+  run?: TermRun | null;
+  onRunTaken?: () => void;
 }) {
   const seq = useRef(1);
-  const [tabs, setTabs] = useState<{ key: number; title: string; exited: boolean }[]>(() => [{ key: 1, title: hostLabel, exited: false }]);
+  const [tabs, setTabs] = useState<{ key: number; title: string; exited: boolean; queue: string[] }[]>(() => [{ key: 1, title: hostLabel, exited: false, queue: [] }]);
+  const handles = useRef(new Map<number, TermHandle>());
+  const ran = useRef(0);
   const [cur, setCur] = useState(1);
 
-  const add = () => {
+  const add = (queue: string[] = []) => {
     const key = ++seq.current;
-    setTabs((ts) => [...ts, { key, title: hostLabel, exited: false }]);
+    setTabs((ts) => [...ts, { key, title: hostLabel, exited: false, queue }]);
     setCur(key);
   };
   // Shown again after its last tab was closed: start a new shell.
   useEffect(() => {
-    if (!tabs.length) add();
+    if (!tabs.length && !run) add();
   }, [focusNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A line from the palette goes to the current terminal, or to a new one when that one has exited
+  // or is busy (a pager, an editor, a running command).
+  useEffect(() => {
+    if (!run || run.nonce === ran.current) return;
+    ran.current = run.nonce;
+    onRunTaken?.();
+    const tab = tabs.find((x) => x.key === cur);
+    if (tab && !tab.exited && handles.current.get(cur)?.take(run.line)) return;
+    add([run.line]);
+  }, [run]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = (key: number) => {
     const rest = tabs.filter((x) => x.key !== key);
     setTabs(rest);
@@ -277,7 +360,7 @@ export function TerminalPanel({
             </button>
           </div>
         ))}
-        <IconButton tip={t("새 터미널")} className="sm" onClick={add}>
+        <IconButton tip={t("새 터미널")} className="sm" onClick={() => add()}>
           <Plus size={14} />
         </IconButton>
         <span className="flex1" />
@@ -287,7 +370,7 @@ export function TerminalPanel({
       </div>
       <div className="term-body">
         {tabs.map((tb) => (
-          <TermView key={tb.key} target={target} cwd={cwd} visible={tb.key === cur} theme={theme} focusNonce={focusNonce} onExit={() => setTabs((ts) => ts.map((x) => (x.key === tb.key ? { ...x, exited: true } : x)))} />
+          <TermView key={tb.key} target={target} cwd={cwd} visible={tb.key === cur} theme={theme} focusNonce={focusNonce} queue={tb.queue} onHandle={(h) => void (h ? handles.current.set(tb.key, h) : handles.current.delete(tb.key))} onExit={() => setTabs((ts) => ts.map((x) => (x.key === tb.key ? { ...x, exited: true } : x)))} />
         ))}
       </div>
     </div>

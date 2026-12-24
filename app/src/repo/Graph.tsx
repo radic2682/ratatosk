@@ -6,6 +6,9 @@ import {
   clipRadius,
   connectorSpans,
   HEAD_GLOW,
+  graphScale,
+  setGraphScale,
+  softScale,
   columnsFor,
   edgeShape,
   GRAPH_MAX_W,
@@ -37,6 +40,8 @@ import { initials } from "../core/text";
 import { absTime, relTime } from "../core/time";
 import { avatars, updateAvatarDpr, useAvatarVersion } from "../ui/avatars";
 import { useZoom } from "../ui/zoom";
+import { useGraphTheme } from "../ui/graphTheme";
+import { stepGraphZoom, useGraphZoom } from "../ui/graphZoom";
 import { t } from "../i18n";
 import type { GraphOrder, GraphRow } from "../protocol";
 import { useGraphDrag, type GraphDnd, type RowDnd } from "./useGraphDrag";
@@ -53,6 +58,10 @@ const SCROLLBAR = 10;
 const FADE_W = 28;
 /** Chip connectors stop this far before the node centre. */
 const CONNECTOR_STOP = 14;
+/** The graph column at 100% with two lanes: room for the header button. */
+const GRAPH_HEAD_W = 72;
+/** Wheel travel that makes one zoom step: under one mouse notch, several touchpad pinch events. */
+const WHEEL_STEP = 50;
 
 interface Palette {
   lanes: string[];
@@ -116,6 +125,11 @@ export function Graph(p: GraphProps) {
   // scrolling) and of the rows on screen (what it fits at rest); 0 until a row has loaded.
   const [laneCount, setLaneCount] = useState(0);
   const [laneVisible, setLaneVisible] = useState(0);
+  // Graph zoom: GEO is scaled here, before anything below reads it.
+  const gz = useGraphZoom();
+  setGraphScale(gz);
+  const fz = softScale(gz);
+  const graphTheme = useGraphTheme();
   const [palette, setPalette] = useState<Palette>(() => readPalette());
   const avatarVersion = useAvatarVersion();
 
@@ -123,7 +137,13 @@ export function Graph(p: GraphProps) {
   const count = p.total + wipOff;
   // 설정 → 그래프: SHA column on/off and the date format (rows re-render when it changes).
   const prefs = usePrefs();
-  const cols = useMemo(() => columnsFor(width, prefs.showSha), [width, prefs.showSha]);
+  // Zoomed in, the chip column may grow with the chip text, and the date column widens for a full
+  // date and time (relative dates, names and SHAs still fit, so the message keeps its room).
+  const cols = useMemo(() => {
+    const c = columnsFor(width, prefs.showSha);
+    const wide = (v: number) => Math.round(v * Math.max(1, fz));
+    return { ...c, refMax: wide(c.refMax), date: prefs.dateFormat === "absolute" ? wide(c.date) : c.date };
+  }, [width, prefs.showSha, prefs.dateFormat, fz]);
   const [userW, setUserW] = useState<number | null>(() => readJson<number | null>("ratatosk.graphW", null));
   // Branch-chip column follows the widest chip group on screen; while scrolling it may open
   // for the chips within a screen of the view (chipAround), so it is open before they arrive.
@@ -141,10 +161,12 @@ export function Graph(p: GraphProps) {
   };
   // Message keeps MSG_MIN; lanes get up to GRAPH_SHARE of the pane; chips take what is left.
   const fixed = cols.author + cols.date + cols.sha + SCROLLBAR;
-  const fitFor = (chips: number, lanes = laneCount) => fitColumns({ paneW: width, fixed, laneCount: Math.max(2, lanes), chipNeed: Math.min(chips, REF_MAX, cols.refMax), graphMax: cols.graphMax, userW });
+  // Zoomed out, a repository with one or two lanes keeps the graph column wide enough for its header.
+  const minW = gz < 1 ? GRAPH_HEAD_W : GRAPH_MIN_W;
+  const fitFor = (chips: number, lanes = laneCount) => fitColumns({ paneW: width, fixed, laneCount: Math.max(2, lanes), chipNeed: Math.min(chips, Math.round(REF_MAX * Math.max(1, fz)), cols.refMax), graphMax: cols.graphMax, userW: userW === null ? null : Math.round(userW * gz), minW });
   // What is laid out: the fit at rest; during a scroll gesture the columns only widen
   // (graphColumns.ts). A new pane size or dragged width applies at once.
-  const sizeKey = `${width}|${fixed}|${userW}|${cols.graphMax}|${cols.refMax}`;
+  const sizeKey = `${width}|${fixed}|${userW}|${cols.graphMax}|${cols.refMax}|${gz}`;
   const held = useRef<{ key: string; w: ColumnWidths } | null>(null);
   const prevHeld = held.current;
   const atRest = fitFor(chipNeed, laneVisible);
@@ -162,13 +184,13 @@ export function Graph(p: GraphProps) {
     let last = w0;
     const move = (ev: PointerEvent) => {
       last = Math.max(GRAPH_MIN_W, Math.min(GRAPH_MAX_W, w0 + ev.clientX - x0));
-      setUserW(last);
+      setUserW(Math.round(last / gz));
     };
     const up = () => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
-      writeJson("ratatosk.graphW", last);
+      writeJson("ratatosk.graphW", Math.round(last / gz));
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -193,7 +215,7 @@ export function Graph(p: GraphProps) {
     // Theme tokens apply on the next frame after data-theme flips.
     const id = requestAnimationFrame(() => setPalette(readPalette()));
     return () => cancelAnimationFrame(id);
-  }, [p.theme]);
+  }, [p.theme, graphTheme]);
 
   // M8: Chromium caps layout heights (~33M px). Above MAX_VIRT the scroll space is
   // compressed: scrollTop maps to a real offset, and rows are placed relative to it.
@@ -267,7 +289,7 @@ export function Graph(p: GraphProps) {
     // Chip column width for the rows on screen.
     if (!measureRef.current) measureRef.current = document.createElement("canvas").getContext("2d");
     const mctx = measureRef.current;
-    if (mctx) mctx.font = `600 12px ${palette.font}`;
+    if (mctx) mctx.font = `600 ${12 * fz}px ${palette.font}`;
     const measure = (s: string) => (mctx ? mctx.measureText(s).width : s.length * 7);
     let onScreen = 0;
     let near = 0;
@@ -280,7 +302,7 @@ export function Graph(p: GraphProps) {
     }
     setChipNeed(onScreen);
     setChipAround(near);
-  }, [first, height, count, p.version, wipOff, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [first, height, count, p.version, wipOff, avatarVersion, gz]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
       if (scrollIdle.current) clearTimeout(scrollIdle.current);
@@ -378,6 +400,9 @@ export function Graph(p: GraphProps) {
     ctx.clip();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+    const k = graphScale();
+    const soft = softScale();
+    const fadeW = FADE_W * k;
     const col = (c: number) => palette.lanes[laneIndex(c)];
     const yOf = (d: number) => (d - start) * GEO.row + GEO.row / 2;
     const rowAt = (d: number) => (d >= wipOff && d < count ? p.get(d - wipOff) : undefined);
@@ -415,7 +440,7 @@ export function Graph(p: GraphProps) {
       const r = rowAt(d);
       if (!r || r.refs.length === 0 || !chipsOf(r.refs).length) continue;
       const { x } = dotX(r.lane, graphW);
-      const xEnd = x - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
+      const xEnd = x - Math.max(CONNECTOR_STOP * k, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
       if (xEnd <= 0) continue;
       const y = yOf(d);
       const crossings: number[] = [];
@@ -425,7 +450,7 @@ export function Graph(p: GraphProps) {
       // Across many lanes the broken line gets busy, so it steps back.
       ctx.globalAlpha = crossings.filter((cx) => cx < xEnd).length > 2 ? 0.26 : 0.4;
       ctx.strokeStyle = col(chipsOf(r.refs)[0].color);
-      ctx.lineWidth = 2;
+      ctx.lineWidth = GEO.line;
       ctx.lineCap = "butt";
       ctx.beginPath();
       for (const [a, b] of connectorSpans(0, xEnd, crossings, GEO.line / 2 + 1.5, 5)) {
@@ -470,10 +495,10 @@ export function Graph(p: GraphProps) {
     if (p.hasWip && p.headRow !== null && start <= p.headRow + wipOff) {
       ctx.save();
       ctx.globalAlpha = dim;
-      ctx.setLineDash([4, 3]);
+      ctx.setLineDash([4 * k, 3 * k]);
       // Keeps the dashes still while the drawn window moves.
       ctx.lineDashOffset = start === 0 ? 0 : (start - 1) * GEO.row;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = GEO.line;
       ctx.strokeStyle = wipColor;
       ctx.beginPath();
       ctx.moveTo(laneX(wipLane), start === 0 ? yOf(0) : -GEO.row);
@@ -554,11 +579,11 @@ export function Graph(p: GraphProps) {
     if (clipped) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
-      const g = ctx.createLinearGradient(graphW - FADE_W, 0, graphW, 0);
+      const g = ctx.createLinearGradient(graphW - fadeW, 0, graphW, 0);
       g.addColorStop(0, "rgba(0,0,0,0)");
       g.addColorStop(1, "rgba(0,0,0,1)");
       ctx.fillStyle = g;
-      ctx.fillRect(graphW - FADE_W, 0, FADE_W, h);
+      ctx.fillRect(graphW - fadeW, 0, fadeW, h);
       ctx.restore();
     }
 
@@ -570,13 +595,13 @@ export function Graph(p: GraphProps) {
       if (d < wipOff) {
         ctx.save();
         // A whole number of dashes around the circle, so there is no seam.
-        const dash = (Math.PI * (GEO.node - 1)) / 8;
+        const dash = (Math.PI * (GEO.node - GEO.line / 2)) / 8;
         ctx.setLineDash([dash, dash]);
-        ctx.lineWidth = 2;
+        ctx.lineWidth = GEO.line;
         ctx.globalAlpha = dim;
         ctx.strokeStyle = wipColor;
         ctx.beginPath();
-        ctx.arc(laneX(wipLane), y, GEO.node - 1, 0, Math.PI * 2);
+        ctx.arc(laneX(wipLane), y, GEO.node - GEO.line / 2, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
         continue;
@@ -592,14 +617,14 @@ export function Graph(p: GraphProps) {
         // The commit's lane is past the edge: keep its dot in view and point right.
         ctx.save();
         ctx.strokeStyle = c;
-        ctx.lineWidth = 1.75;
+        ctx.lineWidth = 1.75 * soft;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        const ax = x + GEO.node + 3;
+        const ax = x + GEO.node + 3 * k;
         ctx.beginPath();
-        ctx.moveTo(ax, y - 3.5);
-        ctx.lineTo(ax + 3.5, y);
-        ctx.lineTo(ax, y + 3.5);
+        ctx.moveTo(ax, y - 3.5 * k);
+        ctx.lineTo(ax + 3.5 * k, y);
+        ctx.lineTo(ax, y + 3.5 * k);
         ctx.stroke();
         ctx.restore();
       }
@@ -610,19 +635,19 @@ export function Graph(p: GraphProps) {
         ctx.beginPath();
         ctx.arc(x, y, ring, 0, Math.PI * 2);
         ctx.globalAlpha = Math.max(alpha, 0.75) * 0.28;
-        ctx.lineWidth = HEAD_GLOW * 2;
+        ctx.lineWidth = HEAD_GLOW * 2 * k;
         ctx.stroke();
         ctx.globalAlpha = Math.max(alpha, 0.75);
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.5 * soft;
         ctx.stroke();
         ctx.globalAlpha = alpha;
       }
       if (merge) {
         // A small hollow ring: reads as a join, not as a commit of its own.
         ctx.strokeStyle = c;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = GEO.line;
         ctx.beginPath();
-        ctx.arc(x, y, GEO.merge - 1, 0, Math.PI * 2);
+        ctx.arc(x, y, GEO.merge - GEO.line / 2, 0, Math.PI * 2);
         ctx.stroke();
         continue;
       }
@@ -654,7 +679,51 @@ export function Graph(p: GraphProps) {
     ctx.restore();
     if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start, w: graphW });
   };
-  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, p.selected, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, p.selected, wipOff, dpr, count, avatarVersion, gz]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ctrl + wheel zooms the graph, one level per notch. A native listener, because React's wheel
+  // events are passive and the webview would zoom the whole page too.
+  const wheelAt = useRef<number | null>(null);
+  useEffect(() => {
+    const el = rootRef.current!;
+    let travel = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      travel = Math.sign(e.deltaY) === Math.sign(travel) ? travel + e.deltaY : e.deltaY;
+      if (Math.abs(travel) < WHEEL_STEP) return;
+      const dir = travel < 0 ? 1 : -1;
+      travel = 0;
+      const box = scrollRef.current?.getBoundingClientRect();
+      wheelAt.current = box ? Math.max(0, e.clientY - box.top) : null;
+      stepGraphZoom(dir);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // After a zoom change the row under the pointer (from the wheel), else the selected row on
+  // screen, else the top row, stays where it was. A hidden tab does this once it is shown.
+  const geoSeen = useRef({ gz, row: GEO.row, top: 0 });
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const was = geoSeen.current;
+    if (!el || !el.clientHeight) return;
+    if (was.gz !== gz) {
+      let y = wheelAt.current;
+      wheelAt.current = null;
+      if (y === null) {
+        const sel = p.selected === null ? -1 : p.selected * was.row - was.top;
+        y = sel >= 0 && sel < el.clientHeight ? sel : 0;
+      }
+      // Keyboard and menu keep the row's top edge; the wheel keeps the point under the pointer.
+      const at = (was.top + y) / was.row;
+      el.scrollTop = Math.max(0, at * GEO.row - y) / ratio;
+      setTop(el.scrollTop);
+      geoSeen.current = { gz, row: GEO.row, top: el.scrollTop * ratio };
+    } else geoSeen.current = { gz, row: GEO.row, top: realTop };
+  }, [gz, realTop, height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {
@@ -782,8 +851,11 @@ export function Graph(p: GraphProps) {
     );
   }
 
+  // The rows follow the graph zoom; the tokens on <html> stay at 100% (the canvas reads those).
+  const zoomVars = { ["--graph-row" as string]: `${GEO.row}px`, ["--gfz" as string]: fz } as React.CSSProperties;
+
   return (
-    <div className="graph" ref={rootRef}>
+    <div className="graph" ref={rootRef} style={gz === 1 ? undefined : zoomVars}>
       <div className="ghead">
         <div className="ghead-ref" style={REF_W}>
           {refW > 64 ? t("브랜치") : ""}

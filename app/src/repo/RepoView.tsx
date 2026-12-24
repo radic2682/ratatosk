@@ -1,5 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { setZoom, ZOOMS, zoomLabel } from "../ui/zoom";
+import { graphThemeLabels, GRAPH_THEMES } from "../core/graphThemes";
+import { getGraphTheme, setGraphTheme } from "../ui/graphTheme";
+import { getGraphZoom, GRAPH_ZOOMS, setGraphZoom, stepGraphZoom } from "../ui/graphZoom";
+import { GraphThemeSwatch } from "../ui/GraphThemeSwatch";
 import { planSteps, type PlanRow } from "../core/rebase";
 import { chipDrops, meldPlan, moveRange, refuseReason, reorderPlan, type ChipTarget, type DropPlan, type MoveRange } from "../core/dnd";
 import { redoLabel, undoLabel } from "../core/undo";
@@ -182,6 +186,13 @@ export function RepoView({
   const [term, setTerm] = useState<{ open: boolean; mounted: boolean; nonce: number }>({ open: false, mounted: false, nonce: 0 });
   const [termH, setTermH] = useState(() => readJson<number>("ratatosk.termH", 240));
   const toggleTerm = useStable(() => setTerm((s) => ({ open: !s.open, mounted: true, nonce: s.nonce + 1 })));
+  /** A command typed in the palette, waiting for the terminal panel to take it. */
+  const [termRun, setTermRun] = useState<{ line: string; nonce: number } | null>(null);
+  const termRunSeq = useRef(0);
+  const runInTerminal = useStable((line: string) => {
+    setTermRun({ line, nonce: ++termRunSeq.current });
+    setTerm((s) => ({ open: true, mounted: true, nonce: s.nonce + 1 }));
+  });
   /** Asks the changes panel to open the merge editor on a path (conflict banner). */
   const [mergeReq, setMergeReq] = useState<{ path: string; nonce: number } | null>(null);
   /** A message for the commit box after Ctrl+Z undid a commit. */
@@ -1182,7 +1193,7 @@ export function RepoView({
       { kind: "header", label: "Gitflow" },
       ...extras.flowItems(),
       { kind: "sep" },
-      { label: t("명령 찾기"), kbd: "Ctrl P", read: true, onSelect: () => open((c) => <CommandPalette actions={actions} onClose={c} />) },
+      { label: t("명령 찾기"), kbd: "Ctrl P", read: true, onSelect: openPalette },
       { label: t("단축키"), icon: <Keyboard size={13} />, kbd: "Ctrl /", read: true, onSelect: () => open((c) => <ShortcutsDialog onClose={c} />) },
     ]),
   );
@@ -1201,6 +1212,20 @@ export function RepoView({
           writeJson(`ratatosk.order:${repoKey}`, o);
         },
       })),
+      { kind: "sep" },
+      {
+        kind: "sub",
+        label: t("테마"),
+        read: true,
+        items: GRAPH_THEMES.map((id) => ({ label: graphThemeLabels()[id], swatch: <GraphThemeSwatch id={id} />, checked: getGraphTheme() === id, read: true, onSelect: () => setGraphTheme(id) })),
+      },
+      {
+        kind: "sub",
+        label: t("크기"),
+        tip: t("Ctrl을 누른 채 휠을 돌려도 바뀝니다."),
+        read: true,
+        items: GRAPH_ZOOMS.map((z) => ({ label: zoomLabel(z), checked: getGraphZoom() === z, read: true, onSelect: () => setGraphZoom(z) })),
+      },
     ]);
   };
 
@@ -1302,6 +1327,11 @@ export function RepoView({
 
   // ───────────── command palette ─────────────
 
+  const openPalette = () => {
+    const blocked = ro ? t("읽기 전용 저장소에서는 터미널을 쓸 수 없습니다") : offline ? t("서버에 연결되어 있지 않습니다") : !target ? t("이 탭에서는 터미널을 쓸 수 없습니다") : undefined;
+    open((c) => <CommandPalette actions={actions} shell={{ blocked, run: runInTerminal }} onClose={c} />);
+  };
+
   const actions: Action[] = useMemo(() => {
     const all = buildActions();
     return ro ? all.filter((a) => isReadOnlyAction(a.id)) : all;
@@ -1328,6 +1358,10 @@ export function RepoView({
       { id: "undo", group: g.repo, label: api.undo.undo ? undoLabel(api.undo.undo) : t("되돌릴 작업이 없습니다"), kbd: "Ctrl Z", disabled: offline || !api.undo.undo || !!api.undo.undo.blocked, run: () => void doUndo(false) },
       { id: "redo", group: g.repo, label: api.undo.redo ? redoLabel(api.undo.redo) : t("다시 실행할 작업이 없습니다"), kbd: "Ctrl Shift Z", disabled: offline || !api.undo.redo || !!api.undo.redo.blocked, run: () => void doUndo(true) },
       ...ZOOMS.map((z) => ({ id: `zoom:${z}`, group: g.view, label: t("화면 크기 {z}", { z: zoomLabel(z) }), kbd: z === 1 ? "Ctrl 0" : undefined, run: () => setZoom(z) })),
+      { id: "gzoom:in", group: g.view, label: t("그래프 크게"), run: () => stepGraphZoom(1) },
+      { id: "gzoom:out", group: g.view, label: t("그래프 작게"), run: () => stepGraphZoom(-1) },
+      { id: "gzoom:reset", group: g.view, label: t("그래프 크기 100%"), run: () => stepGraphZoom(0) },
+      ...GRAPH_THEMES.map((id) => ({ id: `gtheme:${id}`, group: g.view, label: t("그래프 테마: {name}", { name: graphThemeLabels()[id] }), run: () => setGraphTheme(id) })),
       { id: "settings", group: g.app, label: t("설정…"), kbd: "Ctrl ,", run: () => openSettings() },
       { id: "tour", group: g.app, label: t("화면 안내 다시 보기"), run: startTour },
       { id: "example", group: g.app, label: t("예제 저장소로 둘러보기"), run: openDemo },
@@ -1358,7 +1392,7 @@ export function RepoView({
         searchRef.current?.focus();
       } else if ((e.ctrlKey || e.metaKey) && k === "p") {
         e.preventDefault();
-        if (!document.querySelector(".scrim")) open((c) => <CommandPalette actions={actions} onClose={c} />);
+        if (!document.querySelector(".scrim")) openPalette();
       } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y") && !isEditable(e.target)) {
         if (document.querySelector(".scrim")) return;
         e.preventDefault();
@@ -1394,7 +1428,7 @@ export function RepoView({
       const b = api.get(9)?.sha;
       if (a && b) setSide({ kind: "compare", from: b, to: a, fromLabel: b.slice(0, 7), toLabel: a.slice(0, 7) });
     }
-    if (isDemo("palette")) open((c) => <CommandPalette actions={actions} onClose={c} />);
+    if (isDemo("palette")) openPalette();
     if (isDemo("rebase")) {
       const onto = api.get(3)?.sha;
       if (onto) openRebase(onto, onto.slice(0, 7));
@@ -1586,6 +1620,8 @@ export function RepoView({
                     theme={theme}
                     height={termH}
                     focusNonce={term.nonce}
+                    run={termRun}
+                    onRunTaken={() => setTermRun(null)}
                     onHeight={(h) => {
                       const max = Math.max(160, (paneRef.current?.clientHeight ?? 600) - 160);
                       const v = Math.round(Math.max(120, Math.min(max, h)));

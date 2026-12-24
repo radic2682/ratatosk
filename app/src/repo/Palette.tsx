@@ -5,6 +5,7 @@ import { Keyboard, Search } from "lucide-react";
 import { t } from "../i18n";
 import { Button, Modal } from "../ui/primitives";
 import { cx } from "../ui/util";
+import { cmdHistory, parseCmdLine, rememberCmd } from "../core/cmdLine";
 
 export interface Action {
   id: string;
@@ -12,7 +13,18 @@ export interface Action {
   group: string;
   kbd?: string;
   disabled?: boolean;
+  /** Tooltip, e.g. why it is disabled. */
+  tip?: string;
+  /** The label is a command line: show all of it, spaces kept. */
+  code?: boolean;
   run: () => void;
+}
+
+/** Where a typed command goes: the repo tab's terminal. */
+export interface Shell {
+  /** Why commands cannot run here. */
+  blocked?: string;
+  run: (line: string) => void;
 }
 
 /** Every word of the query must appear (case-insensitive) in label or group. */
@@ -25,12 +37,32 @@ export function matchAction(a: Action, q: string): boolean {
     .every((w) => hay.includes(w));
 }
 
-export function CommandPalette({ actions, onClose }: { actions: Action[]; onClose: () => void }) {
+export function CommandPalette({ actions, shell, onClose }: { actions: Action[]; shell?: Shell; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [cur, setCur] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const shown = useMemo(() => actions.filter((a) => matchAction(a, q)), [actions, q]);
+  const line = shell ? parseCmdLine(q) : null;
+  const history = useMemo(cmdHistory, []);
+  // A typed command: "run it" first, then recent commands that start the same way.
+  const commandItems = (): Action[] => {
+    const item = (id: string, group: string, label: string, cmd: string): Action => ({
+      id,
+      group,
+      label,
+      code: true,
+      disabled: !!shell!.blocked,
+      tip: shell!.blocked,
+      run: () => {
+        rememberCmd(cmd);
+        shell!.run(cmd);
+      },
+    });
+    const { cmd, prefix } = line!;
+    const recent = history.filter((h) => h.startsWith(prefix) && h !== cmd).map((h) => item(`hist:${h}`, t("최근 명령"), h, h));
+    return cmd ? [item("cmd:run", t("터미널"), t("실행: {cmd}", { cmd }), cmd), ...recent] : recent;
+  };
+  const shown = line ? commandItems() : actions.filter((a) => matchAction(a, q));
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
@@ -67,12 +99,12 @@ export function CommandPalette({ actions, onClose }: { actions: Action[]; onClos
           <kbd>Esc</kbd>
         </div>
         <div className="palette-list" ref={listRef} role="listbox">
-          {shown.length === 0 && <div className="menu-empty">{t("맞는 명령이 없습니다")}</div>}
+          {shown.length === 0 && <div className="menu-empty">{line ? (shell!.blocked ?? t("실행할 명령을 이어서 입력하세요")) : t("맞는 명령이 없습니다")}</div>}
           {shown.map((a, i) => {
             const head = a.group !== lastGroup ? (lastGroup = a.group) : null;
             return (
               <div key={a.id}>
-                {head && !q && <div className="menu-h">{head}</div>}
+                {head && (line ? a.id !== "cmd:run" : !q) && <div className="menu-h">{head}</div>}
                 <button
                   type="button"
                   data-i={i}
@@ -80,17 +112,19 @@ export function CommandPalette({ actions, onClose }: { actions: Action[]; onClos
                   aria-selected={i === cur}
                   className={cx("menu-i", i === cur && "cur")}
                   disabled={a.disabled}
+                  data-tip={a.tip}
                   onMouseEnter={() => setCur(i)}
                   onClick={() => run(a)}
                 >
-                  <span className="menu-t">{a.label}</span>
-                  {q && <span className="palette-group">{a.group}</span>}
+                  <span className={cx("menu-t", a.code && "palette-cmd")}>{a.label}</span>
+                  {line ? a.id === "cmd:run" && <span className="palette-group">{a.tip ?? a.group}</span> : q && <span className="palette-group">{a.group}</span>}
                   {a.kbd && <kbd className="menu-kbd">{a.kbd}</kbd>}
                 </button>
               </div>
             );
           })}
         </div>
+        {!q && shell && !shell.blocked && <div className="palette-hint">{t("git 명령을 바로 칠 수도 있습니다")}</div>}
       </div>
     </div>,
     document.body,
@@ -99,7 +133,7 @@ export function CommandPalette({ actions, onClose }: { actions: Action[]; onClos
 
 /** Keyboard shortcuts; docs/shortcuts.md mirrors this list. */
 export const SHORTCUTS: { keys: string; what: string }[] = [
-  { keys: "Ctrl P / Ctrl Shift P", what: "명령 찾기" }, // i18n-ignore
+  { keys: "Ctrl P / Ctrl Shift P", what: "명령 찾기, git 명령 실행" }, // i18n-ignore
   { keys: "Ctrl K / Ctrl F", what: "커밋 검색" }, // i18n-ignore
   { keys: "Ctrl /", what: "단축키 보기" }, // i18n-ignore
   { keys: "Ctrl `", what: "터미널 열고 닫기" }, // i18n-ignore
@@ -107,6 +141,7 @@ export const SHORTCUTS: { keys: string; what: string }[] = [
   { keys: "Ctrl Z", what: "마지막 작업 되돌리기" }, // i18n-ignore
   { keys: "Ctrl Shift Z / Ctrl Y", what: "되돌린 작업 다시 실행" }, // i18n-ignore
   { keys: "Ctrl = / Ctrl - / Ctrl 0", what: "화면 크게, 작게, 100%" }, // i18n-ignore
+  { keys: "Ctrl 휠", what: "그래프만 크게, 작게" }, // i18n-ignore
   { keys: "Ctrl T", what: "새 탭" }, // i18n-ignore
   { keys: "Ctrl W", what: "탭 닫기" }, // i18n-ignore
   { keys: "Ctrl Tab / Ctrl Shift Tab", what: "다음/이전 탭" }, // i18n-ignore
@@ -120,7 +155,7 @@ export const SHORTCUTS: { keys: string; what: string }[] = [
 ];
 
 /** Key names that are words, not key caps. */
-const TRANSLATED_KEYS = new Set(["메뉴 키", "Shift 클릭"]); // i18n-ignore
+const TRANSLATED_KEYS = new Set(["메뉴 키", "Shift 클릭", "Ctrl 휠"]); // i18n-ignore
 
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (

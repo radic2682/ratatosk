@@ -11,6 +11,8 @@ export type MenuItem =
       kind?: "item";
       label: string;
       icon?: ReactNode;
+      /** A small picture before the label, shown with the check mark (graph themes). */
+      swatch?: ReactNode;
       kbd?: string;
       danger?: boolean;
       disabled?: boolean;
@@ -236,6 +238,7 @@ export function Menu({ state, onClose }: { state: MenuState; onClose: () => void
           onClick={() => onClick(i)}
         >
           <span className="menu-ic">{leaf?.checked ? <Check size={13} /> : it.icon}</span>
+          {leaf?.swatch}
           {leaf?.hint ? (
             <span className="menu-col">
               <span className="menu-t">{it.label}</span>

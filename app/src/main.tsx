@@ -10,12 +10,14 @@ import { CrashGuard } from "./app/Crash";
 import { removeBootShell, wireBootShell } from "./boot";
 import { getLang } from "./i18n";
 import { initZoom } from "./ui/zoom";
+import { initGraphTheme } from "./ui/graphTheme";
 import { initPlatform } from "./ui/platform";
 
 wireBootShell();
 document.documentElement.lang = getLang();
 
 initZoom();
+initGraphTheme();
 initPlatform();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

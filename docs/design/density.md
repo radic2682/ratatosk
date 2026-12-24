@@ -33,6 +33,21 @@ Toolbar row (since the toolbar redesign): the toolbar and the right panel's tab 
 Everything derives from tokens in `app/src/ui/tokens.css`; the canvas reads the
 graph sizes from CSS variables so a single place controls them.
 
+## Graph zoom and themes
+
+Graph zoom is separate from the UI zoom: 70% / 80% / 90% / 100% / 115% / 130% / 150%, from
+`Ctrl` + wheel over the graph, the 그래프 header menu or the command palette; remembered per
+machine (`ratatosk.graphZoom`). The `--graph-*` tokens are the 100% sizes. Row height, lane
+width, padding and node radii scale in full (row 21 to 45px); line widths and text (message,
+author, date, SHA, chips, row photos) change half as fast, so the smallest row text is 10.2px.
+Initials never go under 7px and disks smaller than 14px (70%) draw none.
+
+Graph themes (`ratatosk.graphTheme`) replace only the lane colours, `--lane-0` to `--lane-7`,
+everywhere they appear: 기본, 선명, 파스텔, 색약 배려 (Okabe-Ito hues), Nord, Solarized,
+따뜻한 색, 흑백. Each has light and dark values in `ui/tokens.css`;
+`core/graphThemes.test.ts` checks 3:1 against the row backgrounds, 4.5:1 for initials (except
+the default light colours, 3:1) and the distance between lanes. 파스텔 uses dark initials.
+
 ## UI zoom
 
 - Settings menu and status bar: 화면 크기 80% / 90% / 100% / 110% / 125% / 150%.

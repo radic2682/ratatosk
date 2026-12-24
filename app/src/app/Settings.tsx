@@ -10,6 +10,9 @@ import { getAvatarPref, setAvatarPref, type AvatarPref } from "../ui/avatars";
 import { getLangPref, setLangPref, t, type LangPref } from "../i18n";
 import { Modal, Switch } from "../ui/primitives";
 import { Select } from "../ui/Select";
+import { graphThemeLabels, GRAPH_THEMES, type GraphThemeId } from "../core/graphThemes";
+import { setGraphTheme, useGraphTheme } from "../ui/graphTheme";
+import { GraphThemeSwatch } from "../ui/GraphThemeSwatch";
 import type { ThemePref } from "../ui/theme";
 import { useScrollFade } from "../ui/useScrollFade";
 import { cx } from "../ui/util";
@@ -72,6 +75,7 @@ export function SettingsDialog({
   const [section, setSection] = useState<SettingsSection>(initial);
   const prefs = usePrefs();
   const zoom = useZoom();
+  const graphTheme = useGraphTheme();
   const [lang, setLang] = useState<LangPref>(getLangPref);
   const [avatar, setAvatar] = useState<AvatarPref>(getAvatarPref);
   // For the "no account connected" note under 프로필 사진 (a local file read, no network).
@@ -185,6 +189,14 @@ export function SettingsDialog({
   } else if (section === "graph") {
     body = (
       <>
+        <Row label={t("그래프 테마")} desc={t("그래프의 선, 점, 브랜치 이름표 색을 바꿉니다.")}>
+          <Select<GraphThemeId>
+            label={t("그래프 테마")}
+            value={graphTheme}
+            options={GRAPH_THEMES.map((id) => ({ value: id, label: graphThemeLabels()[id], swatch: <GraphThemeSwatch id={id} /> }))}
+            onChange={setGraphTheme}
+          />
+        </Row>
         <Row label={t("그래프 순서")} desc={t("순서를 따로 고르지 않은 저장소에 씁니다. 저장소마다 그래프 머리글에서 바꿀 수 있습니다.")}>
           <Select<GraphOrder>
             label={t("그래프 순서")}

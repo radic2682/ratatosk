@@ -79,12 +79,12 @@
 .lp-left,
 .lp-right {
   min-height: 0;
-  border: 1px solid var(--hairline);
   border-radius: var(--r-md);
   background: var(--paper);
 }
 .lp-left {
   overflow-y: auto;
+  background: var(--chrome);
   padding: 2px 6px 8px;
 }
 .lp-right {

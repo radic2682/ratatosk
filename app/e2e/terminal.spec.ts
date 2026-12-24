@@ -275,3 +275,54 @@ test.describe("terminal", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("commands typed into the palette", () => {
+  const palette = (page: Page) => page.getByRole("dialog", { name: "명령" });
+  const type = async (page: Page, q: string) => {
+    // Ctrl+P belongs to the shell while the terminal has the focus: leave it first.
+    await view(page).locator(".graph-pane [role=row]").first().click();
+    await page.keyboard.press("Control+p");
+    await palette(page).getByRole("textbox", { name: "명령 찾기" }).fill(q);
+  };
+
+  test("runs in the docked terminal, opening it, and is offered again", async ({ page }) => {
+    await open(page, "main");
+    await type(page, "git status");
+    await expect(palette(page).getByRole("option").first()).toHaveText(/실행: git status/);
+    await page.keyboard.press("Enter");
+    await expect(panel(page)).toBeVisible();
+    await shows(page, /\$ git status\nOn branch feature\/graph-canvas/);
+    // The same shell takes the next one.
+    await type(page, "> pwd");
+    await page.keyboard.press("Enter");
+    await shows(page, /\$ pwd\n\/home\/dev\/projects\/ratatosk\n/);
+    await expect(panel(page).getByRole("tab")).toHaveCount(1);
+    // Recent commands, newest first.
+    await type(page, "> ");
+    await expect(palette(page).getByRole("option")).toHaveText(["pwd", "git status"]);
+    await palette(page).getByRole("textbox").fill("git ");
+    await expect(palette(page).getByRole("option")).toHaveText(["git status"]);
+  });
+
+  test("a half-typed line is left alone: the command gets a new terminal", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await focusTerm(page);
+    await page.keyboard.type("rm -r");
+    await type(page, "git status");
+    await page.keyboard.press("Enter");
+    await expect(panel(page).getByRole("tab")).toHaveCount(2);
+    await shows(page, /\$ git status\nOn branch/, 1);
+    expect(await screen(page, 0)).toMatch(/\$ rm -r$/);
+  });
+
+  test("after the last terminal was closed, one new terminal runs it", async ({ page }) => {
+    await open(page, "terminal");
+    await shows(page, /\$$/);
+    await panel(page).getByRole("button", { name: "터미널 닫기" }).click();
+    await type(page, "git status");
+    await page.keyboard.press("Enter");
+    await expect(panel(page).getByRole("tab")).toHaveCount(1);
+    await shows(page, /\$ git status\nOn branch/);
+  });
+});

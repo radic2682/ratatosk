@@ -427,6 +427,15 @@ terminal inside a pseudo terminal (ConPTY on Windows, a pty on macOS/Linux, via 
 - Lifetime: Windows: job object (kill-on-close). macOS/Linux: ssh leads its pty session;
   closing kills the process group, and if the app dies the pty master closes and the kernel
   hangs up the session. All terminals are closed on page reload and app exit.
+- Commands from the palette (Ctrl+P): input starting with `git ` (or any command after `>` / `$ `) offers
+  "실행: …". The line (one line, control characters removed, otherwise verbatim) plus Enter goes
+  through `terminal_write` to the same repo tab's current terminal, opening the panel first. A new
+  terminal is used when there is none, or the current one has exited or does not look like it is at a
+  prompt (alternate screen, or the text before the cursor does not end like one). A new shell gets
+  the line after its first output and 400 ms of quiet (10 s at most). No flags or environment are
+  added, and no RPC: the file watcher or poll refreshes the views. The last 20 commands are kept in
+  `localStorage` (`ratatosk.cmdHistory`; URLs with a password are not stored). Disabled in a
+  read-only view and while offline.
 - UI side (to do, xterm.js): listen to `ratatosk://terminal` before `terminal_open` (or buffer
   by id) so no output is lost; send `onData` as base64 UTF-8 and `onBinary` as base64 bytes;
   call `terminal_resize` from the fit addon; on tab close call `terminal_close`.
@@ -728,6 +737,8 @@ what is sent where (or every time, with "보내기 전에 항상 확인"). Never
 
 Look: light, white rounded panes on #ececec, Pretendard, 36px bars, 28px buttons; the left
 sidebar uses the same light chrome as the rest. Colors live in `app/src/ui/tokens.css`.
+The graph has named lane colour themes and its own zoom (docs/design/density.md, "Graph zoom and
+themes"); both are remembered per machine.
 
 Screens/parts:
 1. Connect: host list from ssh config + free-form field; connecting state; prompt dialog.

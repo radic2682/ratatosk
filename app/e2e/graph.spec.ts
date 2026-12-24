@@ -576,3 +576,89 @@ test.describe("graph: pane layout", () => {
     await expect(colResize(page)).toHaveAttribute("aria-label", "그래프 칸 너비");
   });
 });
+
+const lane0 = (page: Page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--lane-0").trim());
+const canvasPixels = (page: Page) => view(page).locator("canvas.gcanvas").evaluate((c: HTMLCanvasElement) => c.toDataURL());
+const openSub = async (page: Page, name: string) => {
+  await headBtn(page).click();
+  await menu(page).getByRole("menuitem", { name }).click();
+};
+
+test.describe("graph: themes", () => {
+  test("the header menu switches the lane colours, redraws the graph and survives a reload", async ({ page }) => {
+    await open(page, "main");
+    await expect.poll(() => lane0(page)).toBe("#0278d7");
+    const before = await canvasPixels(page);
+    await openSub(page, "테마");
+    await expect(menu(page).getByRole("menuitemcheckbox", { name: "기본" })).toHaveAttribute("aria-checked", "true");
+    await menu(page).getByRole("menuitemcheckbox", { name: "흑백" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-graph-theme", "mono");
+    await expect.poll(() => lane0(page)).not.toBe("#0278d7");
+    await expect.poll(() => canvasPixels(page)).not.toBe(before);
+    await page.reload();
+    await expect(rows(page).nth(1)).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-graph-theme", "mono");
+  });
+
+  test("Settings lists the themes with a sample picture each", async ({ page }) => {
+    await open(page, "main");
+    await page.keyboard.press("Control+,");
+    await page.getByRole("tab", { name: "그래프" }).click();
+    await page.getByRole("button", { name: /^그래프 테마/ }).click();
+    await expect(menu(page).getByRole("menuitemcheckbox")).toHaveCount(8);
+    await expect(menu(page).locator(".gswatch")).toHaveCount(8);
+    await menu(page).getByRole("menuitemcheckbox", { name: "색약 배려" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-graph-theme", "cvd");
+  });
+});
+
+test.describe("graph: zoom", () => {
+  const rowHeight = async (page: Page) => Math.round((await rows(page).nth(2).boundingBox())!.height);
+
+  test("Ctrl + wheel steps the size, keeps the row under the pointer and is remembered", async ({ page }) => {
+    await open(page, "main");
+    expect(await rowHeight(page)).toBe(30);
+    const grid = view(page).locator(".grows");
+    await grid.evaluate((el) => (el.scrollTop = 1500));
+    const box = (await grid.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + 195;
+    const under = () => page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest(".grow")?.getAttribute("data-d"), [x, y] as const);
+    await expect.poll(under).toBe("56");
+    await page.mouse.move(x, y);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -100);
+    await expect.poll(() => rowHeight(page)).toBe(35);
+    await expect.poll(under).toBe("56");
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => rowHeight(page)).toBe(30);
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => rowHeight(page)).toBe(27);
+    await expect.poll(under).toBe("56");
+    await page.keyboard.up("Control");
+    // The page itself did not zoom.
+    expect(await page.evaluate(() => [window.devicePixelRatio, document.documentElement.style.getPropertyValue("zoom")])).toEqual([1, ""]);
+    await page.reload();
+    await expect(rows(page).nth(2)).toBeVisible();
+    expect(await rowHeight(page)).toBe(27);
+  });
+
+  for (const [level, h] of [["70%", 21], ["150%", 45]] as const) {
+    test(`at ${level} rows do not clip their text and the keyboard still reaches the far end`, async ({ page }) => {
+      await open(page, "main");
+      await openSub(page, "크기");
+      await menu(page).getByRole("menuitemcheckbox", { name: level }).click();
+      await expect.poll(() => rowHeight(page)).toBe(h);
+      const clipped = await rows(page)
+        .nth(1)
+        .locator(".c-msg, .c-date, .ref, .av")
+        .evaluateAll((els, max) => els.filter((e) => e.getBoundingClientRect().height > max).length, h);
+      expect(clipped).toBe(0);
+      await rows(page).nth(1).click();
+      await page.keyboard.press("End");
+      await expect(view(page).locator('.graph-pane .grow[aria-rowindex="5001"]')).toBeInViewport();
+      await page.keyboard.press("Home");
+      await expect(rows(page).first()).toBeInViewport();
+    });
+  }
+});

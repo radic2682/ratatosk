@@ -5,7 +5,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable |
+| `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable; `git …` (or `>` and any command) runs in the terminal |
 | `Ctrl+K` / `Ctrl+F` | Search commits |
 | `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+,` | Open settings |
@@ -13,6 +13,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | `Ctrl+Z` | Undo the last operation made in Ratatosk (not inside text fields) |
 | `Ctrl+Shift+Z` / `Ctrl+Y` | Redo |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / back to 100% |
+| `Ctrl`+wheel over the graph | Zoom the graph only (rows, lanes, nodes) |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |

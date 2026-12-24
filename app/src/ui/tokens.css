@@ -138,15 +138,6 @@
   --badge-r: #3b7dd8;
   --badge-x: #b42318;
 
-  /* Graph lanes (GraphRow.color % 8). The canvas reads these once per theme change. */
-  --lane-0: #0278d7;
-  --lane-1: #7c49c9;
-  --lane-2: #1a9951;
-  --lane-3: #c5770b;
-  --lane-4: #bf3a90;
-  --lane-5: #07929a;
-  --lane-6: #738d07;
-  --lane-7: #cc342d;
   /* Ref chips: tint strength, and the text on the filled HEAD chip */
   --chip-a: 12%;
   --chip-head-fg: #ffffff;
@@ -251,14 +242,6 @@
   --scroll-thumb: rgb(200 200 200 / 22%);
   --scroll-thumb-hover: rgb(200 200 200 / 38%);
 
-  --lane-0: #6baffa;
-  --lane-1: #b491f9;
-  --lane-2: #62d286;
-  --lane-3: #fba952;
-  --lane-4: #f381c5;
-  --lane-5: #43d4df;
-  --lane-6: #c4ca49;
-  --lane-7: #f9786a;
   --chip-a: 19%;
   --chip-head-fg: #0e1116;
   --node-ink: #141414;
@@ -280,4 +263,180 @@
   --syn-attr: #ff9f9a;
   --syn-meta: #9aa0a6;
   --syn-var: #ffa198;
+}
+
+/* Graph lanes (GraphRow.color % 8), one set per graph theme (core/graphThemes.ts); the canvas reads
+   them after a theme change. They are scoped by attribute so a swatch can show a theme that is not
+   the active one. Contrast and lane distance are checked in core/graphThemes.test.ts. */
+:root,
+[data-graph-theme="default"] {
+  --lane-0: #0278d7;
+  --lane-1: #7c49c9;
+  --lane-2: #1a9951;
+  --lane-3: #c5770b;
+  --lane-4: #bf3a90;
+  --lane-5: #07929a;
+  --lane-6: #738d07;
+  --lane-7: #cc342d;
+}
+:root[data-theme="dark"],
+:root[data-theme="dark"] [data-graph-theme="default"] {
+  --lane-0: #6baffa;
+  --lane-1: #b491f9;
+  --lane-2: #62d286;
+  --lane-3: #fba952;
+  --lane-4: #f381c5;
+  --lane-5: #43d4df;
+  --lane-6: #c4ca49;
+  --lane-7: #f9786a;
+}
+[data-graph-theme="vivid"] {
+  --lane-0: #006bd0;
+  --lane-1: #8122dc;
+  --lane-2: #008822;
+  --lane-3: #b25b00;
+  --lane-4: #c90084;
+  --lane-5: #007e83;
+  --lane-6: #797a01;
+  --lane-7: #c90115;
+}
+:root[data-theme="dark"][data-graph-theme="vivid"],
+:root[data-theme="dark"] [data-graph-theme="vivid"] {
+  --lane-0: #64a8fe;
+  --lane-1: #af79fe;
+  --lane-2: #58de65;
+  --lane-3: #ffa25f;
+  --lane-4: #ff6fbb;
+  --lane-5: #0edee7;
+  --lane-6: #dadb3e;
+  --lane-7: #fe5f55;
+}
+[data-graph-theme="pastel"] {
+  --lane-0: #558ac0;
+  --lane-1: #9079bb;
+  --lane-2: #51996d;
+  --lane-3: #b37c44;
+  --lane-4: #b86d98;
+  --lane-5: #44969f;
+  --lane-6: #8d8f42;
+  --lane-7: #c66b59;
+  --on-lane: #141414;
+  --node-ink: #141414;
+  --chip-head-fg: #141414;
+}
+:root[data-theme="dark"][data-graph-theme="pastel"],
+:root[data-theme="dark"] [data-graph-theme="pastel"] {
+  --lane-0: #94c8fe;
+  --lane-1: #c5adf2;
+  --lane-2: #9be5b4;
+  --lane-3: #fec38a;
+  --lane-4: #f3a3d0;
+  --lane-5: #88d8e2;
+  --lane-6: #dcdf90;
+  --lane-7: #f59c8a;
+}
+[data-graph-theme="cvd"] {
+  --lane-0: #366fea;
+  --lane-1: #897000;
+  --lane-2: #00453e;
+  --lane-3: #ae54a4;
+  --lane-4: #004d84;
+  --lane-5: #794400;
+  --lane-6: #372a00;
+  --lane-7: #5a656e;
+}
+:root[data-theme="dark"][data-graph-theme="cvd"],
+:root[data-theme="dark"] [data-graph-theme="cvd"] {
+  --lane-0: #4dcefe;
+  --lane-1: #e3aa00;
+  --lane-2: #95c89a;
+  --lane-3: #fee0e8;
+  --lane-4: #2f99ec;
+  --lane-5: #cf8230;
+  --lane-6: #ffd118;
+  --lane-7: #8c94a0;
+}
+[data-graph-theme="nord"] {
+  --lane-0: #42699a;
+  --lane-1: #8a6386;
+  --lane-2: #5f7e4d;
+  --lane-3: #a85d3a;
+  --lane-4: #9e3c4a;
+  --lane-5: #3a7d89;
+  --lane-6: #8e7231;
+  --lane-7: #494c7c;
+}
+:root[data-theme="dark"][data-graph-theme="nord"],
+:root[data-theme="dark"] [data-graph-theme="nord"] {
+  --lane-0: #83ace2;
+  --lane-1: #c299be;
+  --lane-2: #aacc98;
+  --lane-3: #eb9a75;
+  --lane-4: #e17882;
+  --lane-5: #90d3df;
+  --lane-6: #edce8d;
+  --lane-7: #9398ce;
+}
+[data-graph-theme="solarized"] {
+  --lane-0: #0273b5;
+  --lane-1: #625fb3;
+  --lane-2: #727b01;
+  --lane-3: #917200;
+  --lane-4: #c52a7a;
+  --lane-5: #03827d;
+  --lane-6: #b74a01;
+  --lane-7: #c70b18;
+}
+:root[data-theme="dark"][data-graph-theme="solarized"],
+:root[data-theme="dark"] [data-graph-theme="solarized"] {
+  --lane-0: #49a8f2;
+  --lane-1: #9392ec;
+  --lane-2: #b7c436;
+  --lane-3: #e7bf4a;
+  --lane-4: #fe75b1;
+  --lane-5: #57d3cc;
+  --lane-6: #ff8d57;
+  --lane-7: #fe645a;
+}
+[data-graph-theme="warm"] {
+  --lane-0: #b71c0f;
+  --lane-1: #a06b01;
+  --lane-2: #c52a7a;
+  --lane-3: #b75502;
+  --lane-4: #853896;
+  --lane-5: #626501;
+  --lane-6: #80293d;
+  --lane-7: #734c2c;
+}
+:root[data-theme="dark"][data-graph-theme="warm"],
+:root[data-theme="dark"] [data-graph-theme="warm"] {
+  --lane-0: #fe6e5a;
+  --lane-1: #feb644;
+  --lane-2: #fe87b9;
+  --lane-3: #fe9c63;
+  --lane-4: #d384e6;
+  --lane-5: #f0d676;
+  --lane-6: #db7b8b;
+  --lane-7: #edc09c;
+}
+[data-graph-theme="mono"] {
+  --lane-0: #131c26;
+  --lane-1: #5c544b;
+  --lane-2: #070f19;
+  --lane-3: #6d645b;
+  --lane-4: #212934;
+  --lane-5: #7d746b;
+  --lane-6: #2f3843;
+  --lane-7: #4d453c;
+}
+:root[data-theme="dark"][data-graph-theme="mono"],
+:root[data-theme="dark"] [data-graph-theme="mono"] {
+  --lane-0: #f1f7ff;
+  --lane-1: #b7aea4;
+  --lane-2: #cfdbea;
+  --lane-3: #9c9389;
+  --lane-4: #dee9f8;
+  --lane-5: #c5bcb1;
+  --lane-6: #c1ccdb;
+  --lane-7: #a9a096;
 }

@@ -36,5 +36,5 @@ export function readOnlyItems(items: MenuItem[]): MenuItem[] {
 
 /** Command palette entries a read-only tab keeps (everything else writes, or needs a work tree). */
 export function isReadOnlyAction(id: string): boolean {
-  return id.startsWith("zoom:") || ["fetch", "picker", "search", "showall", "keys", "settings", "tour", "example", "launchpad", "workspaces"].includes(id);
+  return ["zoom:", "gzoom:", "gtheme:"].some((p) => id.startsWith(p)) || ["fetch", "picker", "search", "showall", "keys", "settings", "tour", "example", "launchpad", "workspaces"].includes(id);
 }

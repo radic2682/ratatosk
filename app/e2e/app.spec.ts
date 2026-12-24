@@ -510,7 +510,7 @@ test.describe("shortcuts list and command palette", () => {
     await page.keyboard.press("Control+/");
     const d = dialog(page);
     await expect(d).toContainText("단축키");
-    await expect(d.locator("tbody tr")).toHaveCount(18);
+    await expect(d.locator("tbody tr")).toHaveCount(19);
     await expect(d.locator("tr", { hasText: "새 탭" }).locator("kbd")).toHaveText(["Ctrl", "T"].length ? /Ctrl T/ : "");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);

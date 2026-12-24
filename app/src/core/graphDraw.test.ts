@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHIP_MIN, chipGroupWidth, clipRadius, columnsFor, connectorSpans, HEAD_GLOW, dotX, edgeShape, fitColumns, GEO, laneX, LEFT_INSET, MSG_MIN, PIN_MARK, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
+import { CHIP_MIN, chipGroupWidth, clipRadius, columnsFor, connectorSpans, HEAD_GLOW, dotX, edgeShape, fitColumns, GEO, laneX, LEFT_INSET, MSG_MIN, PIN_MARK, refGutter, REF_GUTTER, REF_MAX, setGraphScale, showInitials, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
 
 describe("graph drawing (style B2)", () => {
   it("picks the elbow side for each kind of lane change", () => {
@@ -104,5 +104,26 @@ describe("graph pane columns", () => {
     const p = dotX(30, 200);
     expect(p.pinned).toBe(true);
     expect(p.x + GEO.node + PIN_MARK).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("graph zoom", () => {
+  it("scales the layout together and comes back to the same numbers", () => {
+    const base = { ...GEO };
+    setGraphScale(1.5);
+    expect(GEO.row).toBe(45);
+    expect(GEO.lane).toBe(30);
+    expect(GEO.node).toBeCloseTo(base.node * 1.5);
+    expect(GEO.dim).toBe(base.dim);
+    expect(refGutter()).toBeLessThan(REF_GUTTER);
+    setGraphScale(0.7);
+    expect(GEO.row).toBe(21);
+    // The HEAD ring stays inside a small row, and disks too small for initials draw none.
+    expect(GEO.ring + HEAD_GLOW * 0.7 * 0.7).toBeLessThanOrEqual(GEO.row / 2 + 0.5);
+    expect(showInitials()).toBe(false);
+    setGraphScale(0.8);
+    expect(GEO.initials).toBeGreaterThanOrEqual(7);
+    setGraphScale(1);
+    expect(GEO).toEqual(base);
   });
 });
