@@ -180,7 +180,7 @@ test.describe("stash: contents", () => {
   test("stashview preset: the right panel shows the stash, its files and the commit it was made on", async ({ page }) => {
     await open(page, "stashview");
     const panel = view(page).locator(".panel-body");
-    await expect(panel.locator(".ci-title")).toHaveText("WIP on main: 실험용 레인 간격");
+    await expect(panel.locator(".ci-title")).toHaveText("main · 실험용 레인 간격");
     await expect(view(page).getByRole("tab", { name: "Stash" })).toHaveAttribute("aria-selected", "true");
     const files = panel.getByRole("listbox", { name: "바뀐 파일" }).getByRole("option");
     await expect(files).toHaveCount(1);

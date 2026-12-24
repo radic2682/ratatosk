@@ -4,6 +4,8 @@ import { Check, ChevronDown, Cloud, Diamond, GitBranch, GitCommitHorizontal } fr
 import {
   chipsOf,
   clipRadius,
+  connectorSpans,
+  HEAD_GLOW,
   columnsFor,
   edgeShape,
   GRAPH_MAX_W,
@@ -27,6 +29,7 @@ import {
   type Chip,
   type Cols,
 } from "../core/graph";
+import { branchPath, type BranchPath } from "../core/graphPath";
 import { EASE_MS, holdColumns, laneNeed, laneWindow, SETTLE_MS, tweenAt, tweenDone, type ColumnWidths, type Tween } from "../core/graphColumns";
 import { usePrefs, type DateFormat } from "../core/prefs";
 import { readJson, writeJson } from "../core/storage";
@@ -43,7 +46,7 @@ import { perfMark, perfOn } from "../core/perf";
 
 const OVERSCAN = 10;
 const MAX_VIRT = 12_000_000;
-const BOTTOM_SPACE = 60; // room for the floating status bar
+const BOTTOM_SPACE = 0; // the status bar is docked below the graph
 /** The rows scroll box's scrollbar, taken from the pane width before columns are fitted. */
 const SCROLLBAR = 10;
 /** Lines of lanes past the graph column's edge fade out over this width. */
@@ -343,6 +346,9 @@ export function Graph(p: GraphProps) {
   }, [refW, graphW, sizeKey, seen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => cancelAnimationFrame(tweenRaf.current), []);
 
+  // The selected commit's branch, kept while only the view moves.
+  const pathRef = useRef<{ key: string; path: BranchPath } | null>(null);
+
   // Draw lanes for the rendered window (style B2: filled initial disks, rounded elbows,
   // a transparent gap around every node made with an even-odd clip, not a halo).
   // Runs on every change below and on every easing frame, at the shown graph width.
@@ -391,8 +397,20 @@ export function Graph(p: GraphProps) {
     const wipLane = headRowData?.lane ?? 0;
     const wipColor = headRowData ? col(headRowData.color) : palette.muted;
 
+    // The selected commit's branch: drawn at full strength, everything else dimmed. Nothing
+    // is dimmed without a selected commit, or when its branch is nowhere in the window.
+    let path: BranchPath | null = null;
+    if (p.selected !== null && p.selected >= wipOff) {
+      const key = `${p.selected}|${p.version}|${p.gen}|${wipOff}|${p.total}`;
+      if (pathRef.current?.key !== key) pathRef.current = { key, path: branchPath(rowAt, p.selected) };
+      const found = pathRef.current.path;
+      found.extend(Math.max(wipOff, start - 1), end);
+      for (let d = start; d < end && !path; d++) if (found.nodes.has(d) || found.bands.has(d)) path = found;
+    }
+    const dim = path ? GEO.dim : 1;
+
     // Connectors from the ref chips (left column) to their node, drawn first so every lane
-    // passes over them: one faint continuous line, never broken into dashes by lane gaps.
+    // passes over them, with a small gap on both sides of each line they cross.
     for (let d = Math.max(wipOff, start); d < end; d++) {
       const r = rowAt(d);
       if (!r || r.refs.length === 0 || !chipsOf(r.refs).length) continue;
@@ -400,14 +418,20 @@ export function Graph(p: GraphProps) {
       const xEnd = x - Math.max(CONNECTOR_STOP, clipRadius(r.parents.length > 1, isHeadRow(r)) + 1);
       if (xEnd <= 0) continue;
       const y = yOf(d);
+      const crossings: number[] = [];
+      for (const s of r.down) if (s.from !== r.lane) crossings.push(laneX(s.from));
+      if (p.hasWip && p.headRow !== null && d < p.headRow + wipOff) crossings.push(laneX(wipLane));
       ctx.save();
-      ctx.globalAlpha = 0.45;
+      // Across many lanes the broken line gets busy, so it steps back.
+      ctx.globalAlpha = crossings.filter((cx) => cx < xEnd).length > 2 ? 0.26 : 0.4;
       ctx.strokeStyle = col(chipsOf(r.refs)[0].color);
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 2;
       ctx.lineCap = "butt";
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(xEnd, y);
+      for (const [a, b] of connectorSpans(0, xEnd, crossings, GEO.line / 2 + 1.5, 5)) {
+        ctx.moveTo(a, y);
+        ctx.lineTo(b, y);
+      }
       ctx.stroke();
       ctx.restore();
     }
@@ -445,7 +469,10 @@ export function Graph(p: GraphProps) {
     // WIP: dashed line from the WIP node down to the HEAD commit.
     if (p.hasWip && p.headRow !== null && start <= p.headRow + wipOff) {
       ctx.save();
-      ctx.setLineDash([3, 5]);
+      ctx.globalAlpha = dim;
+      ctx.setLineDash([4, 3]);
+      // Keeps the dashes still while the drawn window moves.
+      ctx.lineDashOffset = start === 0 ? 0 : (start - 1) * GEO.row;
       ctx.lineWidth = 2;
       ctx.strokeStyle = wipColor;
       ctx.beginPath();
@@ -456,9 +483,10 @@ export function Graph(p: GraphProps) {
     }
 
     // Edges: row d's `down` segments span to row d+1; include the row above the window.
-    // Two passes: straight lines first, then lane changes, so a horizontal run is drawn
-    // over the lanes it crosses as one continuous line.
-    for (const pass of [0, 1])
+    // Straight lines first, then lane changes, so a horizontal run is drawn over the lanes it
+    // crosses as one continuous line (those lanes are cut around it). With a selected branch
+    // its segments are drawn last, on top and thicker.
+    for (const pass of path ? [0, 1, 2, 3] : [0, 1])
       for (let d = Math.max(wipOff, start - 1); d < end; d++) {
         const r = rowAt(d);
         if (!r) continue;
@@ -466,7 +494,10 @@ export function Graph(p: GraphProps) {
         const y = yOf(d);
         const yb = y + GEO.row;
         for (const s of r.down) {
-          if ((s.from === s.to) !== (pass === 0)) continue;
+          if ((s.from === s.to) !== (pass % 2 === 0)) continue;
+          const band = path?.bands.get(d);
+          const lit = !!band && band.from === s.from && band.to === s.to;
+          if (path && lit !== pass > 1) continue;
           const x1 = laneX(s.from);
           const x2 = laneX(s.to);
           // A join: this line ends on the column of a line that runs straight through the band.
@@ -481,7 +512,19 @@ export function Graph(p: GraphProps) {
             if (s.from === r.lane) c = r.color;
             else c = rowAt(d - 1)?.down.find((o) => o.to === s.from)?.color ?? c;
           }
+          if (shape !== "straight") {
+            // Bridge: cut the lanes running straight across the horizontal run.
+            const hy = shape === "top" ? y : shape === "bottom" ? yb : y + GEO.row / 2;
+            const lx = Math.min(s.from, s.to);
+            const hx = Math.max(s.from, s.to);
+            for (const o of r.down) {
+              if (o.from !== o.to || o.from <= lx || o.from >= hx) continue;
+              ctx.clearRect(laneX(o.from) - GEO.line, hy - GEO.line / 2 - 2, GEO.line * 2, GEO.line + 4);
+            }
+          }
           ctx.strokeStyle = col(c);
+          ctx.globalAlpha = lit ? 1 : dim;
+          if (lit) ctx.lineWidth = GEO.line + 1;
           ctx.beginPath();
           ctx.moveTo(x1, y);
           if (shape === "straight") ctx.lineTo(x2, yb);
@@ -526,8 +569,11 @@ export function Graph(p: GraphProps) {
       const y = yOf(d);
       if (d < wipOff) {
         ctx.save();
-        ctx.setLineDash([3, 3]);
+        // A whole number of dashes around the circle, so there is no seam.
+        const dash = (Math.PI * (GEO.node - 1)) / 8;
+        ctx.setLineDash([dash, dash]);
         ctx.lineWidth = 2;
+        ctx.globalAlpha = dim;
         ctx.strokeStyle = wipColor;
         ctx.beginPath();
         ctx.arc(laneX(wipLane), y, GEO.node - 1, 0, Math.PI * 2);
@@ -540,6 +586,8 @@ export function Graph(p: GraphProps) {
       const { x, pinned } = dotX(r.lane, graphW);
       const c = col(r.color);
       const merge = r.parents.length > 1;
+      const alpha = !path || path.nodes.has(d) ? 1 : GEO.dim;
+      ctx.globalAlpha = alpha;
       if (pinned) {
         // The commit's lane is past the edge: keep its dot in view and point right.
         ctx.save();
@@ -556,17 +604,26 @@ export function Graph(p: GraphProps) {
         ctx.restore();
       }
       if (isHeadRow(r)) {
-        ctx.lineWidth = 2;
+        // HEAD stays prominent even off the selected branch: a soft glow under a solid ring.
+        const ring = merge ? GEO.ringMerge : GEO.ring;
         ctx.strokeStyle = c;
         ctx.beginPath();
-        ctx.arc(x, y, merge ? GEO.ringMerge : GEO.ring, 0, Math.PI * 2);
+        ctx.arc(x, y, ring, 0, Math.PI * 2);
+        ctx.globalAlpha = Math.max(alpha, 0.75) * 0.28;
+        ctx.lineWidth = HEAD_GLOW * 2;
         ctx.stroke();
+        ctx.globalAlpha = Math.max(alpha, 0.75);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.globalAlpha = alpha;
       }
       if (merge) {
-        ctx.fillStyle = c;
+        // A small hollow ring: reads as a join, not as a commit of its own.
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(x, y, GEO.merge, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(x, y, GEO.merge - 1, 0, Math.PI * 2);
+        ctx.stroke();
         continue;
       }
       const photo = avatars.bitmap(r.email);
@@ -583,7 +640,7 @@ export function Graph(p: GraphProps) {
       }
       const g = ctx.createLinearGradient(x, y - GEO.node, x, y + GEO.node);
       g.addColorStop(0, c);
-      g.addColorStop(1, shade(c, 18));
+      g.addColorStop(1, shade(c, 14));
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(x, y, GEO.node, 0, Math.PI * 2);
@@ -597,7 +654,7 @@ export function Graph(p: GraphProps) {
     ctx.restore();
     if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start, w: graphW });
   };
-  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, p.selected, wipOff, dpr, count, avatarVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll requests (jump to commit) put the row in the middle.
   useEffect(() => {

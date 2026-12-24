@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHIP_MIN, chipGroupWidth, clipRadius, columnsFor, dotX, edgeShape, fitColumns, GEO, laneX, LEFT_INSET, MSG_MIN, PIN_MARK, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
+import { CHIP_MIN, chipGroupWidth, clipRadius, columnsFor, connectorSpans, HEAD_GLOW, dotX, edgeShape, fitColumns, GEO, laneX, LEFT_INSET, MSG_MIN, PIN_MARK, REF_GUTTER, REF_MAX, refColumnWidth, HEAD_RING, HEAD_RING_MERGE, MERGE_R, NODE_GAP, NODE_R, shade } from "./graph";
 
 describe("graph drawing (style B2)", () => {
   it("picks the elbow side for each kind of lane change", () => {
@@ -25,8 +25,17 @@ describe("graph drawing (style B2)", () => {
   it("cuts holes that clear the node, merge dot and HEAD ring", () => {
     expect(clipRadius(false, false)).toBe(NODE_R + NODE_GAP);
     expect(clipRadius(true, false)).toBe(MERGE_R + NODE_GAP);
-    expect(clipRadius(false, true)).toBe(HEAD_RING + 1);
-    expect(clipRadius(true, true)).toBe(HEAD_RING_MERGE + 1);
+    expect(clipRadius(false, true)).toBe(HEAD_RING + HEAD_GLOW);
+    expect(clipRadius(true, true)).toBe(HEAD_RING_MERGE + HEAD_GLOW);
+  });
+
+  it("breaks a connector where lane lines cross it", () => {
+    expect(connectorSpans(0, 100, [], 3)).toEqual([[0, 100]]);
+    expect(connectorSpans(0, 100, [60, 20, 20], 3)).toEqual([[0, 17], [23, 57], [63, 100]]);
+    // gaps at the ends and past the end
+    expect(connectorSpans(10, 50, [11, 49, 80], 3)).toEqual([[14, 46]]);
+    // slivers shorter than `min` are left out
+    expect(connectorSpans(0, 30, [20], 3, 8)).toEqual([[0, 17]]);
   });
 
   it("darkens colours for the node gradient", () => {

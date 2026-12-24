@@ -177,6 +177,8 @@ export function CommitInfo({
 
   const [summary, ...bodyLines] = (detail?.message ?? row?.summary ?? "").split("\n");
   const body = bodyLines.join("\n").trim();
+  // Git writes "WIP on main: …" (or "On main: …" for a named stash); show the branch and the message.
+  const stashTitle = stash ? /^(?:WIP on|On) ([^:]+): (.*)$/.exec(summary) : null;
   const longBody = body.length > 480 || body.split("\n").length > 12;
   const author = detail?.author ?? row?.author ?? "";
   const email = detail?.email ?? row?.email ?? "";
@@ -194,7 +196,16 @@ export function CommitInfo({
               ))}
             </div>
           )}
-          <h2 className="ci-title">{summary}</h2>
+          <h2 className="ci-title">
+            {stashTitle ? (
+              <>
+                <span className="ci-stash-branch">{stashTitle[1]} · </span>
+                {stashTitle[2]}
+              </>
+            ) : (
+              summary
+            )}
+          </h2>
           {body && (
             <>
               <p className={cx("ci-body", longBody && !expanded && "clamped")}>{reflow(body)}</p>
@@ -215,7 +226,7 @@ export function CommitInfo({
                 <ArrowRightLeft size={13} />
                 {t("Pop")}
               </Button>
-              <Button className="xs" disabled={stashActions.offline} onClick={() => stashActions.run("drop")}>
+              <Button className="xs danger-hover" disabled={stashActions.offline} onClick={() => stashActions.run("drop")}>
                 <Trash2 size={13} />
                 {t("지우기")}
               </Button>

@@ -11,13 +11,13 @@ text, and a UI zoom control (80%–300%) in its status bar. Ratatosk keeps its o
 |---|---|---|
 | Graph row height | 40 | 30 |
 | Lane spacing | 26 | 20 |
-| Commit node radius | 10.5 | 8 |
+| Commit node radius | 10.5 | 9 |
 | Node clip gap | +2 | +2 |
-| HEAD ring radius | 15 | 12 (merge HEAD: 8) |
-| Merge dot radius | 4.5 | 3.5 |
-| Line width | 3 | 2.25 |
+| HEAD ring radius | 15 | 12.5 (merge HEAD: 8.5) |
+| Merge ring radius (hollow) | 4.5 | 4.5 |
+| Line width | 3 | 2 |
 | Elbow radius | 12 | 9 |
-| Initials font | 8.5px bold | 7px bold (hide initials below r=7) |
+| Initials font | 8.5px bold | 8px bold (hide initials below r=7) |
 | Ref chip height | 24 | 20, radius 10, font 11.5px |
 | Graph text (message, author, date) | 13.5 / 12.5px | 12.5 / 12px |
 | Toolbar height | 48 | 40 (buttons 28 → 26) |
@@ -25,7 +25,7 @@ text, and a UI zoom control (80%–300%) in its status bar. Ratatosk keeps its o
 | Sidebar rows | 28 | 24, font 12.5px, section headers 11.5px |
 | Changes list rows | 28 | 24 |
 | Diff line height | 20 | 18, font 12px |
-| Floating status bar | 36 | 28, font 11.5px |
+| Status bar, docked under the graph | 36 | 24, font 11.5px |
 
 Everything derives from tokens in `app/src/ui/tokens.css`; the canvas reads the
 graph sizes from CSS variables so a single place controls them.

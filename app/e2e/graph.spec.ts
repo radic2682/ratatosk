@@ -90,7 +90,8 @@ test.describe("graph: rows and the work-tree row", () => {
     await open(page, "detached");
     expect(await rowCount(page)).toBe(160);
     await expect(rows(page).first()).not.toHaveClass(/wip/);
-    await expect(view(page).locator(".pick-t")).toHaveText(/^분리된 HEAD · [0-9a-f]{7}$/);
+    await expect(view(page).locator(".pick-t")).toHaveText(/^[0-9a-f]{7}$/);
+    await expect(view(page).locator(".toolbar .pick")).toHaveAccessibleName(/^분리된 HEAD · [0-9a-f]{7}$/);
     await expect(side(page).locator(".row-s", { hasText: "fix/watch-poll" }).first()).toBeVisible();
     // Remote branch label on top, no head chip anywhere.
     await expect(rows(page).first().locator(".ref")).toHaveText("origin/main");

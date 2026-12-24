@@ -200,13 +200,15 @@ export function Toolbar({
   const compact = tier >= 2;
   const folded = tier >= 3;
   const foldUndo = tier >= 5;
-  const pickIcon = tier >= 6;
+  const pickIcon = tier >= 6 && !!headBranch; // detached keeps its sha
   const foldSync = tier >= 7 && !readOnly;
   const detached = !headBranch;
   // The end of the name (or the commit) says the most: the start gives way first.
   const shortSha = headSha?.slice(0, 7) ?? "";
   const pickText = detached ? t("분리된 HEAD · {sha}", { sha: shortSha }) : headBranch;
-  const [pickHead, pickTail] = detached ? [pickText.slice(0, pickText.length - shortSha.length), shortSha] : splitTail(pickText);
+  // Detached: the commit, with a badge saying why there is no name. Button labels go before the badge.
+  const [pickHead, pickTail] = detached ? ["", shortSha] : splitTail(pickText);
+  const badge = detached && tier < 4;
   const busy = busyOp !== null;
   const noBranchTip = t("분리된 HEAD에서는 쓸 수 없습니다");
   const match = (b: Branch) => b.name.toLowerCase().includes(filter.toLowerCase());
@@ -301,17 +303,17 @@ export function Toolbar({
 
   return (
     <div className="toolbar" ref={rootRef}>
-      <div className={cx("pick-wrap", pickIcon && "narrow")} style={{ ["--tail" as string]: `${pickTail.length + (pickHead ? 2 : 0)}` }} ref={menuRef}>
+      <div className={cx("pick-wrap", detached && "detached", pickIcon && "narrow")} style={{ ["--tail" as string]: `${pickTail.length + (pickHead ? 2 : 0)}` }} ref={menuRef}>
         <button
           type="button"
           className={cx("pick", detached && "detached")}
-          aria-label={pickIcon ? pickText : undefined}
+          aria-label={pickIcon || detached ? pickText : undefined}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           data-tip={
             detached
-              ? pickIcon
+              ? !badge || pickIcon
                 ? `${pickText} · ${t("HEAD가 브랜치가 아닌 커밋을 가리킵니다")}`
                 : t("HEAD가 브랜치가 아닌 커밋을 가리킵니다")
               : pickIcon || pickHead
@@ -326,6 +328,7 @@ export function Toolbar({
             {pickHead && <span className="pick-h">{pickHead}</span>}
             <span className="pick-e">{pickTail}</span>
           </span>
+          {badge && !pickIcon && <span className="pick-badge">{t("분리된 HEAD")}</span>}
           <ChevronDown size={13} className="cv" />
         </button>
         {open && (

@@ -105,7 +105,7 @@ export function StatusBar({
   });
   const slow = stalled && !offline;
   return (
-    <div className="floatbar" role="status" ref={ref}>
+    <div className="statusbar" role="status" ref={ref}>
       {agentless ? (
         <span className="it" data-tip={t("서버에 아무것도 올리지 않고 sh와 git만으로 연결했습니다. 일부 기능은 쓸 수 없습니다.")}>
           <Terminal size={14} />
@@ -117,7 +117,6 @@ export function StatusBar({
           {drop < 4 && (compact ? version : `ratatosk serve ${version}`)}
         </span>
       )}
-      {(offline || !readOnly) && <span className="vsep" />}
       {offline ? (
         <span className="it warn">
           <EyeOff size={14} />
@@ -130,15 +129,11 @@ export function StatusBar({
         </span>
       ) : null}
       {drop < 2 && (
-        <>
-          <span className="vsep" />
-          <span className="it" data-tip={t("전체 커밋 수")}>
-            <GitCommitHorizontal size={14} />
-            {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
-          </span>
-        </>
+        <span className="it" data-tip={t("전체 커밋 수")}>
+          <GitCommitHorizontal size={14} />
+          {commits === null ? "…" : compact ? fmtNum(commits) : t("커밋 {n}개", { n: fmtNum(commits) })}
+        </span>
       )}
-      {(drop < 3 || slow) && <span className="vsep" />}
       {slow ? (
         <span className="it warn" data-tip={t("서버가 응답하지 않습니다")}>
           <Timer size={14} />
@@ -151,21 +146,18 @@ export function StatusBar({
         </span>
       ) : null}
       {!compact && drop < 1 && (
-        <>
-          <span className="vsep" />
-          <span className="it" data-tip={t("ssh 연결 하나로만 오갑니다. 포트를 열거나 넘기지 않습니다.")}>
-            <Lock size={14} />
-            {t("포트 없음")}
-          </span>
-        </>
+        <span className="it" data-tip={t("ssh 연결 하나로만 오갑니다. 포트를 열거나 넘기지 않습니다.")}>
+          <Lock size={14} />
+          {t("포트 없음")}
+        </span>
       )}
-      <span className="vsep" />
+      <span className="flex1" />
       <ZoomPill />
     </div>
   );
 }
 
-/** 화면 크기 in the floating status bar: shows the zoom, click for the levels. */
+/** 화면 크기 in the status bar: shows the zoom, click for the levels. */
 function ZoomPill() {
   const zoom = useZoom();
   const menu = useMenu();
@@ -178,12 +170,13 @@ function ZoomPill() {
         aria-label={t("화면 크기 {z}", { z: zoomLabel(zoom) })}
         data-tip={t("화면 크기")}
         data-tip-kbd="Ctrl + / −"
-        onClick={(e) =>
-          menu.openAt(
-            e.currentTarget,
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          menu.open(
+            { clientX: r.left, clientY: r.top - 4, currentTarget: e.currentTarget },
             ZOOMS.map((z) => ({ label: zoomLabel(z), checked: z === zoom, kbd: z === 1 ? "Ctrl 0" : undefined, onSelect: () => setZoom(z) })),
-          )
-        }
+          );
+        }}
       >
         <ZoomIn size={14} />
         {zoomLabel(zoom)}
@@ -236,6 +229,7 @@ export function Toasts({ toasts, busy, onDismiss, onCancelBusy }: { toasts: Toas
           )}
         </div>
       ))}
+      <div className="gslot" />
     </div>
   );
 }

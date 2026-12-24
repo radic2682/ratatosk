@@ -737,7 +737,7 @@ Screens/parts:
    fetch/pull/push with counts, branch/stash/pop), graph (virtualized, canvas lines,
    ref chips, author, date, sha; WIP row on top), right panel (WIP: unstaged/staged
    lists, stage/unstage per file and per hunk, discard, diff, commit + amend;
-   or commit detail + file diff when a commit is selected), floating status bar
+   or commit detail + file diff when a commit is selected), status bar docked under it
    (server version, watch mode, commit count, memory, "no ports").
 4. Live: repo events refresh status/graph; toast "서버에서 바뀜 · <file>".
 5. Search (Ctrl+K): message/author/sha → jump.

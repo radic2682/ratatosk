@@ -265,7 +265,9 @@ code,
   width: 24px;
   height: 24px;
 }
-.ib.danger:hover:not(:disabled) {
+.ib.danger:hover:not(:disabled),
+.btn.danger-hover:hover:not(:disabled),
+.btn.danger-hover:focus-visible {
   color: var(--danger);
   background: var(--danger-soft);
 }
@@ -324,6 +326,13 @@ code,
 .btn:disabled {
   opacity: 0.45;
 }
+/* A disabled primary button goes grey: a faded accent still looks clickable. */
+.btn.primary:disabled {
+  opacity: 1;
+  background: var(--chrome-active);
+  border-color: var(--divider);
+  color: var(--text-faint);
+}
 .btn.xs {
   height: 24px;
   padding: 0 8px;
@@ -350,6 +359,9 @@ code,
 .input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.input:focus-visible {
+  outline: 2px solid transparent;
 }
 .input:disabled {
   opacity: 0.6;
@@ -856,6 +868,28 @@ code,
 .pick.detached svg:first-child {
   color: var(--warn);
 }
+/* Detached: sha and badge never shrink, so the toolbar folds something else (the badge first). */
+.pick-wrap.detached {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+.pick-wrap.detached .pick-t {
+  flex: none;
+}
+.pick-badge {
+  flex: none;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .pick-t {
   display: flex;
   overflow: hidden;
@@ -1305,7 +1339,7 @@ code,
 }
 .ref-link {
   flex: 1 0 10px;
-  height: 1.5px;
+  height: 2px;
   margin-right: 0;
   background: color-mix(in srgb, var(--c) 45%, transparent);
 }
@@ -1371,55 +1405,56 @@ code,
   padding-top: 64px;
 }
 
-/* floating status bar */
-.floatbar {
-  position: absolute;
-  left: 50%;
-  bottom: calc(12px + var(--term-h, 0px));
-  transform: translateX(-50%);
+/* status bar, docked at the bottom of the graph pane */
+.statusbar {
+  flex: none;
   height: var(--status-h);
-  font-size: var(--status-font);
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 0 6px;
-  border-radius: var(--r-md);
-  background: var(--float-bg);
-  border: 1px solid var(--float-border);
-  box-shadow: 0 6px 18px var(--shadow-floating);
+  background: var(--chrome);
+  border-top: 1px solid var(--hairline);
   color: var(--text-dim);
-  font-size: 12.5px;
+  font-size: var(--status-font);
   white-space: nowrap;
-  z-index: 5;
-  backdrop-filter: blur(6px);
-  max-width: calc(100% - 24px);
+  overflow: hidden;
+  min-width: 0;
 }
-.floatbar .it {
+.statusbar .it {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  height: calc(var(--status-h) - 6px);
-  border-radius: var(--r-sm);
+  gap: 4px;
+  padding: 0 6px;
+  height: 20px;
+  border-radius: var(--r-xs);
 }
-.floatbar svg {
+.statusbar svg {
   color: var(--text-muted);
   flex: none;
 }
-.floatbar .ok,
-.floatbar .ok svg {
+.statusbar .ok,
+.statusbar .ok svg {
   color: var(--success);
 }
-.floatbar .warn,
-.floatbar .warn svg {
+.statusbar .warn,
+.statusbar .warn svg {
   color: var(--warn);
+}
+.statusbar .it-btn {
+  color: inherit;
+  font-size: inherit;
+}
+.statusbar .it-btn:hover {
+  background: var(--chrome-hover);
 }
 
 /* toasts */
 .toasts {
   position: absolute;
   right: 12px;
-  bottom: calc(60px + var(--term-h, 0px));
+  bottom: calc(var(--status-h) + var(--term-h, 0px) + 10px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -1427,6 +1462,10 @@ code,
   z-index: 6;
   pointer-events: none;
   max-width: calc(100% - 24px);
+}
+/* app-wide notices are portalled in here (app/Notices.tsx); React leaves it empty */
+.gslot {
+  display: contents;
 }
 .toast {
   pointer-events: auto;
@@ -2088,11 +2127,11 @@ code,
   white-space: nowrap;
   min-width: 0;
 }
-/* The picked file's diff (right panel lists) over the graph pane. Above the status bar (5, earlier
-   in the pane), under the toasts (6) and the side views (18); the terminal stays below it. */
+/* The picked file's diff (right panel lists) over the graph pane, under the toasts (6) and the
+   side views (18); the terminal and the status bar stay below it. */
 .diff-pane {
   position: absolute;
-  inset: 0 0 var(--term-h, 0px);
+  inset: 0 0 calc(var(--term-h, 0px) + var(--status-h));
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -2307,6 +2346,10 @@ code,
   word-break: break-word;
   font-size: 12.5px;
   line-height: 1.55;
+}
+.ci-stash-branch {
+  color: var(--text-muted);
+  font-weight: 500;
 }
 .ci-acts {
   display: flex;
@@ -3317,7 +3360,7 @@ code,
 .gnotices {
   position: fixed;
   left: 50%;
-  bottom: 18px;
+  bottom: calc(var(--status-h) + var(--pane-gap) + 10px);
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -3565,6 +3608,13 @@ code,
   height: auto;
   padding-top: 4px;
   padding-bottom: 4px;
+}
+.menu-chev {
+  flex: none;
+  color: var(--text-muted);
+}
+.ctx-menu .menu-t + .menu-chev {
+  margin-left: 4px;
 }
 .menu-col {
   display: flex;
@@ -4612,14 +4662,7 @@ code,
   mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - 24px), transparent);
 }
 
-/* zoom: status bar pill and the settings row */
-.floatbar .it-btn {
-  color: inherit;
-  font-size: inherit;
-}
-.floatbar .it-btn:hover {
-  background: var(--chrome-hover);
-}
+/* zoom: the settings row */
 .menu-row {
   display: flex;
   flex-wrap: wrap;

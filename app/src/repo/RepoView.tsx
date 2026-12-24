@@ -976,10 +976,17 @@ export function RepoView({
         tip: agentless ? agentlessTip() : !headBranch ? t("분리된 HEAD에서는 쓸 수 없습니다") : isHead ? t("HEAD 뒤의 커밋을 고르세요") : undefined,
         onSelect: () => openRebase(row.sha, row.short),
       },
-      { kind: "header", label: t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" }) },
-      { label: "Soft", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, hint: resetHint("soft"), onSelect: () => askReset(row.sha, row.short, "soft") },
-      { label: "Mixed", icon: <RotateCcw size={13} />, disabled: bare || offline || isHead, hint: resetHint("mixed"), onSelect: () => askReset(row.sha, row.short, "mixed") },
-      { label: "Hard", icon: <RotateCcw size={13} />, danger: true, disabled: bare || offline || isHead, hint: resetHint("hard"), onSelect: () => askReset(row.sha, row.short, "hard") },
+      {
+        kind: "sub",
+        label: t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" }),
+        icon: <RotateCcw size={13} />,
+        disabled: bare || offline || isHead,
+        items: [
+          { label: "Soft", icon: <RotateCcw size={13} />, hint: resetHint("soft"), onSelect: () => askReset(row.sha, row.short, "soft") },
+          { label: "Mixed", icon: <RotateCcw size={13} />, hint: resetHint("mixed"), onSelect: () => askReset(row.sha, row.short, "mixed") },
+          { label: "Hard", icon: <RotateCcw size={13} />, danger: true, hint: resetHint("hard"), onSelect: () => askReset(row.sha, row.short, "hard") },
+        ],
+      },
       { kind: "sep" },
       { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
       {
@@ -1569,17 +1576,6 @@ export function RepoView({
               }
             />
             <Toasts toasts={api.toasts} busy={api.busy} onDismiss={api.dismissToast} onCancelBusy={api.cancelBusy} />
-            <StatusBar
-              version={tab.hello?.serverVersion ?? "?"}
-              watchMode={api.watchMode}
-              commits={api.total}
-              latency={api.latency ?? tab.latencyMs ?? null}
-              compact={paneW < 640}
-              width={paneW}
-              offline={offline}
-              stalled={stalled}
-              readOnly={ro}
-            />
             {term.mounted && target && !ro && (
               <div className="term-dock" hidden={!term.open}>
                 <Suspense fallback={null}>
@@ -1601,6 +1597,17 @@ export function RepoView({
                 </Suspense>
               </div>
             )}
+            <StatusBar
+              version={tab.hello?.serverVersion ?? "?"}
+              watchMode={api.watchMode}
+              commits={api.total}
+              latency={api.latency ?? tab.latencyMs ?? null}
+              compact={paneW < 640}
+              width={paneW}
+              offline={offline}
+              stalled={stalled}
+              readOnly={ro}
+            />
             <Suspense fallback={null}>
             {side?.kind === "history" && <HistoryView key={side.path} sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "blame" && <BlameView key={`${side.rev ?? ""}:${side.path}`} sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}

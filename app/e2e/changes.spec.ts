@@ -500,7 +500,10 @@ test.describe("diff pane over the graph", () => {
     await scroller.evaluate((el) => (el.scrollTop = 300));
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(300);
     await select(page, unstagedList(page), "canvas.ts");
-    expect(await diff(page).boundingBox()).toEqual(await graph.boundingBox());
+    // All of the pane but the status bar docked at its bottom.
+    const pane = (await graph.boundingBox())!;
+    const bar = (await graph.locator(".statusbar").boundingBox())!;
+    expect(await diff(page).boundingBox()).toEqual({ ...pane, height: bar.y - pane.y });
     await page.keyboard.press("Escape");
     await expect(diff(page)).toHaveCount(0);
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(300);

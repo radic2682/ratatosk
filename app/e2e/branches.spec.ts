@@ -1,7 +1,14 @@
 // Branches and history operations against the mock repo (ratatosk: feature/graph-canvas checked out,
 // local main 1 ahead / 2 behind origin/main, 7 changed files).
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
+import type { Locator, Page } from "@playwright/test";
 import { chip, confirmBtn, ctx, currentBranch, errorDialog, localNames, localRow, openPlain, remoteRow, rowWithChip, side, tagRow, tb } from "./gitops";
+
+/** Reset is a submenu of the commit menu: open it, then pick the mode. */
+async function reset(page: Page, target: Locator, mode: "Soft" | "Mixed" | "Hard") {
+  await ctx(page, target, /여기로 Reset/);
+  await pick(page, mode);
+}
 
 test.describe("create branch", () => {
   test("toolbar button: name is validated, create + switch changes the current branch and the sidebar", async ({ page }) => {
@@ -438,8 +445,9 @@ test.describe("detached HEAD", () => {
     await expect(dialog(page)).toContainText("분리된 HEAD가 됩니다.");
     await expect(dialog(page)).toContainText("여기서 커밋하려면 먼저 브랜치를 만드세요.");
     await confirmBtn(page, "전환").click();
-    await expect(currentBranch(page)).toHaveText(/^분리된 HEAD · [0-9a-f]{7}$/);
+    await expect(currentBranch(page)).toHaveText(/^[0-9a-f]{7}$/);
     await expect(view(page).locator(".toolbar .pick")).toHaveClass(/detached/);
+    await expect(view(page).locator(".toolbar .pick")).toHaveAccessibleName(/^분리된 HEAD · [0-9a-f]{7}$/);
     // Pull and Push have nothing to talk to without a branch.
     await expect(tb(page, "분리된 HEAD에서는 쓸 수 없습니다").first()).toBeDisabled();
     // Cherry-pick is off, too.
@@ -452,12 +460,12 @@ test.describe("detached HEAD", () => {
     await ctx(page, tagRow(page, "v0.0.8"), "이 태그로 전환 (분리된 HEAD)");
     await expect(dialog(page)).toContainText(/v0\.0\.8[으]?로 전환합니다\./);
     await confirmBtn(page, "전환").click();
-    await expect(currentBranch(page)).toHaveText(/^분리된 HEAD/);
+    await expect(view(page).locator(".toolbar .pick")).toHaveAccessibleName(/^분리된 HEAD/);
   });
 
   test("detached preset: toolbar shows the detached commit", async ({ page }) => {
     await open(page, "detached");
-    await expect(currentBranch(page)).toHaveText(/^분리된 HEAD/);
+    await expect(view(page).locator(".toolbar .pick")).toHaveAccessibleName(/^분리된 HEAD/);
     await expect(tb(page, "분리된 HEAD에서는 쓸 수 없습니다").first()).toBeDisabled();
   });
 
@@ -474,7 +482,7 @@ test.describe("detached HEAD", () => {
     await openPlain(page);
     await ctx(page, rows(page).nth(5), "이 커밋으로 전환 (분리된 HEAD)");
     await confirmBtn(page, "전환").click();
-    await expect(currentBranch(page)).toHaveText(/^분리된 HEAD/);
+    await expect(view(page).locator(".toolbar .pick")).toHaveAccessibleName(/^분리된 HEAD/);
     await view(page).locator(".toolbar .pick").click();
     const branches = view(page).locator(".branch-menu");
     await expect(branches.getByRole("menuitem", { name: /^feature\/graph-canvas(로|으로) 전환$/ })).toBeVisible();
@@ -523,7 +531,7 @@ test.describe("cherry-pick, revert, reset", () => {
   test("reset --soft keeps the undone commits' changes staged", async ({ page }) => {
     await openPlain(page);
     const msg = (await rows(page).nth(3).locator(".c-msg").textContent())!.trim();
-    await ctx(page, rows(page).nth(3), "Soft");
+    await reset(page, rows(page).nth(3), "Soft");
     await expect(dialog(page)).toContainText("Soft Reset");
     await expect(dialog(page)).toContainText("feature/graph-canvas를 ");
     await expect(dialog(page)).toContainText("스테이징된 채로 남습니다.");
@@ -537,7 +545,7 @@ test.describe("cherry-pick, revert, reset", () => {
   test("reset --mixed", async ({ page }) => {
     await openPlain(page);
     const msg = (await rows(page).nth(2).locator(".c-msg").textContent())!.trim();
-    await ctx(page, rows(page).nth(2), "Mixed");
+    await reset(page, rows(page).nth(2), "Mixed");
     await expect(dialog(page)).toContainText("스테이징 안 된 채로 남습니다.");
     await confirmBtn(page, "Reset").click();
     await expect(rowWithChip(page, "feature/graph-canvas").locator(".c-msg")).toHaveText(msg);
@@ -547,7 +555,7 @@ test.describe("cherry-pick, revert, reset", () => {
     await openPlain(page);
     const msg = (await rows(page).nth(2).locator(".c-msg").textContent())!.trim();
     await expect(view(page).locator(".grow.wip")).toContainText("파일 7개");
-    await ctx(page, rows(page).nth(2), "Hard");
+    await reset(page, rows(page).nth(2), "Hard");
     const d = dialog(page);
     await expect(d).toContainText("Hard Reset");
     await expect(d).toContainText("되돌릴 수 없습니다.");
@@ -556,16 +564,43 @@ test.describe("cherry-pick, revert, reset", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(rowWithChip(page, "feature/graph-canvas").locator(".c-msg")).not.toHaveText(msg);
     // Again, and this time confirm.
-    await ctx(page, rows(page).nth(2), "Hard");
+    await reset(page, rows(page).nth(2), "Hard");
     await confirmBtn(page, "Reset").click();
     await expect(rowWithChip(page, "feature/graph-canvas").locator(".c-msg")).toHaveText(msg);
     await expect(view(page).locator(".grow.wip")).toHaveCount(0);
   });
 
+  test("the Reset submenu works from the keyboard and stays inside the window", async ({ page }) => {
+    await openPlain(page);
+    await page.setViewportSize({ width: 960, height: 640 });
+    await rows(page).nth(3).click({ button: "right", position: { x: 300, y: 10 } });
+    const parent = page.getByRole("menuitem", { name: /여기로 Reset/ });
+    const sub = page.getByRole("menu", { name: /여기로 Reset/ });
+    await page.keyboard.type("feature");
+    await page.keyboard.press("ArrowRight");
+    await expect(sub).toBeFocused();
+    await expect(parent).toHaveAttribute("aria-expanded", "true");
+    const box = (await sub.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(960);
+    expect(box.y + box.height).toBeLessThanOrEqual(640);
+    await page.keyboard.press("ArrowLeft");
+    await expect(sub).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(sub).toHaveCount(0);
+    await expect(parent).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(dialog(page)).toContainText("Mixed Reset");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
   test("reset is off for the commit HEAD points at", async ({ page }) => {
     await openPlain(page);
     await rows(page).nth(1).click({ button: "right" });
-    for (const m of ["Soft", "Mixed", "Hard"]) await expect(menu(page).getByRole("menuitem", { name: m })).toBeDisabled();
+    await expect(menu(page).getByRole("menuitem", { name: /여기로 Reset/ })).toBeDisabled();
   });
 });
 

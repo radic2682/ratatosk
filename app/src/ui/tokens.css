@@ -20,7 +20,7 @@
   --sh-h: 26px;
   --side-font: 12.5px;
   --sh-font: 11.5px;
-  --status-h: 28px;
+  --status-h: 24px;
   --status-font: 11.5px;
   --diff-lh: 18px;
   --diff-font: 12px;
@@ -28,14 +28,16 @@
   --graph-row: 30px;
   --graph-lane: 20px;
   --graph-pad: 16px;
-  --graph-node: 8px;
-  --graph-merge: 3.5px;
-  --graph-ring: 12px;
-  --graph-ring-merge: 8px;
+  --graph-node: 9px;
+  --graph-merge: 4.5px;
+  --graph-ring: 12.5px;
+  --graph-ring-merge: 8.5px;
   --graph-gap: 2px;
-  --graph-line: 2.25px;
+  --graph-line: 2px;
   --graph-elbow: 9px;
-  --graph-initials: 7px;
+  --graph-initials: 8px;
+  /* Opacity of lanes and nodes off the selected commit's branch */
+  --graph-dim: 0.45;
   --graph-font: 12.5px;
   --graph-font-sm: 12px;
   --chip-h: 20px;
@@ -135,14 +137,14 @@
   --badge-x: #b42318;
 
   /* Graph lanes (GraphRow.color % 8). The canvas reads these once per theme change. */
-  --lane-0: #2f7be6;
-  --lane-1: #7a5cd6;
-  --lane-2: #1e9e69;
-  --lane-3: #e07a24;
-  --lane-4: #d6487f;
-  --lane-5: #1293a8;
-  --lane-6: #5f9a1e;
-  --lane-7: #cf4a3c;
+  --lane-0: #0278d7;
+  --lane-1: #7c49c9;
+  --lane-2: #1a9951;
+  --lane-3: #c5770b;
+  --lane-4: #bf3a90;
+  --lane-5: #07929a;
+  --lane-6: #738d07;
+  --lane-7: #cc342d;
   /* Ref chips: tint strength, and the text on the filled HEAD chip */
   --chip-a: 12%;
   --chip-head-fg: #ffffff;
@@ -246,14 +248,14 @@
   --scroll-thumb: rgb(200 200 200 / 22%);
   --scroll-thumb-hover: rgb(200 200 200 / 38%);
 
-  --lane-0: #6aa6ff;
-  --lane-1: #b48cff;
-  --lane-2: #4cc89a;
-  --lane-3: #ffa95c;
-  --lane-4: #ff7aa8;
-  --lane-5: #56cfe1;
-  --lane-6: #9bcf5a;
-  --lane-7: #f2776b;
+  --lane-0: #6baffa;
+  --lane-1: #b491f9;
+  --lane-2: #62d286;
+  --lane-3: #fba952;
+  --lane-4: #f381c5;
+  --lane-5: #43d4df;
+  --lane-6: #c4ca49;
+  --lane-7: #f9786a;
   --chip-a: 19%;
   --chip-head-fg: #0e1116;
   --node-ink: #141414;

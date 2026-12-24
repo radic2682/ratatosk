@@ -53,7 +53,7 @@ test("the toolbar and the status bar fit at every width, and the branch name kee
           const fits = (s: string) => el.querySelector(s)!.scrollWidth <= el.querySelector(s)!.clientWidth;
           const end = el.querySelector(".pick-e") as HTMLElement;
           // Whole, or not shown at all (icon only).
-          return [fits(".toolbar"), fits(".floatbar"), end.scrollWidth <= end.clientWidth || !end.offsetWidth];
+          return [fits(".toolbar"), fits(".statusbar"), end.scrollWidth <= end.clientWidth || !end.offsetWidth];
         }),
       )
       .toEqual([true, true, true]);
@@ -122,7 +122,7 @@ test("nothing claims to be live while the connection is lost", async ({ page }) 
   await expect(v.locator(".grow.wip")).toContainText("끊김");
   await expect(v.locator(".grow.wip")).not.toContainText("실시간");
   await expect(v.locator(".ptabs .live-dot")).toHaveClass(/off/);
-  await expect(v.locator(".floatbar .ok")).toHaveCount(0);
+  await expect(v.locator(".statusbar .ok")).toHaveCount(0);
 });
 
 test("one author has one avatar colour in the graph and in the file history", async ({ page }) => {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { CircleAlert, Download, Info, X } from "lucide-react";
 import { bridge, toRpcError, type UpdateInfo } from "../bridge";
 import { t } from "../i18n";
@@ -6,7 +7,10 @@ import { notify, onNotify, type Notice } from "../ui/notify";
 import { Button, Details } from "../ui/primitives";
 import { cx } from "../ui/util";
 
-/** Short app-wide notices, bottom centre of the window. */
+/**
+ * Short app-wide notices. With a repository tab in front they join its toast stack (bottom right of
+ * the graph pane), so the two never overlap; elsewhere they sit at the bottom centre of the window.
+ */
 export function GlobalNotices() {
   const [items, setItems] = useState<Notice[]>([]);
   useEffect(
@@ -18,16 +22,19 @@ export function GlobalNotices() {
     [],
   );
   if (!items.length) return null;
+  const list = items.map((n) => (
+    <div key={n.id} className={cx("toast", n.kind)}>
+      {n.kind === "error" ? <CircleAlert size={14} /> : <Info size={14} />}
+      <div className="toast-main">
+        <span>{n.text}</span>
+      </div>
+    </div>
+  ));
+  const stack = document.querySelector(".tabview:not([hidden]) .toasts > .gslot");
+  if (stack) return createPortal(list, stack);
   return (
     <div className="gnotices" aria-live="polite">
-      {items.map((n) => (
-        <div key={n.id} className={cx("toast", n.kind)}>
-          {n.kind === "error" ? <CircleAlert size={14} /> : <Info size={14} />}
-          <div className="toast-main">
-            <span>{n.text}</span>
-          </div>
-        </div>
-      ))}
+      {list}
     </div>
   );
 }

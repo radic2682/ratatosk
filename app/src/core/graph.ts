@@ -14,15 +14,17 @@ export const GEO = {
   lane: 20,
   /** Left/right padding of the graph column; fits the HEAD ring on lane 0. */
   pad: 16,
-  node: 8,
-  merge: 3.5,
-  ring: 12,
-  ringMerge: 8,
+  node: 9,
+  merge: 4.5,
+  ring: 12.5,
+  ringMerge: 8.5,
   /** Transparent gap between a node and the lines that meet it. */
   gap: 2,
-  line: 2.25,
+  line: 2,
   elbow: 9,
-  initials: 7,
+  initials: 8,
+  /** Opacity of everything off the selected commit's branch. */
+  dim: 0.38,
 };
 export type Geometry = typeof GEO;
 
@@ -38,6 +40,7 @@ const GEO_VARS: Record<keyof Geometry, string> = {
   line: "--graph-line",
   elbow: "--graph-elbow",
   initials: "--graph-initials",
+  dim: "--graph-dim",
 };
 
 /** Reads the graph tokens (numbers in px) into GEO; returns true when anything changed. */
@@ -170,10 +173,14 @@ export const HEAD_RING_MERGE = GEO.ringMerge;
 export const NODE_GAP = GEO.gap;
 export const ELBOW = GEO.elbow;
 
+/** How far the HEAD ring's glow reaches past the ring. */
+export const HEAD_GLOW = 2.5;
+
 /** Radius of the hole cut into the edge layer around a node. */
 /** Photo nodes use the same disk radius and gap as initials disks: no border (style B2). */
 export function clipRadius(merge: boolean, head: boolean): number {
-  if (head) return (merge ? GEO.ringMerge : GEO.ring) + 1;
+  // HEAD: room for the ring and its glow.
+  if (head) return (merge ? GEO.ringMerge : GEO.ring) + HEAD_GLOW;
   return (merge ? GEO.merge : GEO.node) + GEO.gap;
 }
 
@@ -196,6 +203,22 @@ export function edgeShape(from: number, to: number, rowLane: number, nextLane: n
   if (enters) return "bottom";
   if (leaves) return "top";
   return "s";
+}
+
+/**
+ * The parts of the line from `x0` to `x1` left after cutting a gap of `half` on each side of
+ * every crossing lane line, so the lane reads as passing over it.
+ */
+export function connectorSpans(x0: number, x1: number, crossings: readonly number[], half: number, min = 0): [number, number][] {
+  const out: [number, number][] = [];
+  let a = x0;
+  for (const x of [...crossings].sort((p, q) => p - q)) {
+    if (x - half >= x1) break;
+    if (x - half - a > min) out.push([a, x - half]);
+    a = Math.max(a, x + half);
+  }
+  if (x1 - a > min) out.push([a, x1]);
+  return out;
 }
 
 /** Darkens a #rrggbb or rgb() colour by `pct` percent (for the node gradient). */
@@ -225,7 +248,7 @@ export function shade(color: string, pct: number): string {
  * Chip column width bounds: collapses to a gutter when no row on screen has chips. The gutter
  * puts lane 0's dot (pad − node from the graph column's left) at LEFT_INSET from the pane edge.
  */
-export const REF_GUTTER = LEFT_INSET - (16 - 8);
+export const REF_GUTTER = LEFT_INSET - (16 - 9);
 export const REF_MAX = 240;
 /** Narrowest chip column while chips are on screen: room for a count pill. */
 export const CHIP_MIN = 48;
