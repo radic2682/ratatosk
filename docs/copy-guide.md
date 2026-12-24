@@ -22,7 +22,9 @@ Git commands are English proper nouns on buttons and in sentences. Git objects a
 |---|---|---|
 | Fetch / Pull / Push | Fetch / Pull / Push | buttons and sentences: `Push했습니다` |
 | Merge / Rebase / Cherry-pick | Merge / Rebase / Cherry-pick | |
+| Bisect | Bisect | verdicts 좋음 / 나쁨 / 건너뛰기 |
 | Stash (noun and verb), Pop | Stash, Pop | list header `Stash` |
+| reflog | Reflog | view title; `Reflog 보기` |
 | Amend | Amend | checkbox label |
 | commit | 커밋 | verb: 커밋하기, button `커밋` |
 | branch | 브랜치 | |

@@ -273,7 +273,7 @@ export function ChangesPanel({
   const mergeMsgFor = useRef<string | null>(null);
   /** What the box was prefilled with, so it can be cleared again when the operation ends untouched. */
   const prefilled = useRef<{ summary: string; desc: string } | null>(null);
-  const opKey = status?.operation ? `${status.operation}:${api.info.headSha ?? ""}` : null;
+  const opKey = status?.operation && status.operation !== "bisect" ? `${status.operation}:${api.info.headSha ?? ""}` : null;
   useEffect(() => {
     if (!status) return;
     if (status.operation) return;

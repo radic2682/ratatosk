@@ -75,6 +75,8 @@ export type Request =
   | { type: "log"; offset: number; limit: number; compact?: boolean }
   | { type: "findCommit"; sha: string }
   | { type: "search"; query: string; limit: number }
+  /** Commits whose diff adds or removes `query` (`git log -S`; `regex`: `-G`). Cancellable; a server without it answers badRequest "cannot decode request". */
+  | { type: "searchCode"; query: string; regex: boolean; ignoreCase: boolean; path: string | null; limit: number }
   | { type: "commitDetail"; sha: string }
   | { type: "status" }
   /** Hunk staging is refused while `ignoreWhitespace` is on. */
@@ -83,6 +85,8 @@ export type Request =
   | { type: "compare"; from: string; to: string | null }
   /** Commits that touched one path (follows renames), newest first. */
   | { type: "fileHistory"; path: string; limit: number }
+  /** Where HEAD (`reference: null`) or a branch has been, newest first; empty without a reflog. */
+  | { type: "reflog"; reference: string | null; limit: number }
   /** `rev: null` = work tree. */
   | { type: "blame"; path: string; rev: string | null }
   /** Raw file contents (base64). `rev`: null = work tree, ":" = index. */
@@ -106,6 +110,11 @@ export type Request =
   | { type: "revert"; sha: string }
   | { type: "reset"; target: string; mode: ResetMode }
   | { type: "operation"; action: OperationAction }
+  /** `git bisect`; one side may come later. The state arrives in `Status.bisect`. */
+  | { type: "bisectStart"; bad?: string | null; good: string[] }
+  /** `sha` default: HEAD, the commit being tested. */
+  | { type: "bisectMark"; mark: BisectMarkKind; sha?: string | null }
+  | { type: "bisectReset" }
   | { type: "resolveConflict"; path: string; side: ConflictSide }
   | { type: "rebase"; onto: string }
   /** Commits of `onto..HEAD` an interactive rebase would replay, oldest first. */
@@ -180,11 +189,14 @@ export type Response =
   | { type: "log"; total: number; offset: number; rows: GraphRow[]; laneColors?: (number | null)[] | null }
   | { type: "found"; row: number | null }
   | { type: "searchHits"; rows: number[] }
+  /** `truncated`: there may be more (the limit, or with `timedOut` the server's time budget). */
+  | { type: "searchCodeHits"; hits: CodeHit[]; truncated: boolean; timedOut: boolean }
   | { type: "commitDetail"; detail: CommitDetail }
   | { type: "status"; status: Status }
   | { type: "diff"; diff: FileDiff }
   | { type: "compare"; files: FileChange[]; truncated: boolean }
   | { type: "history"; entries: HistoryEntry[] }
+  | { type: "reflog"; entries: ReflogEntry[] }
   | { type: "blame"; lines: BlameLine[]; truncated: boolean }
   /** `data` is base64. */
   | { type: "blob"; data: string; size: number; truncated: boolean; lfs?: LfsBlob | null }
@@ -326,6 +338,19 @@ export interface UndoEntry {
   blocked?: string | null;
 }
 
+export interface ReflogEntry {
+  sha: string;
+  /** `HEAD@{3}`, `main@{0}`: newest = 0. */
+  selector: string;
+  /** commit, amend, checkout, reset, rebase, merge, pull, cherry-pick, branch...; may be empty. */
+  action: string;
+  message: string;
+  /** When the ref moved (unix seconds). */
+  date: number;
+  /** Reachable from HEAD, a branch or a tag, so the graph shows it. */
+  reachable: boolean;
+}
+
 export interface HistoryEntry {
   sha: string;
   short: string;
@@ -418,6 +443,15 @@ export interface Stash {
  * lists every segment between this row's centre and the next row's centre:
  * from column `from` at this row to column `to` at the next row.
  */
+/** One commit found by searchCode. */
+export interface CodeHit {
+  sha: string;
+  summary: string;
+  author: string;
+  /** Unix seconds (author time). */
+  time: number;
+}
+
 export interface GraphRow {
   sha: string;
   short: string;
@@ -492,6 +526,25 @@ export interface FileChange {
   submodule?: SubmoduleStatus | null;
 }
 
+export type BisectMarkKind = "good" | "bad" | "skip";
+
+/** A bisect in progress, read from git's own files. */
+export interface BisectState {
+  bad: string | null;
+  good: string[];
+  skipped: string[];
+  /** HEAD: the commit being tested. */
+  current: string | null;
+  /** Commits left to test after this one. */
+  remaining: number | null;
+  steps: number | null;
+  firstBad: string | null;
+  /** Only skipped commits were left: the first bad one is among these. */
+  suspects: string[];
+  /** Branch (or commit) `bisectReset` returns to. */
+  original: string | null;
+}
+
 export interface Status {
   branch: string | null;
   upstream: string | null;
@@ -501,6 +554,7 @@ export interface Status {
   /** Includes untracked and conflicted files. */
   unstaged: FileChange[];
   operation: string | null;
+  bisect?: BisectState | null;
 }
 
 export interface FileDiff {

@@ -331,7 +331,7 @@ test.describe("graph: search", () => {
     await page.keyboard.press("Control+k");
     await expect(search(page)).toBeFocused();
     await search(page).fill("inotify");
-    await expect(page.locator(".search-menu .menu-h")).toContainText("메시지 · 작성자 · SHA");
+    await expect(page.locator(".search-menu .menu-h")).toContainText("결과");
     await expect(hits(page).first()).toBeVisible();
     await expect(hits(page).first().locator(".hit-msg")).toContainText("inotify");
     await expect(hits(page).first()).toHaveAttribute("aria-selected", "true");

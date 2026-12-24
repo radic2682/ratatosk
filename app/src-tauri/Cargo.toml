@@ -66,5 +66,6 @@ windows-core = "0.62"
 
 [dev-dependencies]
 tiny_http = "0.12"
+tempfile = "3"
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros", "time"] }
 tauri = { version = "2", features = ["test"] }

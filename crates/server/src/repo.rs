@@ -331,6 +331,19 @@ impl Graph {
         (rows, lane_colors)
     }
 
+    /// The commits the graph is built from: the filtered refs and HEAD.
+    pub fn tips(&self) -> Vec<String> {
+        let snap = &self.snapshot;
+        snap.refs
+            .iter()
+            .filter(|r| self.filter.allows(&r.full))
+            .map(|r| r.id)
+            .chain(snap.head_id)
+            .filter(|id| self.row_of(id).is_some())
+            .map(|id| id.to_string())
+            .collect()
+    }
+
     /// Full id, or a unique-enough hex prefix (first match, newest first).
     pub fn find(&self, sha: &str) -> Option<u32> {
         let sha = sha.trim().to_ascii_lowercase();

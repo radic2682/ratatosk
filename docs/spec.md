@@ -89,6 +89,24 @@ scripts/          build helpers (server musl build runs inside WSL)
   top, where date order keeps many branches open: row 0 131 → 460 / 492 KB, row 40k 674 → 782 /
   829 KB. Rebuild on switching about 50 ms (commits already decoded).
 
+### Code search (protocol)
+
+- `SearchCode { query, regex?, ignoreCase?, path?, limit }` → `SearchCodeHits { hits: [{ sha,
+  summary, author, time }], truncated, timedOut }`. Commits whose diff adds or removes `query`
+  (`git log -S<query>`), or with `regex` whose added or removed lines match it (`-G`, extended
+  regular expression). `ignoreCase` is `--regexp-ignore-case` and folds ASCII only (git runs in
+  the C locale). `path` is one file or directory, taken literally. Merge commits have no diff and
+  are never listed; textconv and external diff programs are not run.
+- Scope: the tips of the current graph filter and HEAD (hidden and non-solo branches are left
+  out), given to git on stdin. Hits come in git's order, newest commit date first, whatever the
+  graph order.
+- Bounds: `limit` is at most 500 (the app asks for 100) and git gets 30 s; then it is stopped and
+  the answer holds what it printed, with `truncated` and `timedOut`. `Cancel` stops it
+  (`cancelled`). Bad regular expressions are `gitFailed`.
+- A server from before this request answers `badRequest` "cannot decode request"; the app says
+  the server needs updating. Agentless runs the same command as the cancellable `pickaxe` op;
+  it answers one request at a time, so others wait while a search runs.
+
 ### Interactive rebase (protocol)
 
 - `RebasePlan { onto }` → `RebasePlan { ontoSha, headSha, branch, commits: [PlanCommit { sha, short,
@@ -165,6 +183,53 @@ scripts/          build helpers (server musl build runs inside WSL)
   already done are skipped, so after a Conflict: resolve, commit, finish again. Start and a
   completed finish are journaled (`flowStart`, `flowFinish`): undo restores the deleted branch,
   switches back to it, moves main/develop back and deletes the tag.
+
+### Reflog (protocol)
+
+Lost commits (a `reset --hard`, a deleted branch, a rebase made in a terminal) are found again
+through git's reflog; undo (below) only covers what Ratatosk did itself.
+
+- `Reflog { reference?, limit }` → `Reflog { entries: [ReflogEntry { sha, selector, action, message,
+  date, reachable }] }`, newest first, at most 2000. `reference` null = HEAD, else a branch (or
+  `refs/…`) name; anything git could read as an option or a revision expression is BadRequest.
+  A ref without a reflog (bare repository, `core.logAllRefUpdates` off, unknown name, unborn
+  HEAD) answers no entries.
+- `action` is the first word of git's reflog subject, lower case (`commit (amend)` → `amend`,
+  `commit (merge)` → `merge`); `message` is the rest. `date` is when the ref moved. `selector`
+  numbers the entries (`HEAD@{3}`).
+- `reachable`: false when no branch, remote branch, tag or HEAD reaches the commit. One
+  `git rev-list --stdin --not HEAD --branches --remotes --tags` covers all entries: it walks
+  until the two sides meet and lists only commits no ref holds. 4 MB of its output is read (about
+  100k commits); entries past that count as reachable.
+- Git: `git log -g -z --date=unix --format=%H%x1f%gd%x1f%gs`. Agentless mode runs the same two
+  commands (ops `reflog` and `lost`); the parser is shared (`crates/protocol/src/reflog.rs`).
+- UI: a view over the graph pane (`repo/ReflogView.tsx`), opened from the command palette, the
+  repository menu, a local branch's menu (that branch's reflog) and the HEAD row's menu in the
+  graph. Picking an entry (click, ↑↓) shows the commit on the right and brings the graph to it
+  when it is there; Enter or a double click also closes the view; Esc closes it. Entries no ref
+  holds are marked "그래프에 없음". Row actions (bar and context menu): new branch there, Reset the
+  current branch to it (the usual confirmation and undo journal), Cherry-pick, copy SHA. A
+  read-only view offers copy SHA only. Mock: `#demo=reflog`.
+
+### Bisect (protocol)
+
+- `BisectStart { bad?, good: [] }` (sha or ref), `BisectMark { mark: good|bad|skip, sha? }` (default
+  HEAD, the commit being tested), `BisectReset` → `Done`. One side may be left out at the start;
+  git then waits for it. `Operation { abort }` on a bisect is the same as `BisectReset`.
+- `Status.bisect` (absent when not bisecting) = `{ bad?, good: [], skipped: [], current?, remaining?,
+  steps?, firstBad?, suspects: [], original? }`. Read from `BISECT_START`, `BISECT_TERMS`,
+  `BISECT_LOG` and `refs/bisect/*`, so a bisect started in a terminal (also with its own terms)
+  shows up too. `remaining`/`steps` come from `git rev-list --bisect-vars`, `firstBad` from the log's
+  "# first bad commit" line, `suspects` from its "possible first bad commit" lines (only skipped
+  commits were left; that mark is not an error). The parsing is `crates/server/src/bisect.rs`,
+  used by agentless mode as well.
+- Refused: starting while any operation is in progress (Conflict); a good commit that is not older
+  than the bad one (BadRequest "… older than the bad commit", before git records it); tracked
+  uncommitted changes at the start and on a mark while one side is still missing (BadRequest
+  "uncommitted changes …", since those move HEAD away from the user's own checkout). Later marks
+  are left to git, which refuses only when the checkout would overwrite something; the same mark
+  can be repeated after a stash. A start that fails part way is reset.
+- Not journaled for undo: `BisectReset` is the way back to `original`.
 
 ### Undo / redo (protocol)
 
@@ -752,6 +817,18 @@ Screens/parts:
    (server version, watch mode, commit count, memory, "no ports").
 4. Live: repo events refresh status/graph; toast "서버에서 바뀜 · <file>".
 5. Search (Ctrl+K): message/author/sha → jump.
+6. Bisect: the commit menu's "Bisect 시작 ›" (여기가 나쁨 / 여기가 좋음) or the palette starts it. A
+   banner over the graph (`BisectBanner.tsx`, in place of the merge/rebase one) asks for the missing
+   side, then shows the steps left and the commit under test with 좋음 / 나쁨 / 건너뛰기 / 끝내기, and at
+   the end 처음 나쁜 커밋 with 커밋 보기. Graph rows carry chips (나쁨, 좋음, 건너뜀, 테스트 중, 처음 나쁨)
+   and the graph scrolls to the commit under test without changing the selection. 끝내기 asks first
+   unless the answer is already shown. Commits outside the remaining range are not dimmed. Not in a
+   read-only view. Mock: `#demo=bisect`, `#demo=bisect-done`, `&clean`. A switch in the search menu picks the 코드 scope
+   (palette: 코드로 커밋 찾기): `SearchCode` with 정규식, 대소문자 무시 and 경로. It runs on Enter or
+   찾기, never while typing, shows 찾는 중 with 취소, and is cancelled when the text or an option
+   changes or the menu closes. A hit jumps with `FindCommit`. The scope and the two switches are
+   remembered per machine. Not offered in a read-only view (its bare copy has no file contents, so
+   every commit searched would be downloaded).
 
 Copy: Korean, short and plain. Git verbs stay English (Fetch, Pull, Push, Stash).
 

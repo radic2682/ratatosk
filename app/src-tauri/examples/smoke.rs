@@ -9,9 +9,10 @@
 //!   --answer A        auto-answer every askpass prompt with A ("-" = cancel,
 //!                     "never" = leave it open);
 //!                     without it, prompts are read from stdin
-//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal | perf
+//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal | perf | history
 //!                     (terminal: open a shell in --repo or ~, echo, resize, exit;
-//!                     perf: times OpenRepo, Log pages, Refs, Status, Search, then a reconnect)
+//!                     perf: times OpenRepo, Log pages, Refs, Status, Search, then a reconnect;
+//!                     history: Reflog, SearchCode and a bisect round trip in --repo, which moves HEAD)
 //!   --mode M          agent | agentless | auto (default auto)
 //!   --ssh PATH        ssh executable override
 //!   --cancel-connect-after S  cancel the connect attempt after S seconds
@@ -414,6 +415,50 @@ fn main() {
                 let t = Instant::now();
                 let r = s.rpc(Request::Ping).await;
                 time("Ping", t, &r);
+            }
+            "history" => {
+                // Reflog, code search and a bisect round trip. Bisect moves HEAD: use a scratch clone.
+                let repo = repo.clone().expect("--repo needed");
+                show("OpenRepo", s.rpc(Request::OpenRepo { path: repo }).await);
+                show(
+                    "Reflog",
+                    s.rpc(Request::Reflog {
+                        reference: None,
+                        limit: 5,
+                    })
+                    .await,
+                );
+                show(
+                    "SearchCode",
+                    s.rpc(Request::SearchCode {
+                        query: "needle".into(),
+                        regex: false,
+                        ignore_case: false,
+                        path: None,
+                        limit: 3,
+                    })
+                    .await,
+                );
+                show(
+                    "BisectStart",
+                    s.rpc(Request::BisectStart {
+                        bad: Some("HEAD".into()),
+                        good: vec!["HEAD~6".into()],
+                    })
+                    .await,
+                );
+                show("Status (bisect)", s.rpc(Request::Status).await);
+                show(
+                    "BisectMark good",
+                    s.rpc(Request::BisectMark {
+                        mark: ratatosk_protocol::BisectMarkKind::Good,
+                        sha: None,
+                    })
+                    .await,
+                );
+                show("Status (bisect)", s.rpc(Request::Status).await);
+                show("BisectReset", s.rpc(Request::BisectReset).await);
+                show("Status (after reset)", s.rpc(Request::Status).await);
             }
             other => panic!("unknown scenario {other}"),
         }

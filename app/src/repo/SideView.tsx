@@ -17,7 +17,8 @@ import { FileRow } from "./FileRow";
 export type Side =
   | { kind: "history"; path: string }
   | { kind: "blame"; path: string; rev: string | null }
-  | { kind: "compare"; from: string; to: string | null; fromLabel: string; toLabel: string };
+  | { kind: "compare"; from: string; to: string | null; fromLabel: string; toLabel: string }
+  | { kind: "reflog"; reference: string | null };
 
 function useEsc(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -35,7 +36,7 @@ function useEsc(onClose: () => void, ref: React.RefObject<HTMLElement | null>) {
   }, [onClose, ref]);
 }
 
-function Frame({ icon, title, sub, ready, onClose, children }: { icon: React.ReactNode; title: string; sub: string; ready: boolean; onClose: () => void; children: React.ReactNode }) {
+export function Frame({ icon, title, sub, ready, onClose, children }: { icon: React.ReactNode; title: string; sub: string; ready: boolean; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEsc(onClose, ref);
   // Focus starts in the content: the picked row of the list, or the scroller. Until that is there

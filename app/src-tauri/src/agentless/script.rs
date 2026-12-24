@@ -76,18 +76,25 @@ pub const OPS: &[&str] = &[
     "cfg",
     "remotes",
     "hist",
+    "reflog",
+    "lost",
     "blame",
     "blob",
     "wtblob",
     "tmpl",
     "ignore",
     "init",
+    "bisectst",
+    "bisectn",
+    "bisectanc",
+    "bisect",
 ];
 
 /// Opcodes that stream progress and can be cancelled.
 pub const STREAM_OPS: &[&str] = &[
     "commit", "merge", "pick", "rebase", "oper", "fetch", "pull", "push", "pushref", "pushdel",
-    "clone",
+    "clone", // not a mutation: a stream op so that it can be cancelled
+    "pickaxe",
 ];
 
 /// Shared helpers. `S_pt` runs one command and emits its output as a
@@ -166,6 +173,10 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_reset() { S_cd "$1"; case $3 in s) S_m=--soft;; m) S_m=--mixed;; h) S_m=--hard;; *) return 2;; esac; g reset -q $S_m "$2" --; S_r=$?; [ "$S_r" = 1 ] && [ "$3" = m ] && return 0; return "$S_r"; }"#,
     r#"S_o_rebase() { S_cd "$1"; S_bg -c core.editor=true rebase "$2"; }"#,
     r#"S_o_oper() { S_cd "$1"; case $2:$3 in merge:abort) S_bg merge --abort;; merge:continue) S_bg -c core.editor=true commit --no-edit --cleanup=strip;; rebase:abort|rebase:continue|rebase:skip|cherry-pick:abort|cherry-pick:continue|cherry-pick:skip|revert:abort|revert:continue|revert:skip|am:abort|am:continue|am:skip) S_bg -c core.editor=true "$2" "--$3";; bisect:abort) S_bg bisect reset;; *) return 2;; esac; }"#,
+    r#"S_o_bisectst() { S_cd "$1"; S_gd=$(g rev-parse --absolute-git-dir) || return 1; S_pt cat "$S_gd/BISECT_START"; S_pt cat "$S_gd/BISECT_TERMS"; S_pt tail -c 1048576 "$S_gd/BISECT_LOG"; S_pt g for-each-ref "--format=%(objectname) %(refname)" refs/bisect; S_pt g rev-parse -q --verify HEAD; }"#,
+    r#"S_o_bisectn() { S_cd "$1"; S_b=$2; shift 2; g rev-list --bisect-vars "$S_b" --not "$@" --; }"#,
+    r#"S_o_bisectanc() { S_cd "$1"; g merge-base --is-ancestor "$2" "$3"; }"#,
+    r#"S_o_bisect() { S_cd "$1"; case $2 in start) shift 2; g bisect start "$@" --;; mark) case $3 in good|bad|skip|old|new) g bisect "$3" "$4";; *) return 2;; esac;; reset) g bisect reset;; *) return 2;; esac; }"#,
     r#"S_o_lsu() { S_cd "$1"; g ls-files -u -z -- "$2"; }"#,
     r#"S_o_take() { S_cd "$1"; case $2 in ours) S_s=--ours;; theirs) S_s=--theirs;; *) return 2;; esac; g checkout $S_s -- "$3" && g add -- "$3"; }"#,
     r#"S_o_tag() { S_cd "$1"; g tag "$2" "$3"; }"#,
@@ -178,7 +189,10 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_revp() { S_cd "$1"; g rev-parse --verify -q "$2"; }"#,
     r#"S_o_cfg() { S_cd "$1"; g config --get "$2"; }"#,
     r#"S_o_remotes() { S_cd "$1"; g remote; }"#,
+    r#"S_o_pickaxe() { S_cd "$1"; case $2 in s) S_pk="-S$4";; g) S_pk="-G$4";; *) return 2;; esac; S_ic=; [ "$3" = 1 ] && S_ic=--regexp-ignore-case; S_bg -c log.follow=false log --stdin -z --no-textconv --no-ext-diff --no-show-signature "--format=%H%x00%an%x00%at%x00%s" "-n$5" $S_ic "$S_pk" -- ${6:+"$6"}; }"#,
     r#"S_o_hist() { S_cd "$1"; g log --follow -z --name-only --no-color "--format=%x1e%H%x1f%an%x1f%at%x1f%s" "-n$2" -- "$3"; }"#,
+    r#"S_o_reflog() { S_cd "$1"; g reflog exists "$2" || return 0; g rev-parse -q --verify "$2^{commit}" >/dev/null || return 0; g log -g -z --no-show-signature --date=unix "--format=%H%x1f%gd%x1f%gs" "-n$3" "$2" --; }"#,
+    r#"S_o_lost() { S_cd "$1"; g rev-list --ignore-missing --stdin --not HEAD --branches --remotes --tags -- | head -c "$2"; }"#,
     r#"S_o_blame() { S_cd "$1"; g blame --porcelain ${2:+"$2"} -- "$3"; }"#,
     r#"S_o_blob() { S_cd "$1"; S_pt g cat-file -s "$2"; S_pt S_cap "$3" g cat-file blob "$2"; }"#,
     r#"S_o_wtblob() { S_cd "$1"; S_root=$(pwd -P); S_f=$2; [ -L "$S_f" ] && exit 5; [ -f "$S_f" ] || exit 4; S_d=$(cd -- "$(dirname -- "$S_f")" && pwd -P) || exit 4; case $S_d/ in "$S_root"/*) ;; *) exit 5;; esac; S_pt S_wcc "$S_f"; S_pt S_cap "$3" cat -- "$S_f"; }"#,
@@ -362,6 +376,79 @@ mod tests {
         assert!(!String::from_utf8_lossy(script).contains("eval"));
     }
 
+    /// The reflog ops with real git in a real `sh`: a commit lost to `reset --hard` comes back
+    /// marked unreachable. Skipped when no `sh` is on PATH (plain Windows).
+    #[test]
+    fn reflog_ops_find_a_commit_lost_to_reset() {
+        use ratatosk_protocol::{mark_lost, parse_reflog};
+        use std::process::{Command, Stdio};
+
+        let dir = std::env::temp_dir().join(format!("ratatosk-reflog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .current_dir(&dir)
+                .args(["-c", "user.name=Ann", "-c", "user.email=ann@example.com"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.logAllRefUpdates=true",
+                ])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["config", "core.logAllRefUpdates", "true"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two $(false) `x`"]);
+        git(&["reset", "-q", "--hard", "HEAD~1"]);
+
+        let defs: Vec<&str> = OP_FUNCS
+            .iter()
+            .filter(|f| f.starts_with("S_o_reflog() {") || f.starts_with("S_o_lost() {"))
+            .copied()
+            .collect();
+        let script = format!(
+            "g() {{ git \"$@\"; }}; S_cd() {{ cd -- \"$1\"; }}; {}; S_o_$0 . \"$@\"",
+            defs.join("; ")
+        );
+        let run = |op: &str, args: &[&str], input: &[u8]| -> Option<Vec<u8>> {
+            let mut child = Command::new("sh")
+                .current_dir(&dir)
+                .args(["-c", &script, op])
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .ok()?;
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), input).unwrap();
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success(), "{op}");
+            Some(out.stdout)
+        };
+        if let Some(out) = run("reflog", &["HEAD", "10"], b"") {
+            let mut entries = parse_reflog(&out, "HEAD");
+            assert_eq!(entries.len(), 3);
+            assert_eq!(entries[1].message, "two $(false) `x`");
+            let shas: String = entries.iter().map(|e| format!("{}\n", e.sha)).collect();
+            mark_lost(
+                &mut entries,
+                &run("lost", &["100000"], shas.as_bytes()).unwrap(),
+            );
+            let reachable: Vec<bool> = entries.iter().map(|e| e.reachable).collect();
+            assert_eq!(reachable, [true, false, true]);
+            // a ref without a reflog answers nothing
+            assert_eq!(run("reflog", &["refs/heads/nope", "10"], b"").unwrap(), b"");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn stream_ops_end_in_the_background_runner() {
         for op in STREAM_OPS {
@@ -432,6 +519,158 @@ mod tests {
                 format!("{want}||false")
             );
         }
+    }
+
+    /// SearchCode's text reaches git as one word glued to `-S` / `-G`,
+    /// whatever it holds.
+    #[test]
+    fn pickaxe_passes_the_text_as_one_word() {
+        let f = OP_FUNCS
+            .iter()
+            .find(|f| f.starts_with("S_o_pickaxe() {"))
+            .unwrap();
+        let script = format!(
+            "S_cd() {{ :; }}; S_bg() {{ printf '%s\\n' \"$@\"; }}; {f}; S_o_pickaxe \"$@\""
+        );
+        let argv = |args: &[&str]| {
+            let out = std::process::Command::new("sh")
+                .args(["-c", &script, "sh"])
+                .args(args)
+                .output()
+                .ok()?;
+            assert!(out.status.success());
+            let text = String::from_utf8(out.stdout).unwrap();
+            Some(text.lines().map(String::from).collect::<Vec<_>>())
+        };
+        let hostile = "--all $(touch x) `y` * ; & | 'q' \"w\"";
+        let Some(got) = argv(&["/r", "s", "0", hostile, "101", ""]) else {
+            return;
+        };
+        let glued = format!("-S{hostile}");
+        assert_eq!(&got[got.len() - 3..], ["-n101", glued.as_str(), "--"]);
+        let got = argv(&["/r", "g", "1", "a b", "3", ":(literal)my dir/a b"]).unwrap();
+        assert_eq!(
+            &got[got.len() - 5..],
+            [
+                "-n3",
+                "--regexp-ignore-case",
+                "-Ga b",
+                "--",
+                ":(literal)my dir/a b"
+            ]
+        );
+    }
+
+    /// SearchCode from the engine through a live loop to real git.
+    #[test]
+    fn code_search_through_a_local_loop() {
+        use crate::agentless::engine;
+        use ratatosk_protocol::{
+            read_frame, write_frame, ClientMsg, Request, Response, RpcResult, ServerMsg,
+        };
+        use std::io::{BufRead, BufReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        let Some(mut child) = local_loop() else {
+            return;
+        };
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        out.read_line(&mut first).unwrap();
+        if !first.starts_with("RATATOSK_SH 1") {
+            eprintln!("loop said {first:?}");
+            return;
+        }
+        git(&["init", "-q"]);
+        for (text, subject) in [
+            ("x\n", "start"),
+            ("x\nNeedle $(id) 'q'\n", "add"),
+            ("x\n", "drop"),
+        ] {
+            std::fs::write(dir.path().join("my file"), text).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-q", "-m", subject]);
+        }
+        let (mut w, mut r) = engine::spawn(
+            Box::new(child.stdin.take().unwrap()),
+            Box::new(out),
+            Default::default(),
+            "pickaxe-test",
+        );
+        let mut id = 0;
+        let mut call = |req: Request| {
+            id += 1;
+            write_frame(&mut w, &ClientMsg::Request { id, req }).unwrap();
+            loop {
+                match read_frame::<_, ServerMsg>(&mut r).unwrap().unwrap() {
+                    ServerMsg::Response { id: got, result } if got == id => return result,
+                    _ => {}
+                }
+            }
+        };
+        call(Request::OpenRepo { path: root });
+        let mut search = |query: &str, regex, ignore_case, path: Option<&str>, limit| {
+            let res = call(Request::SearchCode {
+                query: query.into(),
+                regex,
+                ignore_case,
+                path: path.map(Into::into),
+                limit,
+            });
+            match res {
+                RpcResult::Ok {
+                    value:
+                        Response::SearchCodeHits {
+                            hits,
+                            truncated,
+                            timed_out: false,
+                        },
+                } => Ok((
+                    hits.into_iter().map(|h| h.summary).collect::<Vec<_>>(),
+                    truncated,
+                )),
+                RpcResult::Err { error } => Err(error.message),
+                other => panic!("{other:?}"),
+            }
+        };
+        let both = vec!["drop".to_string(), "add".to_string()];
+        assert_eq!(
+            search("Needle $(id) 'q'", false, false, None, 50),
+            Ok((both.clone(), false))
+        );
+        assert_eq!(
+            search("needle", false, false, None, 50),
+            Ok((vec![], false))
+        );
+        assert_eq!(
+            search("^need+le ", true, true, Some("my file"), 50),
+            Ok((both, false))
+        );
+        assert_eq!(
+            search("Needle", false, false, Some("other"), 50),
+            Ok((vec![], false))
+        );
+        assert_eq!(
+            search("Needle", false, false, None, 1),
+            Ok((vec!["drop".to_string()], true))
+        );
+        assert!(search("(", true, false, None, 50)
+            .unwrap_err()
+            .contains("invalid regex"));
+        drop(w);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
@@ -518,6 +757,111 @@ mod tests {
 
     fn ping_request() -> &'static [u8] {
         b"Q ping 0 0\n"
+    }
+
+    /// Guided bisect through the engine and a live loop: start, mark to the
+    /// first bad commit, reset. Skipped where there is no `sh` or git.
+    #[test]
+    fn bisect_through_a_local_loop() {
+        use crate::agentless::engine;
+        use ratatosk_protocol::{
+            read_frame, write_frame, BisectMarkKind, ClientMsg, Request, Response, RpcResult,
+            ServerMsg, Status,
+        };
+        use std::io::{BufRead, BufReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let Some(mut child) = local_loop() else {
+            return;
+        };
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        out.read_line(&mut first).unwrap();
+        if !first.starts_with("RATATOSK_SH 1") {
+            eprintln!("loop said {first:?}");
+            return;
+        }
+        git(&["init", "-q"]);
+        let mut shas = Vec::new();
+        for i in 1..=8 {
+            std::fs::write(dir.path().join("f"), format!("v{i}\n")).unwrap();
+            git(&["add", "f"]);
+            git(&["commit", "-q", "-m", &format!("c{i}")]);
+            shas.push(git(&["rev-parse", "HEAD"]));
+        }
+        let (mut w, mut r) = engine::spawn(
+            Box::new(child.stdin.take().unwrap()),
+            Box::new(out),
+            Default::default(),
+            "bisect-test",
+        );
+        let mut id = 0;
+        let mut call = |req: Request| {
+            id += 1;
+            write_frame(&mut w, &ClientMsg::Request { id, req }).unwrap();
+            loop {
+                match read_frame::<_, ServerMsg>(&mut r).unwrap().unwrap() {
+                    ServerMsg::Response { id: got, result } if got == id => return result,
+                    _ => {}
+                }
+            }
+        };
+        fn ok(r: RpcResult) -> Response {
+            match r {
+                RpcResult::Ok { value } => value,
+                RpcResult::Err { error } => panic!("{error:?}"),
+            }
+        }
+        fn status(r: RpcResult) -> Status {
+            match ok(r) {
+                Response::Status { status } => status,
+                other => panic!("{other:?}"),
+            }
+        }
+        ok(call(Request::OpenRepo { path: root.clone() }));
+        ok(call(Request::BisectStart {
+            bad: Some("HEAD".into()),
+            good: vec![shas[0].clone()],
+        }));
+        let s = *status(call(Request::Status)).bisect.expect("bisecting");
+        assert_eq!(s.bad.as_deref(), Some(shas[7].as_str()));
+        assert!(s.steps.is_some() && s.remaining.is_some());
+        // the bug arrives in c6
+        for _ in 0..6 {
+            let s = *status(call(Request::Status)).bisect.unwrap();
+            if s.first_bad.is_some() {
+                break;
+            }
+            let at = shas.iter().position(|x| Some(x) == s.current.as_ref());
+            ok(call(Request::BisectMark {
+                mark: if at.unwrap() >= 5 {
+                    BisectMarkKind::Bad
+                } else {
+                    BisectMarkKind::Good
+                },
+                sha: None,
+            }));
+        }
+        let s = *status(call(Request::Status)).bisect.unwrap();
+        assert_eq!(s.first_bad.as_deref(), Some(shas[5].as_str()));
+        ok(call(Request::BisectReset));
+        assert!(status(call(Request::Status)).bisect.is_none());
+        assert_eq!(git(&["rev-parse", "HEAD"]), shas[7]);
+        drop(w);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

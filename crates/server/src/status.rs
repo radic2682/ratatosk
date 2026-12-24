@@ -308,6 +308,7 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
         staged: p.staged,
         unstaged: p.unstaged,
         operation: operation(git_dir),
+        bisect: crate::bisect::state(root, git_dir).map(Box::new),
     })
 }
 

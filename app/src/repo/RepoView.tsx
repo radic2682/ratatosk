@@ -11,6 +11,8 @@ import {
   ArrowDownToLine,
   ArrowRightLeft,
   ArrowUpFromLine,
+  Bug,
+  Check,
   Copy,
   Eye,
   EyeOff,
@@ -20,12 +22,14 @@ import {
   GitCommitHorizontal,
   GitCompare,
   GitMerge,
+  History,
   Keyboard,
   Link,
   ListOrdered,
   Pencil,
   Plus,
   RotateCcw,
+  SearchCode,
   Tag as TagIcon,
   Terminal,
   Trash2,
@@ -33,7 +37,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { bridge, call, isLocalTarget, toRpcError, type UpdateInfo } from "../bridge";
-import type { Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
+import type { BisectMarkKind, Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
 import { changedCount, errorHint, isDivergentPull, isPushBehind, needsPrompt } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
@@ -60,9 +64,13 @@ import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
 import type { GraphDnd } from "./useGraphDrag";
 import { OpBanner } from "./OpBanner";
+import { BisectBanner } from "./BisectBanner";
+import { bisectPhase, bisectRefusal, bisectTags } from "../core/bisect";
 import type { Action } from "./Palette";
 import { Sidebar } from "./Sidebar";
 import type { Side } from "./SideView";
+import type { ReflogActions } from "./ReflogView";
+import type { CodeSearchApi } from "./CodeSearch";
 import { SearchBox, Toolbar, type SearchHandle } from "./Toolbar";
 import { useRepo } from "./useRepo";
 import { agentlessTip, useExtras } from "./extras";
@@ -85,6 +93,7 @@ const ShortcutsDialog = lazy(() => loadPalette().then((m) => ({ default: m.Short
 const HistoryView = lazy(() => loadSide().then((m) => ({ default: m.HistoryView })));
 const BlameView = lazy(() => loadSide().then((m) => ({ default: m.BlameView })));
 const CompareView = lazy(() => loadSide().then((m) => ({ default: m.CompareView })));
+const ReflogView = lazy(() => import("./ReflogView").then((m) => ({ default: m.ReflogView })));
 export function prefetchRepoChunks() {
   const go = () => {
     void loadPalette();
@@ -98,7 +107,7 @@ export function prefetchRepoChunks() {
 }
 
 
-type Sel = { kind: "wip" } | { kind: "row"; index: number; sha: string | null } | { kind: "stash"; stash: Stash };
+type Sel = { kind: "wip" } | { kind: "row"; index: number; sha: string | null } | { kind: "stash"; stash: Stash } | { kind: "commit"; sha: string };
 type Dialog = (close: () => void) => ReactNode;
 
 /** A function whose identity never changes but always calls the latest closure. */
@@ -331,6 +340,17 @@ export function RepoView({
   });
 
   // The 커밋 정보 tab: back to the last picked commit, wherever its row is now.
+  // A reflog pick: the commit's detail, and the graph goes to it when it is there. The view over
+  // the graph stays open; a commit no ref holds has no row, only its detail.
+  const showSeq = useRef(0);
+  const showCommit = useStable(async (sha: string) => {
+    const n = ++showSeq.current;
+    const row = await api.findRow(sha).catch(() => null);
+    if (n !== showSeq.current) return;
+    if (row === null) setSel({ kind: "commit", sha });
+    else selectRow(row, true, sha);
+  });
+
   const openLastRow = useStable(async () => {
     if (lastRow?.kind !== "row") return;
     const sha = lastRow.sha;
@@ -705,6 +725,67 @@ export function RepoView({
       });
   };
 
+  // ───────────── bisect ─────────────
+
+  const bisect = status?.bisect ?? null;
+  const bisectMarks = useMemo(() => bisectTags(bisect), [bisect]);
+  // Bring the commit to test (or the answer) into view, without changing the selection.
+  const bisectAt = ro ? null : (bisect?.firstBad ?? bisect?.current ?? null);
+  useEffect(() => {
+    if (!bisectAt) return;
+    let on = true;
+    void api.findRow(bisectAt).then((row) => {
+      if (on && row !== null) setScrollTo({ index: row + wipOff, nonce: Date.now() });
+    });
+    return () => {
+      on = false;
+    };
+  }, [bisectAt, api.gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bisectRun = (req: Request, fail: string) =>
+    void run(req, fail, {
+      onError: (err) => {
+        const why = bisectRefusal(err.message);
+        if (!why) return false;
+        api.setError({
+          title: fail,
+          hint: why === "dirty" ? t("커밋하지 않은 변경이 있습니다. 먼저 커밋하거나 Stash하세요.") : t("좋은 커밋은 나쁜 커밋보다 먼저 만든 것이어야 합니다."),
+          detail: err.message,
+          actions: why === "dirty" ? [{ label: t("Stash…"), run: () => openStashDialog() }] : undefined,
+        });
+        return true;
+      },
+    });
+  const bisectStart = (bad: string | null, good: string[]) => bisectRun({ type: "bisectStart", bad, good }, t("Bisect를 시작하지 못했습니다"));
+  const bisectMark = (mark: BisectMarkKind, sha: string | null = null) => bisectRun({ type: "bisectMark", mark, sha }, t("Bisect 표시를 남기지 못했습니다"));
+  const bisectEnd = () => {
+    const req: Request = { type: "bisectReset" };
+    const fail = t("Bisect를 끝내지 못했습니다");
+    // Nothing is lost once the answer is on screen.
+    if (bisect && (bisectPhase(bisect) === "found" || bisectPhase(bisect) === "unsure")) bisectRun(req, fail);
+    else askConfirm(t("Bisect 끝내기"), t("시작하기 전 브랜치로 돌아갑니다. 지금까지 표시한 내용은 지웁니다."), t("끝내기"), req, fail);
+  };
+  const bisectItems = (sha: string): MenuItem[] => {
+    if (bisect)
+      return [
+        { label: t("Bisect: 이 커밋은 좋음"), icon: <SearchCode size={13} />, disabled: offline, onSelect: () => bisectMark("good", sha) },
+        { label: t("Bisect: 이 커밋은 나쁨"), icon: <SearchCode size={13} />, disabled: offline, onSelect: () => bisectMark("bad", sha) },
+        { label: t("Bisect: 이 커밋은 건너뛰기"), icon: <SearchCode size={13} />, disabled: offline, onSelect: () => bisectMark("skip", sha) },
+      ];
+    return [
+      {
+        kind: "sub",
+        label: t("Bisect 시작"),
+        icon: <SearchCode size={13} />,
+        disabled: bare || offline || !!status?.operation,
+        tip: status?.operation ? t("진행 중인 작업을 먼저 끝내세요.") : undefined,
+        items: [
+          { label: t("여기가 나쁨 (버그 있음)"), icon: <Bug size={13} />, onSelect: () => bisectStart(sha, []) },
+          { label: t("여기가 좋음 (버그 없음)"), icon: <Check size={13} />, onSelect: () => bisectStart(null, [sha]) },
+        ],
+      },
+    ];
+  };
+
   const copy = (text: string, what: string) =>
     void navigator.clipboard
       .writeText(text)
@@ -999,6 +1080,8 @@ export function RepoView({
         ],
       },
       { kind: "sep" },
+      ...bisectItems(row.sha),
+      { kind: "sep" },
       { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
       {
         label: other ? t("고른 커밋 {sha}와 비교", { sha: shortOf(other) }) : t("고른 커밋과 비교"),
@@ -1009,6 +1092,7 @@ export function RepoView({
         onSelect: () => other && setSide({ kind: "compare", from: other, to: row.sha, fromLabel: shortOf(other), toLabel: row.short }),
       },
       { kind: "sep" },
+      ...(isHead ? [{ label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(null) }] : []),
       { label: t("SHA 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.sha, "SHA") },
       { label: t("메시지 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.summary, t("메시지")) },
     ];
@@ -1081,6 +1165,7 @@ export function RepoView({
           { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => renameBranch(b.name) },
           { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline || isCur, tip: isCur ? t("현재 브랜치는 지울 수 없습니다") : undefined, onSelect: () => deleteBranch(b.name) },
         ];
+    if (!remote) items.push({ label: t("이 브랜치의 Reflog"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(b.name) });
     items.push(...forgeUi.branchItems(b, remote));
     items.push({ kind: "sep" });
     items.push({
@@ -1187,6 +1272,7 @@ export function RepoView({
       { label: t("VS Code로 열기"), icon: <Terminal size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: openVscode },
       { label: copyShellLabel, icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: copyShell },
       { kind: "sep" },
+      { label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(null) },
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
       { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, read: true, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
       { kind: "sep" },
@@ -1345,14 +1431,24 @@ export function RepoView({
       { id: "ssh", group: g.repo, label: copyShellLabel, disabled: isExample, run: copyShell },
       { id: "picker", group: g.repo, label: t("다른 저장소 열기"), disabled: offline, run: onOpenPicker },
       { id: "remote", group: g.repo, label: t("원격 추가…"), disabled: offline, run: () => remoteForm("add") },
+      { id: "reflog", group: g.repo, label: t("Reflog 보기 (잃어버린 커밋 찾기)"), disabled: offline, run: () => openReflog(null) },
       { id: "branch", group: g.branch, label: t("새 브랜치…"), disabled: offline, run: () => newBranch(null) },
       ...(refs?.local ?? []).filter((b) => !b.isHead).map((b) => ({ id: `co:${b.name}`, group: g.branch, label: t("{name:으로} 전환", { name: b.name }), disabled: bare || offline, run: () => askCheckout(b.name, false) })),
       { id: "tag", group: g.branch, label: t("HEAD에 태그 붙이기…"), disabled: offline || !api.info.headSha, run: () => api.info.headSha && newTag(api.info.headSha) },
       { id: "stash", group: g.changes, label: t("Stash…"), disabled: bare || offline || !hasWip, run: openStashDialog },
       { id: "pop", group: g.changes, label: t("Pop: 마지막 Stash 되살리기"), disabled: offline || !refs?.stashes.length, run: () => refs?.stashes[0] && void stashRun("pop", refs.stashes[0]) },
       { id: "undoCommit", group: g.changes, label: t("마지막 커밋 풀기 (Soft Reset)"), disabled: offline || !api.info.headSha, run: () => askReset("HEAD~1", "HEAD~1", "soft") },
+      ...(status?.bisect
+        ? [
+            { id: "bisect:good", group: g.repo, label: t("Bisect: 좋음"), disabled: offline, run: () => bisectMark("good") },
+            { id: "bisect:bad", group: g.repo, label: t("Bisect: 나쁨"), disabled: offline, run: () => bisectMark("bad") },
+            { id: "bisect:skip", group: g.repo, label: t("Bisect: 건너뛰기"), disabled: offline, run: () => bisectMark("skip") },
+            { id: "bisect:end", group: g.repo, label: t("Bisect: 끝내기"), disabled: offline, run: bisectEnd },
+          ]
+        : [{ id: "bisect:start", group: g.repo, label: t("Bisect 시작"), disabled: bare || offline || !!status?.operation || !api.info.headSha, run: () => bisectStart(api.info.headSha, []) }]),
       { id: "wip", group: g.view, label: t("작업 중인 변경 보기"), run: () => setSel({ kind: "wip" }) },
       { id: "search", group: g.view, label: t("커밋 검색"), kbd: "Ctrl K", run: () => searchRef.current?.focus() },
+      { id: "codesearch", group: g.view, label: t("코드로 커밋 찾기"), disabled: offline, run: () => searchRef.current?.focus("code") },
       { id: "showall", group: g.view, label: t("숨긴 브랜치 모두 보이기"), disabled: !filter.hidden.length && !filter.solo.length, run: clearFilter },
       { id: "keys", group: g.view, label: t("단축키"), kbd: "Ctrl /", run: () => open((c) => <ShortcutsDialog onClose={c} />) },
       { id: "undo", group: g.repo, label: api.undo.undo ? undoLabel(api.undo.undo) : t("되돌릴 작업이 없습니다"), kbd: "Ctrl Z", disabled: offline || !api.undo.undo || !!api.undo.undo.blocked, run: () => void doUndo(false) },
@@ -1370,7 +1466,7 @@ export function RepoView({
       { id: "overlap", group: g.repo, label: t("다른 브랜치와 겹치는 파일 확인"), disabled: offline || bare, run: () => void overlap.refresh() },
     ];
     }
-  }, [ro, offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ro, offline, pullMode, status?.upstream, headBranch, refs, hasWip, filter, api.info.headSha, target, info.root, prune, api.undo, isExample, status?.bisect, status?.operation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global keys while this tab is visible.
   useEffect(() => {
@@ -1423,6 +1519,7 @@ export function RepoView({
     if (isDemo("loading")) setScrollTo({ index: 2400, nonce: 1 });
     if (isDemo("history")) setSide({ kind: "history", path: "src/graph/lanes.ts" });
     if (isDemo("blame")) setSide({ kind: "blame", path: "src/graph/lanes.ts", rev: null });
+    if (isDemo("reflog")) openReflog(null);
     if (isDemo("compare")) {
       const a = api.get(3)?.sha;
       const b = api.get(9)?.sha;
@@ -1468,12 +1565,58 @@ export function RepoView({
     [sessionId, api],
   );
 
+  const codeSearch = useMemo<CodeSearchApi | undefined>(
+    () =>
+      // A read-only view holds no file contents: every commit searched would be downloaded.
+      ro
+        ? undefined
+        : {
+            search: (q, clientId) => call(sessionId, { type: "searchCode", ...q, limit: 100 }, "searchCodeHits", clientId),
+            cancel: (clientId) => void bridge.cancel(sessionId, clientId),
+            onJump: (sha) => void jumpToSha(sha),
+          },
+    [sessionId, ro, jumpToSha],
+  );
+
   const wipLabel = status ? t("파일 {n}개 바뀜", { n: changeCount }) + (status.operation ? ` · ${t("{op} 중", { op: operationName(status.operation) })}` : "") : "";
   // M5: chips and fallbacks only from the row that really is the selected commit.
   const selRow = sel.kind === "row" ? api.get(sel.index) : undefined;
   const onHistory = useStable((path: string) => setSide({ kind: "history", path }));
   const onBlame = useStable((path: string, rev: string | null = null) => setSide({ kind: "blame", path, rev }));
   const closeSide = useCallback(() => setSide(null), []);
+  // ───────────── reflog view ─────────────
+  const openReflog = (reference: string | null) => setSide({ kind: "reflog", reference });
+  const resetItems = (sha: string): MenuItem[] =>
+    (["soft", "mixed", "hard"] as const).map((mode) => ({
+      label: mode === "soft" ? "Soft" : mode === "mixed" ? "Mixed" : "Hard",
+      icon: <RotateCcw size={13} />,
+      danger: mode === "hard",
+      hint: resetHint(mode),
+      onSelect: () => askReset(sha, shortOf(sha), mode),
+    }));
+  const resetLabel = () => t("{branch:을} 여기로 Reset", { branch: headBranch ?? "HEAD" });
+  const reflogResetOff = (sha: string) => bare || offline || sha === api.info.headSha;
+  const reflogPickOff = (sha: string) => reflogResetOff(sha) || !headBranch;
+  const reflogCherryPick = (sha: string) => void run({ type: "cherryPick", sha }, t("Cherry-pick하지 못했습니다"));
+  const reflogActions: ReflogActions = {
+    branch: ro || offline ? undefined : (sha) => newBranch(sha),
+    reset: ro ? undefined : (el, sha) => rmenu.openAt(el, [{ kind: "header", label: resetLabel() }, ...resetItems(sha)]),
+    cherryPick: ro ? undefined : reflogCherryPick,
+    resetDisabled: reflogResetOff,
+    cherryPickDisabled: reflogPickOff,
+    copy: (sha) => copy(sha, "SHA"),
+    menu: (ev, sha) => {
+      ev.preventDefault?.();
+      rmenu.open(ev, [
+        { label: t("여기서 브랜치 만들기…"), icon: <GitBranchPlus size={13} />, disabled: offline, onSelect: () => newBranch(sha) },
+        { kind: "sub", label: resetLabel(), icon: <RotateCcw size={13} />, disabled: reflogResetOff(sha), items: resetItems(sha) },
+        { label: t("Cherry-pick"), icon: <GitMerge size={13} />, disabled: reflogPickOff(sha), onSelect: () => reflogCherryPick(sha) },
+        { kind: "sep" },
+        { label: t("SHA 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(sha, "SHA") },
+      ]);
+    },
+  };
+  // ───────────── end reflog view ─────────────
 
   return (
     <div className="main" ref={mainRef} style={{ ["--side-w" as string]: `${sideNow}px`, ["--panel-w" as string]: `${panelNow}px` }}>
@@ -1565,13 +1708,26 @@ export function RepoView({
                   version={api.version}
                   gen={api.gen}
                   onJump={(row) => selectRow(row, true)}
-                  initialQuery={isDemo("search") ? "lane" : undefined}
+                  initialQuery={isDemo("search", "codesearch") ? "lane" : undefined}
+                  code={codeSearch}
+                  initialScope={isDemo("codesearch") ? "code" : undefined}
+                  repo={info.root}
                 />
               )}
             />
             {view && <ViewBar view={view} onClone={() => onCloneView?.()} onWeb={askWeb} />}
             {offline && <OfflineBanner detail={tab.connDetail} reconnecting={tab.conn === "connecting" || tab.conn === "uploading"} onReconnect={onReconnect} />}
-            {status?.operation && (
+            {bisect && !ro && (
+              <BisectBanner
+                sessionId={sessionId}
+                state={bisect}
+                busy={offline || !!api.busy}
+                onMark={(m) => bisectMark(m)}
+                onShow={(sha) => void jumpToSha(sha)}
+                onEnd={bisectEnd}
+              />
+            )}
+            {status?.operation && status.operation !== "bisect" && (
               <OpBanner
                 operation={status.operation}
                 conflicts={conflicts}
@@ -1596,6 +1752,7 @@ export function RepoView({
               onOrderMenu={orderMenu}
               dnd={ro ? undefined : graphDnd}
               scrollTo={scrollTo}
+              marks={ro ? undefined : bisectMarks}
               headSha={api.info.headSha}
               headRow={api.headRow}
               theme={theme}
@@ -1647,6 +1804,7 @@ export function RepoView({
             <Suspense fallback={null}>
             {side?.kind === "history" && <HistoryView key={side.path} sessionId={sessionId} path={side.path} onClose={closeSide} onJump={jumpToSha} />}
             {side?.kind === "blame" && <BlameView key={`${side.rev ?? ""}:${side.path}`} sessionId={sessionId} path={side.path} rev={side.rev} onClose={closeSide} onJump={jumpToSha} />}
+            {side?.kind === "reflog" && <ReflogView key={`reflog:${side.reference ?? ""}`} sessionId={sessionId} reference={side.reference} stamp={`${api.gen}:${api.info.headSha ?? ""}`} actions={reflogActions} onClose={closeSide} onShow={showCommit} onJump={jumpToSha} />}
             {side?.kind === "compare" && <CompareView key={`${side.from}..${side.to ?? ""}`} sessionId={sessionId} from={side.from} to={side.to} fromLabel={side.fromLabel} toLabel={side.toLabel} onClose={closeSide} />}
             {forgeUi.overlay}
             </Suspense>
@@ -1680,9 +1838,9 @@ export function RepoView({
                 role="tab"
                 aria-selected={sel.kind !== "wip"}
                 className={cx("ptab", sel.kind !== "wip" && "on")}
-                disabled={!lastRow && sel.kind !== "stash"}
+                disabled={!lastRow && sel.kind !== "stash" && sel.kind !== "commit"}
                 data-tip={lastRow || sel.kind === "stash" ? undefined : t("그래프에서 커밋을 고르세요")}
-                onClick={() => void openLastRow()}
+                onClick={() => void (sel.kind === "commit" || openLastRow())}
               >
                 {sel.kind === "stash" ? "Stash" : t("커밋 정보")}
               </button>
@@ -1690,6 +1848,8 @@ export function RepoView({
             <DiffHost.Provider value={graphHost}>
               {sel.kind === "stash" ? (
                 <CommitInfo key={sel.stash.sha} sessionId={sessionId} sha={sel.stash.sha} row={undefined} onJump={jumpToSha} onHistory={onHistory} stash={{ index: sel.stash.index, message: sel.stash.message }} stashActions={viewedStash && { offline, bare, run: (action) => onStash(action, viewedStash) }} />
+              ) : sel.kind === "commit" ? (
+                <CommitInfo key={sel.sha} sessionId={sessionId} sha={sel.sha} row={undefined} onJump={jumpToSha} onHistory={onHistory} onBlame={onBlame} />
               ) : sel.kind === "row" ? (
                 selSha ? (
                   <CommitInfo key={selSha} sessionId={sessionId} sha={selSha} row={selRow?.sha === selSha ? selRow : undefined} onJump={jumpToSha} onHistory={onHistory} onBlame={onBlame} />

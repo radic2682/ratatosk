@@ -1569,3 +1569,42 @@ include!("e2e_parts/more.rs");
 include!("e2e_parts/history.rs");
 include!("e2e_parts/features.rs");
 include!("e2e_parts/safety.rs");
+include!("e2e_parts/bisect.rs");
+
+#[test]
+fn code_search_follows_the_graph_filter() {
+    let env = Env::new();
+    let r = sample_repo(&env);
+    env.git(&r, &["checkout", "-q", "-b", "side"]);
+    env.write(&r.join("side.txt"), "f1 again\n");
+    env.git(&r, &["add", "."]);
+    env.git(&r, &["commit", "-q", "-m", "side"]);
+    env.git(&r, &["checkout", "-q", "main"]);
+    let mut c = env.serve(&[]);
+    c.open(&r);
+    let search = |c: &mut Client| match c.ok(Request::SearchCode {
+        query: "f1".into(),
+        regex: false,
+        ignore_case: false,
+        path: None,
+        limit: 10,
+    }) {
+        Response::SearchCodeHits {
+            hits,
+            truncated,
+            timed_out,
+        } => {
+            assert!(!truncated && !timed_out);
+            let mut s: Vec<String> = hits.into_iter().map(|h| h.summary).collect();
+            s.sort();
+            s
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(search(&mut c), ["f1", "side"]);
+    c.done(Request::SetGraphFilter {
+        hidden: vec!["side".into()],
+        solo: vec![],
+    });
+    assert_eq!(search(&mut c), ["f1"]);
+}

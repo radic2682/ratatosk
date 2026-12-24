@@ -28,6 +28,7 @@ import { useMenu, type MenuItem } from "../ui/Menu";
 import { IconButton, Spinner, useDismiss } from "../ui/primitives";
 import { cx } from "../ui/util";
 import { undoReason } from "../core/undoReason";
+import { CodeSearchPane, ScopeSwitch, useCodeSearch, type CodeSearchApi, type SearchScope } from "./CodeSearch";
 
 type Op = "fetch" | "pull" | "push";
 
@@ -572,7 +573,8 @@ export function Toolbar({
 // ───────────── search (Ctrl+K) ─────────────
 
 export interface SearchHandle {
-  focus: () => void;
+  /** `scope`: open in that scope (else the last one used). */
+  focus: (scope?: SearchScope) => void;
 }
 
 export const SearchBox = forwardRef<
@@ -591,8 +593,13 @@ export const SearchBox = forwardRef<
     /** The box is in use (focus or text in it), so it is wider. */
     onWide?: (wide: boolean) => void;
     initialQuery?: string;
+    /** The code scope; absent = only message/author/SHA. */
+    code?: CodeSearchApi;
+    initialScope?: SearchScope;
+    /** Which repository this is: code results of another one are dropped. */
+    repo?: string;
   }
->(function SearchBox({ compact, iconOnly, search, get, ensure, version, gen, onJump, onWide, initialQuery }, ref) {
+>(function SearchBox({ compact, iconOnly, search, get, ensure, version, gen, onJump, onWide, initialQuery, code: codeApi, initialScope, repo = "" }, ref) {
   const [q, setQ] = useState(initialQuery ?? "");
   const [open, setOpen] = useState(!!initialQuery);
   const [hits, setHits] = useState<number[] | null>(null);
@@ -614,6 +621,8 @@ export const SearchBox = forwardRef<
   useEffect(() => () => clearTimeout(blurTimer.current), []);
   const wide = focused || q !== "";
   useLayoutEffect(() => onWide?.(wide), [wide]); // eslint-disable-line react-hooks/exhaustive-deps
+  const code = useCodeSearch(codeApi, q, open, repo, initialScope);
+  const inCode = code.scope === "code";
   const wantFocus = useRef(false);
   useEffect(() => {
     if (!shut && wantFocus.current) {
@@ -624,7 +633,8 @@ export const SearchBox = forwardRef<
   });
 
   useImperativeHandle(ref, () => ({
-    focus: () => {
+    focus: (scope) => {
+      if (scope && code.available) code.setScope(scope);
       wantFocus.current = true;
       setExpanded(true);
       setOpen(true);
@@ -634,7 +644,7 @@ export const SearchBox = forwardRef<
   }));
 
   useEffect(() => {
-    const term = q.trim();
+    const term = inCode ? "" : q.trim();
     if (!term) {
       setHits(null);
       return;
@@ -653,7 +663,18 @@ export const SearchBox = forwardRef<
       for (const r of rows.slice(0, 30)) ensure(r, r + 1);
     }, 160);
     return () => clearTimeout(t);
-  }, [q, gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, gen, inCode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The demo preset shows results right away.
+  const autoRun = useRef(initialScope === "code" && !!initialQuery);
+  useEffect(() => {
+    if (!autoRun.current || !inCode) return;
+    const timer = window.setTimeout(() => {
+      autoRun.current = false;
+      void code.run();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   const pick = (i: number) => {
     const row = hits?.[i];
@@ -663,11 +684,21 @@ export const SearchBox = forwardRef<
     inputRef.current?.blur();
   };
 
+  const pickCode = (i: number) => {
+    if (!code.pick(i)) return;
+    close();
+    inputRef.current?.blur();
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
-    if (e.key === "ArrowDown") setCur((c) => Math.min((hits?.length ?? 1) - 1, c + 1));
-    else if (e.key === "ArrowUp") setCur((c) => Math.max(0, c - 1));
-    else if (e.key === "Enter") pick(cur);
+    if (e.key === "ArrowDown") inCode ? code.move(1) : setCur((c) => Math.min((hits?.length ?? 1) - 1, c + 1));
+    else if (e.key === "ArrowUp") inCode ? code.move(-1) : setCur((c) => Math.max(0, c - 1));
+    else if (e.key === "Enter") {
+      if (!inCode) pick(cur);
+      else if (code.hits.length) pickCode(code.cur);
+      else void code.run();
+    }
     else if (e.key === "Escape") {
       close();
       inputRef.current?.blur();
@@ -696,32 +727,37 @@ export const SearchBox = forwardRef<
     );
   }
   return (
-    <div className={cx("search-wrap", compact && "compact", iconOnly && "icon", wide && "wide")} ref={wrapRef}>
+    <div
+      className={cx("search-wrap", compact && "compact", iconOnly && "icon", wide && "wide")}
+      ref={wrapRef}
+      // Focus moving between the field and the menu keeps the box as it is.
+      onFocus={() => {
+        clearTimeout(blurTimer.current);
+        setFocused(true);
+        // The wider box may push the toolbar down to its icon form: the field stays then.
+        setExpanded(true);
+      }}
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        // The toolbar moves back only after the click that took the focus has landed.
+        blurTimer.current = window.setTimeout(() => {
+          setFocused(false);
+          if (!iconOnly) setExpanded(false);
+        }, 200);
+      }}
+    >
       <div className="search" onClick={() => inputRef.current?.focus()}>
         <Search size={14} />
         <input
           ref={inputRef}
           value={q}
-          placeholder={t("검색")}
+          placeholder={inCode ? t("코드 검색") : t("검색")}
           aria-label={t("커밋 검색")}
           onChange={(e) => {
             setQ(e.target.value);
             setOpen(true);
           }}
-          onFocus={() => {
-            clearTimeout(blurTimer.current);
-            setFocused(true);
-            setOpen(true);
-            // The wider box may push the toolbar down to its icon form: the field stays then.
-            setExpanded(true);
-          }}
-          onBlur={() => {
-            // The toolbar moves back only after the click that took the focus has landed.
-            blurTimer.current = window.setTimeout(() => {
-              setFocused(false);
-              if (!iconOnly) setExpanded(false);
-            }, 200);
-          }}
+          onFocus={() => setOpen(true)}
           onKeyDown={onKey}
           spellCheck={false}
         />
@@ -733,9 +769,23 @@ export const SearchBox = forwardRef<
           (wide || !compact) && <kbd>Ctrl K</kbd>
         )}
       </div>
-      {open && q.trim() && (
-        <div className="menu search-menu" role="listbox">
-          {loading && hits === null ? (
+      {open && (code.available || q.trim()) && (
+        <div
+          className="menu search-menu"
+          // Clicks on the switches keep the focus (and the typing) in the search field.
+          onMouseDown={(e) => !(e.target instanceof HTMLInputElement && e.target.type === "text") && e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            e.stopPropagation();
+            close();
+            inputRef.current?.blur();
+          }}
+        >
+          {code.available && <ScopeSwitch code={code} />}
+          {inCode ? (
+            <CodeSearchPane code={code} q={q} onKey={onKey} onPick={pickCode} />
+          ) : !q.trim() ? null : loading && hits === null ? (
             <div className="menu-empty">
               <Spinner /> {t("찾는 중")}
             </div>
@@ -744,9 +794,9 @@ export const SearchBox = forwardRef<
           ) : (
             <>
               <div className="menu-h">
-                {t("메시지 · 작성자 · SHA")} <span className="menu-h-n">{hits!.length >= 50 ? t("50개 넘음") : t("{n}개", { n: hits!.length })}</span>
+                {t("결과")} <span className="menu-h-n">{hits!.length >= 50 ? t("50개 넘음") : t("{n}개", { n: hits!.length })}</span>
               </div>
-              <div className="menu-scroll">
+              <div className="menu-scroll" role="listbox" aria-label={t("결과")}>
                 {shown.map((r, i) => {
                   const row = get(r);
                   return (

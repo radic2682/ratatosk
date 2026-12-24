@@ -6,6 +6,8 @@
 //! links this crate too and answers the same subcommands from its own exe, which
 //! is how repositories on this computer are served.
 
+pub mod bisect;
+mod code_search;
 mod diff;
 mod flow;
 mod fsops;
@@ -16,6 +18,7 @@ mod lfs;
 mod ops;
 mod rebase_i;
 mod rebase_merges;
+mod reflog;
 mod repo;
 mod server;
 mod sign;

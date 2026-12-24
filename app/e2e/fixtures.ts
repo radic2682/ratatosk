@@ -20,8 +20,8 @@ export interface OpenOptions {
 /** Presets that land in the repo view. */
 const REPO_PRESETS = new Set([
   "main", "commit", "merge", "mergeeditor", "detached", "empty", "wide", "binary", "huge", "push-error",
-  "branch", "search", "discard", "loading", "bigdiff", "lines", "history", "blame", "compare", "palette",
-  "rebase", "ctxmenu", "stashview", "terminal", "forge", "forge-detail", "ai", "ai-ask", "example", "closed",
+  "branch", "search", "codesearch", "discard", "loading", "bigdiff", "lines", "history", "blame", "compare", "palette",
+  "bisect", "bisect-done", "rebase", "ctxmenu", "stashview", "terminal", "forge", "forge-detail", "ai", "ai-ask", "example", "closed",
 ]);
 
 export async function prepare(page: Page, opts: OpenOptions = {}) {

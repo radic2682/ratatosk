@@ -14,6 +14,7 @@ import type {
   BlameLine,
   ConflictSide,
   HistoryEntry,
+  ReflogEntry,
   Hunk,
   OperationAction,
   PullMode,
@@ -27,6 +28,8 @@ import type {
   SubmoduleStatus,
   LfsLockInfo,
 } from "../../protocol";
+import type { CodeHit } from "../../protocol";
+import type { BisectMarkKind, BisectState } from "../../protocol";
 import { AUTHORS, commitMessage, countHunks, demoText, FEATURE_NAMES, hashStr, hunkIdOf, makeHunks, PATHS, rng, withId, type Rng } from "./data";
 import { compactDowns, dateOrder, layoutRows, mockAuthorTime, type MockCommit } from "./lanes";
 
@@ -77,6 +80,8 @@ function fail(code: RpcError["code"], message: string): never {
   throw { code, message } satisfies RpcError;
 }
 
+type Move = Pick<ReflogEntry, "sha" | "action" | "message" | "date">;
+
 export class MockRepo {
   name: string;
   root: string;
@@ -101,6 +106,10 @@ export class MockRepo {
   order: GraphOrder = "topo";
   watchMode = "inotify";
   private rows: GraphRow[] | null = null;
+  /** Commits no ref holds any more: the reflog still names them. */
+  private lost = new Map<string, MockCommit>();
+  /** The reflog of HEAD without `selector` and `reachable`; made on first use. */
+  private moves: Move[] | null = null;
   private r: Rng;
   private clock: number;
   private fetchedOnce = false;
@@ -438,6 +447,121 @@ export class MockRepo {
     this.headBranch = null;
   }
 
+  // ───────────── bisect ─────────────
+
+  bisect: { bad: string | null; good: string[]; skipped: string[]; original: string; originalSha: string; firstBad: string | null; suspects: string[] } | null = null;
+
+  /** Commits still possible: reachable from `bad`, not from any good one. Oldest first. */
+  private candidates(): MockCommit[] {
+    const b = this.bisect!;
+    if (!b.bad || !b.good.length) return [];
+    const fine = new Set<string>();
+    for (const g of b.good) for (const x of this.reach(g)) fine.add(x);
+    return [...this.reach(b.bad)].filter((x) => !fine.has(x)).map((x) => this.bySha.get(x)!).sort((x, y) => x.time - y.time);
+  }
+
+  /** Checks out the next commit to test, or notes the verdict. */
+  private bisectNext(): Event[] {
+    const b = this.bisect!;
+    const all = this.candidates();
+    b.firstBad = null;
+    b.suspects = [];
+    if (all.length === 1) b.firstBad = b.bad;
+    else if (all.length) {
+      const open = all.filter((c) => c.sha !== b.bad && !b.skipped.includes(c.sha));
+      if (!open.length) b.suspects = all.map((c) => c.sha);
+      else {
+        this.headBranch = null;
+        this.headSha = open[open.length >> 1].sha;
+      }
+    }
+    this.dirty();
+    return [{ type: "indexChanged" }, { type: "refsChanged", total: this.commits.length }];
+  }
+
+  private bisectClean() {
+    if (this.files.some((f) => f.kind !== "untracked")) fail("badRequest", "uncommitted changes: commit or stash them before bisecting");
+  }
+
+  private bisectOrder(bad: string | null, good: string[]) {
+    if (bad && good.some((g) => this.reach(g).has(bad))) fail("badRequest", "the good commit must be older than the bad commit");
+  }
+
+  bisectStart(bad: string | null, good: string[]): Event[] {
+    if (this.operation) fail("conflict", `finish the ${this.operation} in progress first`);
+    const at = (rev: string) => (rev === "HEAD" ? this.headSha! : (this.branches.get(rev) ?? rev));
+    const b = bad ? at(bad) : null;
+    const g = good.map(at);
+    this.bisectOrder(b, g);
+    this.bisectClean();
+    this.bisect = { bad: b, good: g, skipped: [], original: this.headBranch ?? this.headSha!, originalSha: this.headSha!, firstBad: null, suspects: [] };
+    this.operation = "bisect";
+    return this.bisectNext();
+  }
+
+  bisectMark(mark: BisectMarkKind, sha: string | null): Event[] {
+    const b = this.bisect;
+    if (!b) fail("badRequest", "no bisect in progress");
+    const at = sha ?? this.headSha!;
+    if (mark === "good") this.bisectOrder(b.bad, [at]);
+    if (mark === "bad") this.bisectOrder(at, b.good);
+    if (!b.bad || !b.good.length) this.bisectClean();
+    b.good = b.good.filter((x) => x !== at);
+    b.skipped = b.skipped.filter((x) => x !== at);
+    if (mark === "good") b.good.push(at);
+    else if (mark === "skip") b.skipped.push(at);
+    else b.bad = at;
+    return this.bisectNext();
+  }
+
+  bisectReset(): Event[] {
+    const b = this.bisect;
+    if (!b) fail("badRequest", "no bisect in progress");
+    this.headBranch = this.branches.has(b.original) ? b.original : null;
+    this.headSha = this.headBranch ? this.branches.get(this.headBranch)! : b.originalSha;
+    this.bisect = null;
+    this.operation = null;
+    this.dirty();
+    return [{ type: "indexChanged" }, { type: "refsChanged", total: this.commits.length }];
+  }
+
+  private bisectState(): BisectState | null {
+    const b = this.bisect;
+    if (!b) return null;
+    const all = b.firstBad || b.suspects.length ? 0 : this.candidates().length;
+    // git's estimate_bisect_steps
+    const n = all > 2 ? Math.floor(Math.log2(all)) : 0;
+    const steps = all > 2 ? (2 ** n < 3 * (all - 2 ** n) ? n : n - 1) : 0;
+    return {
+      bad: b.bad,
+      good: [...b.good],
+      skipped: [...b.skipped],
+      current: this.headSha,
+      remaining: all ? Math.max(0, Math.ceil(all / 2) - 1) : null,
+      steps: all ? steps : null,
+      firstBad: b.firstBad,
+      suspects: [...b.suspects],
+      original: b.original,
+    };
+  }
+
+  /** `#demo=bisect` / `bisect-done`: a clean tree with a bisect under way (or finished). */
+  seedBisect(done: boolean) {
+    this.files = [];
+    let good = this.headSha!;
+    for (let i = 0; i < 12; i++) good = this.bySha.get(good)?.parents[0] ?? good;
+    this.bisectStart(this.headSha!, [good]);
+    // the bug arrived with the commit a few steps above the good one
+    const candidates = this.candidates();
+    const culprit = candidates[Math.floor(candidates.length / 3)];
+    const has = () => this.reach(this.headSha!).has(culprit.sha);
+    if (done) for (let i = 0; i < 20 && !this.bisect!.firstBad; i++) this.bisectMark(has() ? "bad" : "good", null);
+    else {
+      this.bisectMark("bad", null);
+      this.bisectMark("skip", null);
+    }
+  }
+
   /** Files git keeps in .git during an operation; null when missing. */
   gitFile(path: string): string | null {
     const f = path.slice(".git/".length);
@@ -542,7 +666,11 @@ export class MockRepo {
     const seen = new Set<string>();
     for (const r of roots) for (const x of this.reach(r)) seen.add(x);
     this.commits = this.commits.filter((c) => seen.has(c.sha));
-    for (const k of [...this.bySha.keys()]) if (!seen.has(k)) this.bySha.delete(k);
+    for (const k of [...this.bySha.keys()])
+      if (!seen.has(k)) {
+        this.lost.set(k, this.bySha.get(k)!);
+        this.bySha.delete(k);
+      }
   }
 
   private dirty() {
@@ -596,6 +724,15 @@ export class MockRepo {
       if (r.sha.startsWith(q) || r.summary.toLowerCase().includes(q) || r.author.toLowerCase().includes(q) || r.email.includes(q)) out.push(i);
     }
     return out;
+  }
+
+  /** Made up: every fifth commit "touches" any text, none for text with "없는". */
+  searchCode(query: string, limit: number): CodeHit[] {
+    if (query.includes("없는")) return [];
+    return this.graph()
+      .filter((r, i) => i % 5 === 1 && r.parents.length < 2)
+      .slice(0, limit)
+      .map((r) => ({ sha: r.sha, summary: r.summary, author: r.author, time: r.time }));
   }
 
   private reach(sha: string): Set<string> {
@@ -663,6 +800,7 @@ export class MockRepo {
       staged: this.files.filter((f) => f.parts.some((p) => p.staged)).map((f) => change(f, true)),
       unstaged: this.files.filter((f) => f.parts.some((p) => !p.staged)).map((f) => change(f, false)),
       operation: this.operation,
+      ...(this.bisect ? { bisect: this.bisectState() } : {}),
     };
   }
 
@@ -721,7 +859,7 @@ export class MockRepo {
   commitDetail(sha: string): CommitDetail {
     const st = this.stashDetail(sha);
     if (st) return st;
-    const c = this.bySha.get(sha) ?? [...this.bySha.values()].find((c) => c.sha.startsWith(sha));
+    const c = this.bySha.get(sha) ?? this.lost.get(sha) ?? [...this.bySha.values()].find((c) => c.sha.startsWith(sha));
     if (!c) fail("notFound", `unknown revision ${sha}`);
     return {
       sha: c.sha,
@@ -866,6 +1004,8 @@ export class MockRepo {
   }
 
   createBranch(name: string, start: string | null, checkout: boolean): Event[] {
+    this.reflogMoves();
+    if (start) this.revive(start);
     if (!/^[\w./-]+$/.test(name) || name.endsWith("/") || name.includes("..")) fail("badRequest", `fatal: '${name}' is not a valid branch name`);
     if (this.branches.has(name)) fail("gitFailed", `fatal: a branch named '${name}' already exists`);
     const sha = start ? this.bySha.get(start)?.sha ?? this.branches.get(start) ?? this.remote.get(start) : this.headSha;
@@ -1154,6 +1294,8 @@ export class MockRepo {
   }
 
   cherryPick(sha: string): Event[] {
+    this.reflogMoves();
+    this.revive(sha);
     const c = this.bySha.get(sha);
     if (!c || !this.headSha) fail("notFound", `bad revision '${sha}'`);
     if (hashStr(sha) % 5 === 0) {
@@ -1167,6 +1309,7 @@ export class MockRepo {
       return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [cf.path] }];
     }
     this.moveHead(this.newCommit([this.headSha], c.summary, c.body ? `${c.body}\n\n(cherry picked from commit ${sha})` : `(cherry picked from commit ${sha})`));
+    this.note("cherry-pick", c.summary);
     return [{ type: "refsChanged", total: this.commits.length }];
   }
 
@@ -1179,10 +1322,13 @@ export class MockRepo {
   }
 
   reset(target: string, mode: ResetMode): Event[] {
+    this.reflogMoves();
+    this.revive(target);
     const sha = this.bySha.get(target)?.sha ?? this.branches.get(target) ?? this.resolveRel(target);
     if (!sha) fail("notFound", `ambiguous argument '${target}'`);
     const dropped = this.headSha ? [...this.reach(this.headSha)].filter((x) => !this.reach(sha).has(x)) : [];
     this.moveHead(sha);
+    this.note("reset", `moving to ${target}`);
     if (mode === "hard") this.files = [];
     else if (mode === "mixed") this.files.forEach((x) => x.parts.forEach((p) => (p.staged = false)));
     else if (dropped.length) {
@@ -1350,6 +1496,85 @@ export class MockRepo {
     return [{ type: "refsChanged", total: this.commits.length }, { type: "workTreeChanged", paths: [] }];
   }
 
+  // ── reflog ──
+
+  reflog(reference: string | null, limit: number): ReflogEntry[] {
+    let moves = this.reflogMoves();
+    const name = reference ?? "HEAD";
+    if (reference !== null) {
+      const tip = this.branches.get(reference);
+      if (!tip) return [];
+      const born = { sha: tip, action: "branch", message: "Created from main", date: (moves[moves.length - 1]?.date ?? this.clock) + 60 };
+      moves =
+        reference === this.headBranch
+          ? [...moves.filter((m) => m.action !== "checkout"), born]
+          : [{ sha: tip, action: "commit", message: this.bySha.get(tip)!.summary, date: born.date + 3600 }, born];
+    }
+    return moves.slice(0, limit).map((m, i) => ({ ...m, selector: `${name}@{${i}}`, reachable: this.bySha.has(m.sha) }));
+  }
+
+  private note(action: string, message: string) {
+    if (this.headSha) this.reflogMoves().unshift({ sha: this.headSha, action, message, date: Math.floor(Date.now() / 1000) });
+  }
+
+  /** A lost commit gets a ref again: it and its lost ancestors go back into the graph. */
+  private revive(sha: string) {
+    const chain: MockCommit[] = [];
+    for (let c = this.lost.get(sha); c && !this.bySha.has(c.sha); c = this.lost.get(c.parents[0])) {
+      this.lost.delete(c.sha);
+      this.bySha.set(c.sha, c);
+      chain.push(c);
+    }
+    if (!chain.length) return;
+    this.commits.unshift(...chain);
+    this.dirty();
+  }
+
+  /** A made-up week of work: a reset, a deleted spike branch and an amend left commits behind. */
+  private reflogMoves(): Move[] {
+    if (this.moves) return this.moves;
+    if (!this.headSha) return (this.moves = []);
+    // its own generator: the seeded history above must not change
+    const r = rng(hashStr(`${this.name}:reflog`));
+    const up = (sha: string, n: number) => {
+      for (let i = 0; i < n; i++) sha = this.bySha.get(sha)?.parents[0] ?? sha;
+      return sha;
+    };
+    const head = this.headSha;
+    const main = this.branches.get("main") ?? up(head, 2);
+    const here = this.headBranch ?? "main";
+    const now = Math.floor(Date.now() / 1000);
+    const orphan = (parent: string, summary: string, minutes: number) => {
+      const c: MockCommit = { sha: r.sha(), parents: [parent], summary, body: "", author: AUTHORS[0].name, email: AUTHORS[0].email, time: now - minutes * 60 };
+      this.lost.set(c.sha, c);
+      return c.sha;
+    };
+    const summary = (sha: string) => this.bySha.get(sha)?.summary ?? "";
+    const page = orphan(up(head, 1), "Try a ring buffer for lane colors", 70);
+    const batch = orphan(page, "WIP: batch lane layout by page", 42);
+    const spike = orphan(main, "Spike: draw rows on a single canvas", 1560);
+    const before = orphan(up(head, 5), "Fix scrol jump after fetch", 4320);
+    const at = (sha: string, action: string, message: string, minutes: number): Move => ({ sha, action, message, date: now - minutes * 60 });
+    return (this.moves = [
+      at(head, "commit", summary(head), 6),
+      at(up(head, 1), "reset", "moving to HEAD~2", 31),
+      at(batch, "commit", "WIP: batch lane layout by page", 42),
+      at(page, "commit", "Try a ring buffer for lane colors", 70),
+      at(up(head, 1), "commit", summary(up(head, 1)), 135),
+      at(up(head, 2), "checkout", `moving from ${here === "main" ? "release/0.1" : "main"} to ${here}`, 190),
+      at(main, "merge", "origin/main: Fast-forward", 196),
+      at(up(main, 1), "checkout", "moving from experiment/virtual-rows to main", 1500),
+      at(spike, "commit", "Spike: draw rows on a single canvas", 1560),
+      at(main, "checkout", "moving from main to experiment/virtual-rows", 1610),
+      at(up(head, 3), "rebase", `(finish): returning to refs/heads/${here}`, 2900),
+      at(up(head, 3), "rebase", `(pick): ${summary(up(head, 3))}`, 2901),
+      at(main, "pull", "--rebase (start): checkout origin/main", 2902),
+      at(up(head, 4), "amend", summary(up(head, 4)), 4300),
+      at(before, "commit", "Fix scrol jump after fetch", 4320),
+      at(up(head, 6), "clone", `from git@git.example.com:team/${this.name.replace(/\.git$/, "")}.git`, 9000),
+    ]);
+  }
+
   // ── undo / redo (snapshots of refs and the commit list) ──
 
   private undoStack: UndoRec[] = [];
@@ -1365,6 +1590,7 @@ export class MockRepo {
     this.headSha = sn.headSha;
     this.branches = new Map(sn.branches);
     this.tags = new Map(sn.tags);
+    for (const [k, c] of this.bySha) this.lost.set(k, c);
     this.commits = sn.commits.slice();
     this.bySha = new Map(this.commits.map((c) => [c.sha, c]));
     this.dirty();
@@ -1408,6 +1634,7 @@ export class MockRepo {
   }
 
   operationAction(action: OperationAction): Event[] {
+    if (this.bisect && action === "abort") return this.bisectReset();
     if (!this.operation) fail("badRequest", "There is no merge, rebase, cherry-pick or revert in progress.");
     if (action === "abort" || action === "skip") {
       this.files = this.files.filter((x) => x.kind !== "conflicted" && !x.parts.every((p) => p.staged));

@@ -319,6 +319,9 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         if (!rp) {
           repos.set(id, (rp = new MockRepo(abs, kind)));
           if (location.hash.includes("&rebasing")) rp.asRebase();
+          if (/demo=bisect\b/.test(location.hash) && kind === "big") rp.seedBisect(location.hash.includes("demo=bisect-done"));
+          // `&clean`: nothing uncommitted (bisect refuses a changed tree).
+          else if (location.hash.includes("&clean")) rp.files = [];
         }
         s.repo = rp;
         startWatcher(s);
@@ -336,6 +339,27 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return { type: "found", row: repo().findCommit(req.sha) };
       case "search":
         return { type: "searchHits", rows: repo().search(req.query, req.limit) };
+      case "searchCode": {
+        // Flags for looking at states: &codeslow never finishes, &codemore and &codetimeout cut the
+        // list short, &oldserver is a server from before this request.
+        const flag = (name: string) => location.hash.includes(`&${name}`);
+        if (flag("oldserver")) throw err("badRequest", "cannot decode request\nunknown variant `searchCode`");
+        if (req.regex) {
+          try {
+            new RegExp(req.query);
+          } catch {
+            throw err("gitFailed", "fatal: invalid regex: " + req.query);
+          }
+        }
+        for (let i = 0; i < 8 || flag("codeslow"); i++) {
+          await sleep(e2e ? 100 : 180);
+          if (s.closed) throw err("internal", "연결이 끊겼습니다");
+          if (cid && s.cancelled.has(cid)) throw err("cancelled", "취소했습니다");
+        }
+        const hits = repo().searchCode(req.query, flag("codemore") ? 8 : req.limit);
+        const timedOut = flag("codetimeout");
+        return { type: "searchCodeHits", hits, truncated: timedOut || flag("codemore"), timedOut };
+      }
       case "commitDetail":
         return { type: "commitDetail", detail: repo().commitDetail(req.sha) };
       case "status":
@@ -344,6 +368,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return { type: "diff", diff: repo().diff(req.target, req.path) };
       case "compare":
         return { type: "compare", ...repo().compare(req.from, req.to) };
+      case "reflog":
+        return { type: "reflog", entries: repo().reflog(req.reference, req.limit) };
       case "fileHistory":
         return { type: "history", entries: repo().fileHistory(req.path, req.limit) };
       case "blame":
@@ -389,6 +415,12 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return done(repo().reset(req.target, req.mode));
       case "operation":
         return done(repo().operationAction(req.action));
+      case "bisectStart":
+        return done(repo().bisectStart(req.bad ?? null, req.good));
+      case "bisectMark":
+        return done(repo().bisectMark(req.mark, req.sha ?? null));
+      case "bisectReset":
+        return done(repo().bisectReset());
       case "resolveConflict":
         return done(repo().resolveConflict(req.path, req.side));
       case "rebase":

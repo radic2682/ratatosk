@@ -13,6 +13,9 @@
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
+mod reflog;
+pub use reflog::*;
+
 /// Bump on any breaking change to the types below.
 pub const PROTOCOL_VERSION: u32 = 1;
 /// The reserved connection target for repositories on the computer the app runs on.
@@ -149,6 +152,25 @@ pub enum Request {
         query: String,
         limit: u32,
     },
+    /// Commits whose diff adds or removes `query` (`git log -S`), or with
+    /// `regex` whose added or removed lines match it (`git log -G`, extended
+    /// regular expression). Walks the tips of the current graph filter, newest
+    /// commit date first; merge commits have no diff and are never listed.
+    /// Slow on big repositories: stops after [`CODE_SEARCH_BUDGET`] with what
+    /// it found, and `Cancel` stops it. A server without this request answers
+    /// BadRequest "cannot decode request".
+    SearchCode {
+        query: String,
+        #[serde(default)]
+        regex: bool,
+        /// Folds ASCII case only (git runs in the C locale).
+        #[serde(default)]
+        ignore_case: bool,
+        /// Only changes under this file or directory, relative to the root.
+        #[serde(default)]
+        path: Option<String>,
+        limit: u32,
+    },
     CommitDetail {
         sha: String,
     },
@@ -168,6 +190,14 @@ pub enum Request {
     /// Commits that touched one path (follows renames), newest first.
     FileHistory {
         path: String,
+        limit: u32,
+    },
+    /// The reflog of `reference` (`None` = HEAD, else a branch or `refs/…` name), newest
+    /// first, at most [`MAX_REFLOG`] entries. A ref without a reflog (bare repository,
+    /// `core.logAllRefUpdates` off, unknown name) answers no entries.
+    Reflog {
+        #[serde(default)]
+        reference: Option<String>,
         limit: u32,
     },
     Blame {
@@ -275,6 +305,26 @@ pub enum Request {
         target: String,
         mode: ResetMode,
     },
+    /// Starts `git bisect`. One side may be left out; bisect then waits for it
+    /// (`BisectMark`). Refused while anything is in progress and when tracked
+    /// files have uncommitted changes. The state comes back in `Status.bisect`.
+    BisectStart {
+        /// Commit (sha or ref) that has the bug.
+        #[serde(default)]
+        bad: Option<String>,
+        /// Commits (sha or ref) without it.
+        #[serde(default)]
+        good: Vec<String>,
+    },
+    /// Marks a commit (default: HEAD, the one being tested) and lets git check
+    /// out the next one.
+    BisectMark {
+        mark: BisectMarkKind,
+        #[serde(default)]
+        sha: Option<String>,
+    },
+    /// `git bisect reset`: back to where bisect started.
+    BisectReset,
     /// Abort / continue / skip the merge, rebase, cherry-pick or revert in progress.
     Operation {
         action: OperationAction,
@@ -823,6 +873,36 @@ pub enum OperationAction {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub enum BisectMarkKind {
+    Good,
+    Bad,
+    Skip,
+}
+
+/// A bisect in progress, read from git's own files.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BisectState {
+    /// The oldest commit known to have the bug.
+    pub bad: Option<String>,
+    pub good: Vec<String>,
+    pub skipped: Vec<String>,
+    /// HEAD: the commit being tested.
+    pub current: Option<String>,
+    /// Commits left to test after this one (git's own estimate).
+    pub remaining: Option<u32>,
+    /// About how many marks are left.
+    pub steps: Option<u32>,
+    /// The answer, once found.
+    pub first_bad: Option<String>,
+    /// Only skipped commits were left: the first bad one is among these.
+    pub suspects: Vec<String>,
+    /// Branch (or commit) `BisectReset` returns to.
+    pub original: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum ConflictSide {
     Ours,
     Theirs,
@@ -891,6 +971,13 @@ pub enum Response {
     SearchHits {
         rows: Vec<u32>,
     },
+    /// Answer to `SearchCode`, newest first. `truncated`: there may be more,
+    /// because `limit` or (`timed_out`) the time budget was reached.
+    SearchCodeHits {
+        hits: Vec<CodeHit>,
+        truncated: bool,
+        timed_out: bool,
+    },
     CommitDetail {
         detail: CommitDetail,
     },
@@ -906,6 +993,9 @@ pub enum Response {
     },
     History {
         entries: Vec<HistoryEntry>,
+    },
+    Reflog {
+        entries: Vec<ReflogEntry>,
     },
     Blame {
         lines: Vec<BlameLine>,
@@ -1453,6 +1543,9 @@ pub struct Status {
     pub unstaged: Vec<FileChange>,
     /// "merge", "rebase", "cherry-pick" … when one is in progress.
     pub operation: Option<String>,
+    /// Set while bisecting (also alongside another `operation`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bisect: Option<Box<BisectState>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2072,4 +2165,55 @@ mod tests {
             check_fetch_refspec(&format!("refs/heads/{}:refs/heads/x", "a".repeat(1100))).is_err()
         );
     }
+}
+
+// ───────────────────────── code search ─────────────────────────
+
+/// One commit found by `SearchCode`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeHit {
+    pub sha: String,
+    pub summary: String,
+    pub author: String,
+    /// Unix seconds (author time).
+    pub time: i64,
+}
+
+/// How long `SearchCode` may run before it answers with what it has.
+pub const CODE_SEARCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+/// Largest `SearchCode.limit`; bigger ones are lowered to it.
+pub const CODE_SEARCH_MAX: u32 = 500;
+/// The `git log -z` format [`parse_code_hits`] reads.
+pub const CODE_SEARCH_FORMAT: &str = "--format=%H%x00%an%x00%at%x00%s";
+
+/// Rejects a `SearchCode.query` git could not take as one argument.
+pub fn check_code_query(query: &str) -> Result<(), &'static str> {
+    if query.is_empty() {
+        Err("empty search text")
+    } else if query.len() > 4096 || query.contains('\0') {
+        Err("search text is too long or has a NUL byte")
+    } else {
+        Ok(())
+    }
+}
+
+/// The records of `git log -z` with [`CODE_SEARCH_FORMAT`]. A record cut off
+/// by a stopped git (no closing NUL) is dropped.
+pub fn parse_code_hits(out: &[u8]) -> Vec<CodeHit> {
+    let mut fields: Vec<&[u8]> = out.split(|&b| b == 0).collect();
+    // what follows the last NUL: nothing, or a half-written field
+    fields.pop();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    // four fields a commit; a half record at the end is left over
+    let (records, _) = fields.as_chunks::<4>();
+    records
+        .iter()
+        .map(|f| CodeHit {
+            sha: text(f[0]),
+            author: text(f[1]),
+            time: text(f[2]).parse().unwrap_or(0),
+            summary: text(f[3]),
+        })
+        .collect()
 }

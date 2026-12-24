@@ -6,7 +6,7 @@ Paste the table into the README's "Keyboard shortcuts" section when it changes.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+P` / `Ctrl+Shift+P` | Command palette: every action, searchable; `git …` (or `>` and any command) runs in the terminal |
-| `Ctrl+K` / `Ctrl+F` | Search commits |
+| `Ctrl+K` / `Ctrl+F` | Search commits (message, author, SHA, or by code; Enter runs a code search) |
 | `Ctrl+/` | Show keyboard shortcuts |
 | `Ctrl+,` | Open settings |
 | `` Ctrl+` `` | Show or hide the terminal |

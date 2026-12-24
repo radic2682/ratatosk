@@ -11,10 +11,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use ratatosk_protocol::{
-    read_frame, write_frame, ChangeKind, ClientMsg, CommitDetail, ConflictSide, DiffTarget,
-    DirEntry, ErrorCode, Event, FileDiff, GraphOrder, OperationAction, PullMode, RepoInfo, Request,
-    ResetMode, Response, RpcError, RpcResult, ServerMsg, Status, PROTOCOL_VERSION,
+    read_frame, write_frame, BisectMarkKind, BisectState, ChangeKind, ClientMsg, CommitDetail,
+    ConflictSide, DiffTarget, DirEntry, ErrorCode, Event, FileDiff, GraphOrder, OperationAction,
+    PullMode, RepoInfo, Request, ResetMode, Response, RpcError, RpcResult, ServerMsg, Status,
+    PROTOCOL_VERSION,
 };
+
+use ratatosk_protocol::{check_code_query, parse_code_hits, CODE_SEARCH_BUDGET, CODE_SEARCH_MAX};
+use ratatosk_server::bisect;
+
+use ratatosk_protocol::{mark_lost, parse_reflog, reflog_ref, MAX_REFLOG, MAX_REFLOG_LOST};
 
 use super::conn::{Control, Loop};
 use super::parse::{self, check_rel_path, check_rev, Keep, Parsed};
@@ -395,11 +401,13 @@ fn is_read(req: &Request) -> bool {
             | Q::Log { .. }
             | Q::FindCommit { .. }
             | Q::Search { .. }
+            | Q::SearchCode { .. }
             | Q::CommitDetail { .. }
             | Q::Status
             | Q::Diff { .. }
             | Q::Compare { .. }
             | Q::FileHistory { .. }
+            | Q::Reflog { .. }
             | Q::Blame { .. }
             | Q::Blob { .. }
             | Q::CommitTemplate
@@ -567,6 +575,13 @@ impl Engine {
                 row: self.repo()?.graph.find(&sha),
             }),
             Q::Search { query, limit } => self.search(&query, limit.clamp(1, 10_000)),
+            Q::SearchCode {
+                query,
+                regex,
+                ignore_case,
+                path,
+                limit,
+            } => self.search_code(id, &query, regex, ignore_case, path.as_deref(), limit),
             Q::CommitDetail { sha } => Ok(Response::CommitDetail {
                 detail: self.commit_detail(&sha)?,
             }),
@@ -590,6 +605,7 @@ impl Engine {
                     entries: parse::parse_history(&r.out, &path),
                 })
             }
+            Q::Reflog { reference, limit } => self.reflog(reference.as_deref(), limit),
             Q::Blame { path, rev } => {
                 check_rel_path(&path)?;
                 let root = match rev {
@@ -758,6 +774,9 @@ impl Engine {
                 done(parse::summary(&r.out, &r.err))
             }
             Q::Operation { action } => self.operation(id, action),
+            Q::BisectStart { bad, good } => self.bisect_start(bad.as_deref(), &good),
+            Q::BisectMark { mark, sha } => self.bisect_mark(mark, sha.as_deref()),
+            Q::BisectReset => self.bisect_reset(),
             Q::ResolveConflict { path, side } => self.resolve(&path, side),
             Q::Rebase { onto } => {
                 check_rev("branch", &onto)?;
@@ -1342,6 +1361,60 @@ impl Engine {
         })
     }
 
+    /// `SearchCode`, over the same tips and with the same limits as `ratatosk serve`.
+    fn search_code(
+        &mut self,
+        id: u64,
+        query: &str,
+        regex: bool,
+        ignore_case: bool,
+        path: Option<&str>,
+        limit: u32,
+    ) -> R<Response> {
+        check_code_query(query).map_err(bad)?;
+        let path = path.filter(|p| !p.is_empty());
+        if let Some(p) = path {
+            check_rel_path(p)?;
+        }
+        let r = self.repo()?;
+        let (root, tips) = (r.root.clone(), repo::tips(&r.graph.snap, &r.graph.filter));
+        let limit = limit.clamp(1, CODE_SEARCH_MAX) as usize;
+        let (mut hits, mut timed_out) = (Vec::new(), false);
+        // no revisions on stdin would make `git log` fall back to HEAD
+        if !tips.is_empty() {
+            let mut input = tips.join("\n");
+            input.push('\n');
+            let args: [&[u8]; 6] = [
+                root.as_bytes(),
+                if regex { b"g" } else { b"s" },
+                flag(ignore_case).as_bytes(),
+                query.as_bytes(),
+                &(limit + 1).to_string().into_bytes(),
+                &path.map(lit).unwrap_or_default().into_bytes(),
+            ];
+            let (reply, late) = self.lp.stream(
+                id,
+                "pickaxe",
+                &args,
+                input.as_bytes(),
+                Some(CODE_SEARCH_BUDGET),
+                &mut |_| {},
+            )?;
+            if !late && !reply.ok() {
+                return Err(git_failed("log", &reply));
+            }
+            hits = parse_code_hits(&reply.out);
+            timed_out = late;
+        }
+        let truncated = timed_out || hits.len() > limit;
+        hits.truncate(limit);
+        Ok(Response::SearchCodeHits {
+            hits,
+            truncated,
+            timed_out,
+        })
+    }
+
     fn commit_detail(&mut self, sha: &str) -> R<CommitDetail> {
         let sha = sha.trim().to_ascii_lowercase();
         if !repo::is_hex_id(&sha) {
@@ -1429,6 +1502,12 @@ impl Engine {
         for list in [&mut p.staged, &mut p.unstaged] {
             list.truncate(MAX_STATUS_ENTRIES);
         }
+        let markers = String::from_utf8_lossy(&get(3).data).into_owned();
+        let bisect = if markers.lines().any(|l| l == "BISECT_LOG") {
+            Some(Box::new(self.bisect_state(&root)?.0))
+        } else {
+            None
+        };
         Ok(Status {
             branch: p.branch,
             upstream: p.upstream,
@@ -1436,7 +1515,8 @@ impl Engine {
             behind: p.behind,
             staged: p.staged,
             unstaged: p.unstaged,
-            operation: parse::operation(&String::from_utf8_lossy(&get(3).data)),
+            operation: parse::operation(&markers),
+            bisect,
         })
     }
 
@@ -1457,6 +1537,21 @@ impl Engine {
         let truncated = files.len() > MAX_COMPARE_FILES;
         files.truncate(MAX_COMPARE_FILES);
         Ok(Response::Compare { files, truncated })
+    }
+
+    fn reflog(&mut self, reference: Option<&str>, limit: u32) -> R<Response> {
+        let full = reflog_ref(reference).ok_or_else(|| bad("invalid reference"))?;
+        let root = self.root()?;
+        let n = format!("{}", limit.clamp(1, MAX_REFLOG));
+        let r = ensure_ok("log", self.call("reflog", &[&root, &full, &n], b"")?)?;
+        let mut entries = parse_reflog(&r.out, reference.unwrap_or("HEAD"));
+        if !entries.is_empty() {
+            let shas: String = entries.iter().map(|e| format!("{}\n", e.sha)).collect();
+            let max = MAX_REFLOG_LOST.to_string();
+            let lost = self.call("lost", &[&root, &max], shas.as_bytes())?;
+            mark_lost(&mut entries, &ensure_ok("rev-list", lost)?.out);
+        }
+        Ok(Response::Reflog { entries })
     }
 
     fn blob(&mut self, rev: Option<&str>, path: &str, max_bytes: u32) -> R<Response> {
@@ -1943,6 +2038,160 @@ impl Engine {
         Ok(Response::Done {
             summary: parse::summary(&r.out, &r.err),
         })
+    }
+
+    // ── bisect (the parsing is the server's: `ratatosk_server::bisect`) ──
+
+    /// The bisect in progress and the text of `BISECT_TERMS`.
+    fn bisect_state(&mut self, root: &str) -> R<(BisectState, String)> {
+        let r = self.call("bisectst", &[root], b"")?;
+        let part: Vec<String> = r
+            .parts()
+            .iter()
+            .map(|p| {
+                if p.ok() {
+                    String::from_utf8_lossy(&p.data).into_owned()
+                } else {
+                    String::new()
+                }
+            })
+            .collect();
+        let get = |i: usize| part.get(i).map(String::as_str).unwrap_or_default();
+        let mut s = bisect::parse(&bisect::Raw {
+            start: get(0),
+            terms: get(1),
+            log: get(2),
+            refs: get(3),
+            head: get(4),
+        });
+        let terms = get(1).to_string();
+        if bisect::wants_counts(&s) {
+            let mut args = vec![root.to_string()];
+            args.extend(s.bad.clone());
+            args.extend(s.good.iter().cloned());
+            let r = self.call_owned("bisectn", &args, b"")?;
+            if r.ok() {
+                (s.remaining, s.steps) = bisect::parse_vars(&String::from_utf8_lossy(&r.out));
+            }
+        }
+        Ok((s, terms))
+    }
+
+    fn bisecting(&mut self, root: &str) -> R<bool> {
+        let st = self.call("opst", &[root], b"")?;
+        Ok(String::from_utf8_lossy(&st.out)
+            .lines()
+            .any(|l| l == "BISECT_LOG"))
+    }
+
+    fn commit_of(&mut self, root: &str, rev: &str) -> R<String> {
+        check_rev("commit", rev)?;
+        let spec = format!("{rev}^{{commit}}");
+        let r = ensure_ok("rev-parse", self.call("revp", &[root, &spec], b"")?)?;
+        Ok(String::from_utf8_lossy(&r.out).trim().to_string())
+    }
+
+    fn is_ancestor(&mut self, root: &str, a: &str, b: &str) -> R<bool> {
+        Ok(self.call("bisectanc", &[root, a, b], b"")?.ok())
+    }
+
+    fn require_clean(&mut self) -> R<()> {
+        let st = self.status()?;
+        if st.staged.is_empty() && st.unstaged.iter().all(|f| f.kind == ChangeKind::Untracked) {
+            Ok(())
+        } else {
+            Err(bisect::dirty_error().into())
+        }
+    }
+
+    fn bisect_start(&mut self, bad_rev: Option<&str>, good_revs: &[String]) -> R<Response> {
+        let root = self.worktree()?;
+        let st = self.call("opst", &[&root], b"")?;
+        if let Some(op) = parse::operation(&String::from_utf8_lossy(&st.out)) {
+            return Err(bisect::busy_error(&op).into());
+        }
+        if bad_rev.is_none() && good_revs.is_empty() {
+            return Err(bad("name a bad or a good commit to start with"));
+        }
+        let first = match bad_rev {
+            Some(r) => Some(self.commit_of(&root, r)?),
+            None => None,
+        };
+        let mut good = Vec::new();
+        for r in good_revs {
+            let sha = self.commit_of(&root, r)?;
+            if let Some(b) = &first {
+                if self.is_ancestor(&root, b, &sha)? {
+                    return Err(bisect::order_error().into());
+                }
+            }
+            good.push(sha);
+        }
+        self.require_clean()?;
+        let mut args = vec![root.clone(), "start".to_string()];
+        if let Some(b) = &first {
+            args.push(b.clone());
+            args.extend(good.iter().cloned());
+        }
+        let mut r = self.call_owned("bisect", &args, b"")?;
+        if r.ok() && first.is_none() {
+            for g in &good {
+                r = self.call("bisect", &[&root, "mark", "good", g], b"")?;
+                if !r.ok() {
+                    break;
+                }
+            }
+        }
+        if !r.ok() {
+            // leave nothing half started
+            self.call("bisect", &[&root, "reset"], b"")?;
+            return Err(git_failed("bisect", &r));
+        }
+        Ok(Response::Done { summary: None })
+    }
+
+    fn bisect_mark(&mut self, mark: BisectMarkKind, sha: Option<&str>) -> R<Response> {
+        let root = self.worktree()?;
+        if !self.bisecting(&root)? {
+            return Err(bisect::not_bisecting().into());
+        }
+        let (before, terms) = self.bisect_state(&root)?;
+        let sha = self.commit_of(&root, sha.unwrap_or("HEAD"))?;
+        match mark {
+            BisectMarkKind::Good => {
+                if let Some(b) = &before.bad {
+                    if self.is_ancestor(&root, b, &sha)? {
+                        return Err(bisect::order_error().into());
+                    }
+                }
+            }
+            BisectMarkKind::Bad => {
+                for g in &before.good {
+                    if self.is_ancestor(&root, &sha, g)? {
+                        return Err(bisect::order_error().into());
+                    }
+                }
+            }
+            BisectMarkKind::Skip => {}
+        }
+        if before.bad.is_none() || before.good.is_empty() {
+            self.require_clean()?;
+        }
+        let word = bisect::mark_word(mark, &terms);
+        let r = self.call("bisect", &[&root, "mark", &word, &sha], b"")?;
+        if !r.ok() && self.bisect_state(&root)?.0.suspects.is_empty() {
+            return Err(git_failed("bisect", &r));
+        }
+        Ok(Response::Done { summary: None })
+    }
+
+    fn bisect_reset(&mut self) -> R<Response> {
+        let root = self.worktree()?;
+        if !self.bisecting(&root)? {
+            return Err(bisect::not_bisecting().into());
+        }
+        ensure_ok("bisect reset", self.call("bisect", &[&root, "reset"], b"")?)?;
+        Ok(Response::Done { summary: None })
     }
 
     fn resolve(&mut self, path: &str, side: ConflictSide) -> R<Response> {

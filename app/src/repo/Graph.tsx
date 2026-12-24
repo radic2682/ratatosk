@@ -32,6 +32,7 @@ import {
   type Chip,
   type Cols,
 } from "../core/graph";
+import type { BisectTag } from "../core/bisect";
 import { branchPath, type BranchPath } from "../core/graphPath";
 import { EASE_MS, holdColumns, laneNeed, laneWindow, SETTLE_MS, tweenAt, tweenDone, type ColumnWidths, type Tween } from "../core/graphColumns";
 import { usePrefs, type DateFormat } from "../core/prefs";
@@ -105,6 +106,8 @@ export interface GraphProps {
   onOrderMenu?: (anchor: HTMLElement) => void;
   /** Drag and drop (branch chips, reordering commits); off when absent. */
   dnd?: GraphDnd;
+  /** Bisect verdicts by sha, shown as chips before the message. */
+  marks?: ReadonlyMap<string, BisectTag>;
   headSha: string | null;
   headRow: number | null;
   theme: string;
@@ -847,6 +850,7 @@ export function Graph(p: GraphProps) {
         movable={!!p.dnd && !dragUi.drag && p.dnd.refuse(d) === null}
         dragChips={!!p.dnd}
         y={d * GEO.row + offset}
+        mark={p.marks?.get(p.get(d - wipOff)?.sha ?? "")}
         onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
     );
   }
@@ -944,6 +948,10 @@ export function RefChip({ r, max, hit, drop }: { r: Chip; max?: number; hit?: "d
   );
 }
 
+function bisectTagLabel(tag: BisectTag): string {
+  return { bad: t("나쁨"), good: t("좋음"), skip: t("건너뜀"), test: t("테스트 중"), first: t("처음 나쁨") }[tag];
+}
+
 /** Kind icon for the count-only chip (a local branch gets the branch icon too). */
 function CountIcon({ kind }: { kind: Chip["kind"] }) {
   const Icon = kind === "tag" ? Diamond : kind === "remote" ? Cloud : GitBranch;
@@ -963,7 +971,9 @@ const Row = memo(function Row({
   dnd,
   movable,
   dragChips,
+  mark,
 }: {
+  mark?: BisectTag;
   dnd?: RowDnd;
   /** Can be dragged to reorder (grab cursor). */
   movable?: boolean;
@@ -1048,6 +1058,7 @@ const Row = memo(function Row({
       </div>
       <div style={GRAPH_W} className="c-spacer" />
       <div className={cx("c-msg", merge && "merge")} data-tip={row.summary.length > 60 ? row.summary : undefined}>
+        {mark && <span className={cx("chip bchip", mark)}>{bisectTagLabel(mark)}</span>}
         {merge && <GitCommitHorizontal size={13} className="merge-ic" />}
         {row.summary}
       </div>

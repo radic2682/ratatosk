@@ -512,6 +512,35 @@ fn run_full(
     input: Option<&[u8]>,
     limit: Option<Duration>,
 ) -> Result<Output, RpcError> {
+    let (out, timed_out) = run_timed(c, input, limit)?;
+    if timed_out {
+        return Err(RpcError {
+            code: ErrorCode::GitFailed,
+            message: format!(
+                "git timed out after {} s\n{}",
+                limit.unwrap_or_default().as_secs(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        });
+    }
+    Ok(out)
+}
+
+/// Like [`run_with_timeout`], but a git that ran out of time is not an error:
+/// answers what it printed until then, and `true`.
+pub fn run_partial(
+    c: &mut Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> Result<(Output, bool), RpcError> {
+    run_timed(c, input, Some(limit))
+}
+
+fn run_timed(
+    c: &mut Command,
+    input: Option<&[u8]>,
+    limit: Option<Duration>,
+) -> Result<(Output, bool), RpcError> {
     let started = Instant::now();
     if input.is_some() {
         c.stdin(Stdio::piped());
@@ -563,21 +592,12 @@ fn run_full(
         started.elapsed()
     );
     sp.check_cancelled()?;
-    if timed_out.load(Ordering::SeqCst) {
-        return Err(RpcError {
-            code: ErrorCode::GitFailed,
-            message: format!(
-                "git timed out after {} s\n{}",
-                limit.unwrap_or_default().as_secs(),
-                String::from_utf8_lossy(&stderr).trim()
-            ),
-        });
-    }
-    Ok(Output {
+    let out = Output {
         status,
         stdout,
         stderr,
-    })
+    };
+    Ok((out, timed_out.load(Ordering::SeqCst)))
 }
 
 /// Runs and reads at most `max` bytes of stdout, stopping git after that.

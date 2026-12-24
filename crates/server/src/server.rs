@@ -11,9 +11,12 @@ use ratatosk_protocol::{
     Request, Response, RpcError, RpcResult, ServerMsg,
 };
 
+use crate::bisect;
+use crate::code_search;
 use crate::diff::{self, check_rel_path, check_rev};
 use crate::git::{self, Output, Procs};
 use crate::ops::{self, conflict_or_failure, summary};
+use crate::reflog;
 use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot};
 use crate::store::ReadAhead;
 use crate::watch::{self, Change, Watch};
@@ -187,11 +190,13 @@ fn is_read(req: &Request) -> bool {
             | R::Log { .. }
             | R::FindCommit { .. }
             | R::Search { .. }
+            | R::SearchCode { .. }
             | R::CommitDetail { .. }
             | R::Status
             | R::Diff { .. }
             | R::Compare { .. }
             | R::FileHistory { .. }
+            | R::Reflog { .. }
             | R::Blame { .. }
             | R::Blob { .. }
             | R::CommitTemplate
@@ -344,6 +349,32 @@ impl Server {
             R::Search { query, limit } => Response::SearchHits {
                 rows: self.repo()?.graph().search(&query, limit.clamp(1, 10_000)),
             },
+            R::SearchCode {
+                query,
+                regex,
+                ignore_case,
+                path,
+                limit,
+            } => {
+                let r = self.repo()?;
+                let found = code_search::search(
+                    &r.loc.root,
+                    &r.graph().tips(),
+                    &code_search::Query {
+                        text: &query,
+                        regex,
+                        ignore_case,
+                        path: path.as_deref(),
+                        limit,
+                    },
+                    ratatosk_protocol::CODE_SEARCH_BUDGET,
+                )?;
+                Response::SearchCodeHits {
+                    hits: found.hits,
+                    truncated: found.truncated,
+                    timed_out: found.timed_out,
+                }
+            }
             R::CommitDetail { sha } => {
                 let r = self.repo()?;
                 let mut detail = repo::commit_detail(&r.loc.root, &r.loc.root, &sha)?;
@@ -386,6 +417,9 @@ impl Server {
             }
             R::FileHistory { path, limit } => Response::History {
                 entries: inspect::file_history(&self.repo()?.loc.root, &path, limit)?,
+            },
+            R::Reflog { reference, limit } => Response::Reflog {
+                entries: reflog::read(&self.repo()?.loc.root, reference.as_deref(), limit)?,
             },
             R::Blame { path, rev } => {
                 let r = self.repo()?;
@@ -826,6 +860,9 @@ impl Server {
             R::Revert { sha } => ops::pick(root, git_dir, &sha, true, &stream),
             R::Reset { target, mode } => ops::reset(root, &target, mode),
             R::Rebase { onto } => ops::rebase(root, git_dir, &onto, &stream),
+            R::BisectStart { bad, good } => bisect::start(root, git_dir, bad.as_deref(), &good),
+            R::BisectMark { mark, sha } => bisect::mark(root, git_dir, mark, sha.as_deref()),
+            R::BisectReset => bisect::reset(root, git_dir),
             R::Operation { action } => rebase_i::operation(root, git_dir, action),
             R::RebaseInteractive {
                 onto,
