@@ -4196,7 +4196,7 @@ dependencies = [
 
 [[package]]
 name = "ratatosk-app"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -4231,14 +4231,14 @@ dependencies = [
 
 [[package]]
 name = "ratatosk-graph-core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "ratatosk-protocol",
 ]
 
 [[package]]
 name = "ratatosk-protocol"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "serde",
  "serde_json",
@@ -4247,7 +4247,7 @@ dependencies = [
 
 [[package]]
 name = "ratatosk-server"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "crossbeam-channel",
  "gix",
@@ -4262,7 +4262,7 @@ dependencies = [
 
 [[package]]
 name = "ratatosk-setup"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "serde",
  "serde_json",
