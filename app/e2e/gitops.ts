@@ -29,6 +29,15 @@ export const chip = (page: Page, name: string) => view(page).locator(".graph-pan
 export const rowWithChip = (page: Page, name: string) => view(page).locator(".graph-pane [role=row]").filter({ has: page.locator(".ref-t", { hasText: exact(name) }) }).first();
 
 export const tb = (page: Page, name: string | RegExp) => view(page).locator(".toolbar").getByRole("button", { name });
+/** The sidebar's 새 브랜치 button (the toolbar has none). */
+export const newBranchBtn = (page: Page) => side(page).getByRole("button", { name: "새 브랜치" });
+/** Opens the toolbar's Stash menu and returns one of its two entries. */
+export async function stashItem(page: Page, name: "Stash" | "Pop") {
+  await tb(page, "Stash").click();
+  return menu(page).getByRole("menuitem", { name, exact: true });
+}
+/** Toolbar Stash menu, then the entry. */
+export const toolbarStash = async (page: Page, name: "Stash" | "Pop" = "Stash") => (await stashItem(page, name)).click();
 export const confirmBtn = (page: Page, name: string | RegExp) => dialog(page).getByRole("button", { name, exact: typeof name === "string" });
 
 /** Context menu on a locator, then a click on an item. */

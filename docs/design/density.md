@@ -27,6 +27,9 @@ text, and a UI zoom control (80%–300%) in its status bar. Ratatosk keeps its o
 | Diff line height | 20 | 18, font 12px |
 | Status bar, docked under the graph | 36 | 24, font 11.5px |
 
+Toolbar row (since the toolbar redesign): the toolbar and the right panel's tab row are both
+40px (`--toolbar-h`), and every control in them, the tabs included, is 32px (`--tool-h`).
+
 Everything derives from tokens in `app/src/ui/tokens.css`; the canvas reads the
 graph sizes from CSS variables so a single place controls them.
 

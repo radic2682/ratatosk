@@ -2,7 +2,7 @@
 // local main 1 ahead / 2 behind origin/main, 7 changed files).
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
 import type { Locator, Page } from "@playwright/test";
-import { chip, confirmBtn, ctx, currentBranch, errorDialog, localNames, localRow, openPlain, remoteRow, rowWithChip, side, tagRow, tb } from "./gitops";
+import { chip, confirmBtn, ctx, currentBranch, errorDialog, localNames, localRow, newBranchBtn, openPlain, remoteRow, rowWithChip, side, tagRow, tb } from "./gitops";
 
 /** Reset is a submenu of the commit menu: open it, then pick the mode. */
 async function reset(page: Page, target: Locator, mode: "Soft" | "Mixed" | "Hard") {
@@ -11,9 +11,9 @@ async function reset(page: Page, target: Locator, mode: "Soft" | "Mixed" | "Hard
 }
 
 test.describe("create branch", () => {
-  test("toolbar button: name is validated, create + switch changes the current branch and the sidebar", async ({ page }) => {
+  test("new branch: name is validated, create + switch changes the current branch and the sidebar", async ({ page }) => {
     await openPlain(page);
-    await tb(page, "새 브랜치").click();
+    await newBranchBtn(page).click();
     const d = dialog(page);
     await expect(d).toContainText("새 브랜치");
     await expect(d).toContainText("시작점: feature/graph-canvas");
@@ -51,7 +51,7 @@ test.describe("create branch", () => {
 
   test("enter submits; an existing name shows the server error and keeps the dialog", async ({ page }) => {
     await openPlain(page);
-    await tb(page, "새 브랜치").click();
+    await newBranchBtn(page).click();
     await dialog(page).getByRole("textbox").fill("main");
     await dialog(page).getByRole("textbox").press("Enter");
     await expect(errorDialog(page)).toContainText("브랜치를 만들지 못했습니다");
@@ -613,7 +613,7 @@ test.describe("undo and redo", () => {
 
   test("undo a created branch, then redo it; the labels follow", async ({ page }) => {
     await openPlain(page);
-    await tb(page, "새 브랜치").click();
+    await newBranchBtn(page).click();
     await dialog(page).getByRole("textbox").fill("topic/undo-me");
     await dialog(page).getByRole("textbox").press("Enter");
     await expect(currentBranch(page)).toHaveText("topic/undo-me");

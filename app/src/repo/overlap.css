@@ -1,7 +1,6 @@
 /* Early conflict warning: toolbar chip, its popover and the changes-list tag.
    Colors come from tokens.css only. */
 .ov-wrap {
-  position: relative;
   flex: none;
 }
 .ov-chip {
@@ -31,11 +30,12 @@
 }
 .ov-pop {
   position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  /* from the toolbar's right end, so it never leaves the pane on the left */
+  top: calc(100% + 2px);
+  right: 10px;
   z-index: 30;
   width: 400px;
-  max-width: min(400px, 80vw);
+  max-width: min(400px, calc(100% - 20px));
   display: flex;
   flex-direction: column;
   background: var(--paper);

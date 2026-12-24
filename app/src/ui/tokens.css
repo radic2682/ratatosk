@@ -72,6 +72,8 @@
   --accent: #1f7ae0;
   --accent-hover: #1a69c2;
   --accent-contrast: #ffffff;
+  /* the divider inside a filled split button */
+  --on-accent-line: rgb(255 255 255 / 30%);
   --accent-soft: rgb(31 122 224 / 12%);
   --selection: rgb(111 189 255 / 25%);
   --row-alt: #fafafa;
@@ -200,6 +202,7 @@
   --accent: #6fbdff;
   --accent-hover: #8dcaff;
   --accent-contrast: #0c1118;
+  --on-accent-line: rgb(0 0 0 / 25%);
   --accent-soft: rgb(111 189 255 / 16%);
   --selection: rgb(76 143 208 / 28%);
   --row-alt: #3d3d3d;

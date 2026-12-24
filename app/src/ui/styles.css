@@ -833,15 +833,87 @@ code,
   flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--hairline);
   min-width: 0;
+  /* the search box's menu and the narrow search field hang from the toolbar's right end */
+  position: relative;
+}
+/* Every control in the row is one height. */
+.toolbar .tb {
+  height: var(--tool-h);
+  gap: 5px;
+  padding: 0 6px;
+}
+.toolbar .tb.icon {
+  width: var(--tool-h);
+  padding: 0;
+}
+.toolbar .tb.split {
+  padding: 0;
+}
+.toolbar .tb[aria-expanded="true"] {
+  background: var(--chrome-hover);
+}
+.toolbar .tb-set > .ib {
+  width: var(--tool-h);
+  height: var(--tool-h);
+}
+.tb-set {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.tb-sync {
+  gap: 2px;
+}
+/* A button and its options chevron. */
+.tb-group {
+  display: flex;
+  flex: none;
+  border-radius: var(--r-sm);
+}
+.toolbar .tb-group.primary > .tb {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+.toolbar .tb-group.primary > .tb.split {
+  border-left: 1px solid var(--on-accent-line);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+}
+.toolbar .tb-group.primary > .tb:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--accent-contrast);
+}
+/* Disabled goes grey, like .btn.primary: a faded accent still looks clickable. */
+.toolbar .tb-group.primary > .tb:disabled {
+  opacity: 1;
+  background: var(--chrome-active);
+  color: var(--text-faint);
+}
+.toolbar .tb-group.primary > .tb.split:disabled {
+  border-left-color: var(--divider);
+}
+.toolbar .tb-group.primary:has(> .tb:disabled) {
+  outline: 1px solid var(--divider);
+  outline-offset: -1px;
+}
+.toolbar .ov-chip {
+  height: var(--tool-h);
+  padding: 0 7px;
+}
+.toolbar > .vsep {
+  margin: 0;
 }
 .pick-wrap {
   position: relative;
-  /* icon, chevron, gaps and padding, plus the end of the name (--tail, in characters) */
-  min-width: calc(60px + var(--tail) * 1.2ch);
+  /* icon, chevron, gaps and padding, plus the end of the name (--tail) and ahead/behind (--ab),
+     both in characters */
+  min-width: calc(60px + var(--tail) * 1.05ch + var(--ab, 0) * 1ch);
   max-width: 280px;
   flex: 0 1 auto;
 }
@@ -850,16 +922,29 @@ code,
   align-items: center;
   gap: 6px;
   height: var(--tool-h);
-  padding: 0 8px 0 10px;
+  padding: 0 4px 0 6px;
   border-radius: var(--r-sm);
-  background: var(--field);
   color: var(--text-strong);
   font-weight: 600;
   max-width: 100%;
   min-width: 0;
 }
-.pick:hover {
+.pick:hover,
+.pick[aria-expanded="true"] {
   background: var(--field-hover);
+}
+.pick-ab {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pick-ab .up {
+  color: var(--up);
+}
+.pick-ab .down {
+  color: var(--down);
 }
 .pick svg {
   color: var(--text-muted);
@@ -904,7 +989,7 @@ code,
   min-width: 0;
 }
 .pick-h {
-  flex-shrink: 1000;
+  flex-shrink: 100000;
 }
 .grpb {
   display: flex;
@@ -932,10 +1017,6 @@ code,
   padding: 0;
   justify-content: center;
 }
-.tb.icon.has-c {
-  width: auto;
-  padding: 0 6px;
-}
 .tb:hover:not(:disabled) {
   background: var(--chrome-hover);
   color: var(--text-strong);
@@ -943,18 +1024,8 @@ code,
 .tb:disabled {
   opacity: 0.4;
 }
-.tb .c {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 10.5px;
+.tb b {
   font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 .vsep {
   width: 1px;
@@ -964,16 +1035,18 @@ code,
   flex: none;
 }
 .search-wrap {
-  position: relative;
   width: 190px;
   /* gives way before the branch name does */
-  flex: 0 1000 190px;
+  flex: 0 100000 190px;
   min-width: 160px;
 }
 .search-wrap.compact {
   width: 130px;
   flex-basis: 130px;
-  min-width: 100px;
+  min-width: 72px;
+}
+.search-wrap.compact:not(.wide) .search {
+  padding: 0 8px;
 }
 /* In use (focus or text): room to read what is typed. */
 .search-wrap.wide:not(.icon) {
@@ -1007,6 +1080,10 @@ code,
   background: none;
   height: 100%;
   color: var(--text-strong);
+}
+/* The field draws the focus ring (.search:focus-within); the input inside adds none. */
+.search input:focus-visible {
+  outline: none;
 }
 .search input::placeholder {
   color: var(--text-muted);
@@ -1055,9 +1132,9 @@ code,
   width: 300px;
 }
 .search-menu {
-  right: 0;
+  right: 10px;
   width: 380px;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100% - 20px);
 }
 .menu-scroll {
   overflow-y: auto;
@@ -1571,7 +1648,8 @@ code,
 
 /* ───────────── right panel ───────────── */
 .ptabs {
-  height: var(--bar-h);
+  /* level with the toolbar in the pane beside it */
+  height: var(--toolbar-h);
   flex: none;
   display: flex;
   align-items: center;
@@ -1581,7 +1659,7 @@ code,
   background: var(--chrome);
 }
 .ptab {
-  height: 28px;
+  height: var(--tool-h);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2152,7 +2230,7 @@ code,
   min-width: 0;
 }
 .dov-dir {
-  flex-shrink: 1000;
+  flex-shrink: 100000;
   color: var(--text-muted);
   font-weight: 500;
 }
@@ -3695,7 +3773,6 @@ code,
   width: 18px;
   min-width: 18px;
   padding: 0;
-  margin-left: -4px;
   justify-content: center;
   color: var(--text-muted);
 }
@@ -6010,7 +6087,7 @@ body.graph-refuse * {
 .search-wrap.icon .search {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: 10px;
   transform: translateY(-50%);
   width: 240px;
   max-width: calc(100vw - 24px);
@@ -6027,7 +6104,7 @@ body.graph-refuse * {
 .pick-wrap.narrow .pick-t {
   display: none;
 }
-/* The ⋯ button sits in a button group like the .tb buttons; the search button matches the field. */
+/* Icon buttons in a .grpb group match its .tb size; the toolbar's search button matches the field. */
 .grpb > .ib {
   width: var(--tb-h);
   height: var(--tb-h);

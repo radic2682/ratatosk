@@ -275,10 +275,17 @@ test.describe("toolbar at every zoom and width", () => {
         await expect(item).toBeEnabled();
         await page.keyboard.press("Escape");
       };
+      // Stash and Pop: behind the Stash button, or in ⋯ once that is folded.
+      if (await direct(page, /^Stash$/)) {
+        await tb(page).getByRole("button", { name: "Stash", exact: true }).click();
+        for (const name of ["Stash", "Pop"]) await expect(menu(page).getByRole("menuitem", { name, exact: true })).toBeEnabled();
+        await page.keyboard.press("Escape");
+      } else for (const name of ["Stash", "Pop"]) await viaMenu(name);
+      // 새 브랜치 lives in the sidebar; a folded toolbar also lists it in ⋯.
+      await expect(view(page).locator(".side").getByRole("button", { name: "새 브랜치" })).toBeEnabled();
+      if (await more.isVisible()) await viaMenu("새 브랜치");
+
       for (const [direct_, menuName] of [
-        [/^Stash:/, "Stash"],
-        [/^Pop:/, "Pop"],
-        ["새 브랜치", "새 브랜치"],
         [/^터미널( 숨기기)?$/, /^터미널/],
         [/^원격의 새 커밋 받아 오기/, "Fetch"],
         [/받아서 합치기|받을 커밋/, "Pull"],

@@ -2,7 +2,7 @@
 // commit reordering and squash/fixup inside the unpushed run, and every refusal.
 import type { Locator, Page } from "@playwright/test";
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
-import { chip, confirmBtn, currentBranch, localRow, openPlain, rowWithChip, tb } from "./gitops";
+import { chip, confirmBtn, currentBranch, localRow, openPlain, rowWithChip, tb, toolbarStash } from "./gitops";
 
 type Where = "before" | "onto" | "after";
 
@@ -30,7 +30,7 @@ const bubble = (page: Page) => page.locator(".drag-refuse");
 
 /** Stashes every change so commits may be moved. */
 async function clean(page: Page) {
-  await tb(page, /^Stash:/).click();
+  await toolbarStash(page);
   await dialog(page).getByRole("button", { name: "모두 Stash" }).click();
   await expect(view(page).locator(".grow.wip")).toHaveCount(0);
 }

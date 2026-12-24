@@ -1,7 +1,7 @@
 // Interactive rebase (커밋 정리): the plan dialog, every action, its rules, and the resulting graph.
 import type { Page } from "@playwright/test";
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
-import { confirmBtn, ctx, currentBranch, localRow, openPlain, tb } from "./gitops";
+import { confirmBtn, ctx, currentBranch, localRow, newBranchBtn, openPlain, tb, toolbarStash } from "./gitops";
 
 // The `rebase` preset opens the plan for the three commits above row 3. Oldest first:
 const OLDEST = "Push 실패 메시지 그대로 보여 주기";
@@ -188,7 +188,7 @@ test.describe("starting a rebase from the menus", () => {
   test("a branch that adds no commits shows the empty state", async ({ page }) => {
     await openPlain(page);
     // A branch on HEAD itself: there is nothing between it and HEAD.
-    await tb(page, "새 브랜치").click();
+    await newBranchBtn(page).click();
     await page.getByRole("dialog").getByRole("textbox").fill("same/as-head");
     await page.getByRole("dialog").getByText("만들고 바로 전환").click();
     await page.getByRole("dialog").getByRole("button", { name: "만들기" }).click();
@@ -210,7 +210,7 @@ test.describe("Merge 커밋 유지 (keep merges)", () => {
   /** The wide repo has merges; its work tree must be clean for --rebase-merges. */
   async function wideClean(page: Page) {
     await open(page, "wide");
-    await tb(page, /^Stash:/).click();
+    await toolbarStash(page);
     await dialog(page).getByRole("button", { name: "모두 Stash" }).click();
     await expect(view(page).locator(".grow.wip")).toHaveCount(0);
   }

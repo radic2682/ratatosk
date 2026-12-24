@@ -1,7 +1,7 @@
 // Stash (save / apply / pop / drop / clear / view), tags and remotes.
 import type { Page } from "@playwright/test";
 import { dialog, expect, menu, open, pick, rows, test, view } from "./fixtures";
-import { chip, confirmBtn, ctx, errorDialog, openPlain, remoteRow, rowWithChip, side, stashRows, tagRow, tb } from "./gitops";
+import { chip, confirmBtn, ctx, errorDialog, openPlain, remoteRow, rowWithChip, side, stashItem, stashRows, tagRow, tb, toolbarStash } from "./gitops";
 
 /** Requests the mock bridge has seen, oldest first (browser tests only). */
 const requests = (page: Page, type: string) =>
@@ -9,7 +9,7 @@ const requests = (page: Page, type: string) =>
 const wip = (page: Page) => view(page).locator(".grow.wip");
 const stash = (page: Page, text: string | RegExp) => stashRows(page).filter({ hasText: text });
 const stashAll = async (page: Page, message?: string) => {
-  await tb(page, /^Stash:/).click();
+  await toolbarStash(page);
   if (message) await dialog(page).getByPlaceholder("무엇을 치워 두는지").fill(message);
   await dialog(page).getByRole("button", { name: "모두 Stash" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -19,7 +19,7 @@ test.describe("stash: save", () => {
   test("all changes with a message: the work tree empties, the stash shows up in the sidebar", async ({ page }) => {
     await openPlain(page);
     await expect(stashRows(page)).toHaveCount(2);
-    await tb(page, /^Stash:/).click();
+    await toolbarStash(page);
     const d = dialog(page);
     await expect(d).toContainText("파일 7개");
     await expect(d.getByRole("button", { name: "모두 Stash" })).toBeEnabled();
@@ -28,8 +28,11 @@ test.describe("stash: save", () => {
     await expect(stashRows(page)).toHaveCount(3);
     await expect(stashRows(page).first()).toContainText("feature/graph-canvas: 시험 삼아 치우기");
     await expect(wip(page)).toHaveCount(0);
-    // Nothing left to stash: the toolbar button says so.
-    await expect(tb(page, "치워 둘 변경이 없습니다")).toBeDisabled();
+    // Nothing left to stash: the toolbar's Stash entry says so.
+    const off = await stashItem(page, "Stash");
+    await expect(off).toBeDisabled();
+    await expect(off).toHaveAttribute("data-tip", "치워 둘 변경이 없습니다");
+    await page.keyboard.press("Escape");
     const [req] = (await requests(page, "stashSave")) as unknown as { message: string; includeUntracked: boolean; paths: unknown }[];
     expect(req).toMatchObject({ message: "시험 삼아 치우기", includeUntracked: true });
     expect(req.paths ?? null).toBeNull();
@@ -37,7 +40,7 @@ test.describe("stash: save", () => {
 
   test("selected files only: the button counts them and the rest stays", async ({ page }) => {
     await openPlain(page);
-    await tb(page, /^Stash:/).click();
+    await toolbarStash(page);
     const d = dialog(page);
     await d.getByText("파일 7개").click(); // select none
     await expect(d.getByRole("button", { name: /Stash$/ }).last()).toBeDisabled();
@@ -55,7 +58,7 @@ test.describe("stash: save", () => {
 
   test("without 새 파일도 포함 the untracked files stay in the work tree", async ({ page }) => {
     await openPlain(page);
-    await tb(page, /^Stash:/).click();
+    await toolbarStash(page);
     await dialog(page).getByText("새 파일도 포함").click();
     await dialog(page).getByRole("button", { name: "모두 Stash" }).click();
     await expect(stashRows(page)).toHaveCount(3);
@@ -104,7 +107,7 @@ test.describe("stash: apply, pop, drop, clear", () => {
     await row.getByRole("button", { name: "Pop: 적용하고 지우기" }).click();
     await expect(stashRows(page)).toHaveCount(2);
     await expect(wip(page)).toContainText("파일 7개");
-    await expect(tb(page, /^Stash:/)).toBeEnabled();
+    await expect(await stashItem(page, "Stash")).toBeEnabled();
   });
 
   test("apply keeps the stash and brings the files back", async ({ page }) => {
@@ -123,7 +126,7 @@ test.describe("stash: apply, pop, drop, clear", () => {
     await stash(page, "newest one").click({ button: "right" });
     for (const name of ["내용 보기", "적용하고 Stash는 남기기", "Pop: 적용하고 지우기", "지우기…"]) await expect(menu(page).getByRole("menuitem", { name })).toBeVisible();
     await page.keyboard.press("Escape");
-    await tb(page, "Pop: 마지막 Stash 되살리기").click();
+    await toolbarStash(page, "Pop");
     await expect(stashRows(page)).toHaveCount(2);
     await expect(wip(page)).toContainText("파일 7개");
   });
@@ -155,7 +158,9 @@ test.describe("stash: apply, pop, drop, clear", () => {
     await confirmBtn(page, "모두 지우기").click();
     await expect(stashRows(page)).toHaveCount(0);
     await expect(side(page).getByText("없음", { exact: true })).toBeVisible();
-    await expect(tb(page, "Stash가 없습니다")).toBeDisabled();
+    const pop = await stashItem(page, "Pop");
+    await expect(pop).toBeDisabled();
+    await expect(pop).toHaveAttribute("data-tip", "Stash가 없습니다");
   });
 
   test("a stash list that moved on the server is refused instead of applying the wrong one", async ({ page }) => {
