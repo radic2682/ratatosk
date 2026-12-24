@@ -108,6 +108,8 @@ export interface GraphProps {
   dnd?: GraphDnd;
   /** Bisect verdicts by sha, shown as chips before the message. */
   marks?: ReadonlyMap<string, BisectTag>;
+  /** While bisecting: the commits still possible; every other row is dimmed. */
+  candidates?: ReadonlySet<string>;
   headSha: string | null;
   headRow: number | null;
   theme: string;
@@ -614,7 +616,7 @@ export function Graph(p: GraphProps) {
       const { x, pinned } = dotX(r.lane, graphW);
       const c = col(r.color);
       const merge = r.parents.length > 1;
-      const alpha = !path || path.nodes.has(d) ? 1 : GEO.dim;
+      const alpha = (!path || path.nodes.has(d) ? 1 : GEO.dim) * (p.candidates && !p.candidates.has(r.sha) ? RULED_OUT : 1);
       ctx.globalAlpha = alpha;
       if (pinned) {
         // The commit's lane is past the edge: keep its dot in view and point right.
@@ -637,10 +639,11 @@ export function Graph(p: GraphProps) {
         ctx.strokeStyle = c;
         ctx.beginPath();
         ctx.arc(x, y, ring, 0, Math.PI * 2);
-        ctx.globalAlpha = Math.max(alpha, 0.75) * 0.28;
+        const headAlpha = p.candidates && !p.candidates.has(r.sha) ? alpha : Math.max(alpha, 0.75);
+        ctx.globalAlpha = headAlpha * 0.28;
         ctx.lineWidth = HEAD_GLOW * 2 * k;
         ctx.stroke();
-        ctx.globalAlpha = Math.max(alpha, 0.75);
+        ctx.globalAlpha = headAlpha;
         ctx.lineWidth = 2.5 * soft;
         ctx.stroke();
         ctx.globalAlpha = alpha;
@@ -682,7 +685,7 @@ export function Graph(p: GraphProps) {
     ctx.restore();
     if (perfT0) perfMark("draw", performance.now() - perfT0, { rows: end - start, start, w: graphW });
   };
-  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, p.selected, wipOff, dpr, count, avatarVersion, gz]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => drawRef.current(), [start, end, palette, p.version, p.hasWip, p.headSha, p.headRow, p.selected, p.candidates, wipOff, dpr, count, avatarVersion, gz]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ctrl + wheel zooms the graph, one level per notch. A native listener, because React's wheel
   // events are passive and the webview would zoom the whole page too.
@@ -850,6 +853,7 @@ export function Graph(p: GraphProps) {
         movable={!!p.dnd && !dragUi.drag && p.dnd.refuse(d) === null}
         dragChips={!!p.dnd}
         y={d * GEO.row + offset}
+        out={!!p.candidates && d >= wipOff && !!p.get(d - wipOff) && !p.candidates.has(p.get(d - wipOff)!.sha)}
         mark={p.marks?.get(p.get(d - wipOff)?.sha ?? "")}
         onMenu={p.onRowMenu} row={p.get(d - wipOff)} sel={p.selected === d} alt={(d - wipOff) % 2 === 1} cols={cols} refW={refW} onSelect={p.onSelect} dateFormat={prefs.dateFormat} />,
     );
@@ -958,6 +962,9 @@ function CountIcon({ kind }: { kind: Chip["kind"] }) {
   return <Icon size={kind === "tag" ? 10 : 12} strokeWidth={2.2} fill={kind === "tag" ? "currentColor" : "none"} />;
 }
 
+/** Alpha of the node of a commit the bisect has ruled out (the row's text: .bisect-out). */
+const RULED_OUT = 0.32;
+
 const Row = memo(function Row({
   d,
   row,
@@ -972,8 +979,11 @@ const Row = memo(function Row({
   movable,
   dragChips,
   mark,
+  out,
 }: {
   mark?: BisectTag;
+  /** Ruled out by the bisect in progress. */
+  out?: boolean;
   dnd?: RowDnd;
   /** Can be dragged to reorder (grab cursor). */
   movable?: boolean;
@@ -1016,7 +1026,7 @@ const Row = memo(function Row({
   const hit = !dragChips || !chips.length ? undefined : chipDraggable(chips[0]) ? "drag" : "target";
   return (
     <div
-      className={cx("grow", sel && "sel", !sel && alt && "alt", movable && "movable", dnd === "src" && "drag-src", dnd === "onto" && "drop-onto", dnd === "row" && "drop-row")}
+      className={cx("grow", sel && "sel", !sel && alt && "alt", movable && "movable", out && "bisect-out", dnd === "src" && "drag-src", dnd === "onto" && "drop-onto", dnd === "row" && "drop-row")}
       style={{ top: y }}
       data-d={d}
       onClick={() => onSelect(d)}

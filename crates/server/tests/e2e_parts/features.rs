@@ -525,6 +525,7 @@ fn merge_editor_stages_and_write_file() {
     let err = c
         .call(Request::Merge {
             branch: "other".into(),
+            mode: Default::default(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict);

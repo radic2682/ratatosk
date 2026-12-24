@@ -24,6 +24,21 @@ export function bisectTags(s: BisectState | null | undefined): ReadonlyMap<strin
   return tags;
 }
 
+/** A mark git recorded but did not check out: HEAD still carries a verdict. */
+export function bisectStuck(s: BisectState): boolean {
+  if (bisectPhase(s) !== "testing" || !s.current) return false;
+  return s.current === s.bad || s.good.includes(s.current) || s.skipped.includes(s.current);
+}
+
+/** The files git named as in the way of a checkout; null when that is not why it failed. */
+export function blockedFiles(message: string): string[] | null {
+  if (!/would be overwritten by checkout|would lose untracked files/i.test(message)) return null;
+  return message
+    .split("\n")
+    .filter((l) => l.startsWith("\t"))
+    .map((l) => l.trim());
+}
+
 /** Why git or the server refused, for the errors the app can say something useful about. */
 export function bisectRefusal(message: string): "dirty" | "order" | null {
   if (/uncommitted changes|would be overwritten/i.test(message)) return "dirty";

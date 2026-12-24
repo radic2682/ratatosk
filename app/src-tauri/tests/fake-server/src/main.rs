@@ -22,6 +22,7 @@ fn main() {
     };
     send(&ServerMsg::Hello {
         server_version: "0.0.0-fake".into(),
+        features: Vec::new(),
         protocol: PROTOCOL_VERSION,
         pid: std::process::id(),
         arch: std::env::consts::ARCH.into(),

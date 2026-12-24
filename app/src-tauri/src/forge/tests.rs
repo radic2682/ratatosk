@@ -1412,3 +1412,441 @@ async fn a_view_gets_its_credentials_through_the_environment_only() {
         ErrCode::Storage
     );
 }
+
+// ───────────── review ─────────────
+
+use super::review::{
+    FileStatus, LineComment, LineRef, NewComment, NewReview, ReviewEvent, Side, Verdict,
+};
+
+fn line(path: &str, old: Option<u64>, new: Option<u64>) -> LineRef {
+    LineRef {
+        path: path.into(),
+        old_path: None,
+        old_line: old,
+        new_line: new,
+    }
+}
+
+const HEAD: &str = "1111111111111111111111111111111111111111";
+
+fn review_of(event: ReviewEvent, body: &str, comments: Vec<LineComment>) -> NewReview {
+    NewReview {
+        remote_url: "git@127.0.0.1:octo/hello.git".into(),
+        number: 7,
+        event,
+        body: body.into(),
+        head_sha: HEAD.into(),
+        comments,
+    }
+}
+
+fn comment(at: Option<LineRef>, thread: Option<&str>) -> NewComment {
+    NewComment {
+        remote_url: "git@127.0.0.1:octo/hello.git".into(),
+        number: 7,
+        body: "note".into(),
+        head_sha: Some(HEAD.into()),
+        at,
+        thread_id: thread.map(str::to_string),
+    }
+}
+
+fn body_of(mock: &Mock, path: &str) -> serde_json::Value {
+    let r = mock
+        .requests()
+        .into_iter()
+        .rfind(|r| r.method == "POST" && r.path == path)
+        .unwrap_or_else(|| panic!("no POST {path}"));
+    serde_json::from_str(&r.body).unwrap()
+}
+
+#[tokio::test]
+async fn github_review() {
+    let mock = Mock::start(|_| {
+        Box::new(|r: &Req| match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/api/v3/user") => json(200, serde_json::json!({"login": "alice"})),
+            ("GET", "/api/v3/repos/octo/hello/issues/7/comments") => json(
+                200,
+                serde_json::json!([{"id": 1, "user": {"login": "bob"}, "body": "<b>hi</b>",
+                    "created_at": "2026-11-01T10:00:00Z"}]),
+            ),
+            ("GET", "/api/v3/repos/octo/hello/pulls/7/reviews") => json(
+                200,
+                serde_json::json!([
+                    {"id": 2, "user": {"login": "carol"}, "body": "", "state": "COMMENTED", "submitted_at": "2026-11-01T11:00:00Z"},
+                    {"id": 3, "user": {"login": "carol"}, "body": "ship it", "state": "APPROVED", "submitted_at": "2026-11-01T12:00:00Z"},
+                    {"id": 4, "user": {"login": "me"}, "body": "draft", "state": "PENDING", "submitted_at": null}
+                ]),
+            ),
+            ("GET", "/api/v3/repos/octo/hello/pulls/7/comments") => json(
+                200,
+                serde_json::json!([
+                    {"id": 10, "user": {"login": "bob"}, "body": "why", "created_at": "2026-11-01T10:30:00Z",
+                     "path": "a.rs", "line": 4, "original_line": 4, "side": "RIGHT"},
+                    {"id": 11, "in_reply_to_id": 10, "user": {"login": "alice"}, "body": "because",
+                     "created_at": "2026-11-01T10:40:00Z", "path": "a.rs", "line": 4, "side": "RIGHT"},
+                    {"id": 12, "user": {"login": "bob"}, "body": "old", "created_at": "2026-11-01T10:50:00Z",
+                     "path": "b.rs", "line": null, "original_line": 9, "side": "LEFT"}
+                ]),
+            ),
+            ("GET", "/api/v3/repos/octo/hello/pulls/7/files") => json(
+                200,
+                serde_json::json!([
+                    {"filename": "a.rs", "status": "modified", "additions": 1, "deletions": 1, "changes": 2,
+                     "patch": "@@ -1 +1 @@\n-a\n+b"},
+                    {"filename": "c.rs", "previous_filename": "old.rs", "status": "renamed", "changes": 0},
+                    {"filename": "i.png", "status": "added", "changes": 0}
+                ]),
+            ),
+            ("POST", "/api/v3/repos/octo/hello/pulls/7/reviews")
+                if r.body.contains("\"APPROVE\"") =>
+            {
+                json(
+                    422,
+                    serde_json::json!({"message": "Unprocessable Entity",
+                        "errors": ["Review Can not approve your own pull request"]}),
+                )
+            }
+            ("POST", _) => json(201, serde_json::json!({"id": 1})),
+            _ => json(404, serde_json::json!({"message": "Not Found"})),
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Github, &mock.base).await;
+    let origin = "git@127.0.0.1:octo/hello.git";
+
+    let conv = core.pr_comments(origin, 7).await.unwrap();
+    let ids: Vec<&str> = conv.threads.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["i1", "10", "12", "r3"]);
+    assert_eq!(conv.threads[0].comments[0].body, "<b>hi</b>");
+    let t = &conv.threads[1];
+    assert_eq!(
+        (t.path.as_deref(), t.line, t.side),
+        (Some("a.rs"), Some(4), Side::New)
+    );
+    assert_eq!(t.comments.len(), 2);
+    assert!(t.can_reply && !t.outdated);
+    assert!(conv.threads[2].outdated && conv.threads[2].side == Side::Old);
+    assert_eq!(conv.threads[3].comments[0].verdict, Some(Verdict::Approved));
+
+    let files = core.pr_files(origin, 7).await.unwrap().files;
+    assert_eq!(files[0].patch.as_deref(), Some("@@ -1 +1 @@\n-a\n+b"));
+    assert!(!files[0].binary);
+    assert_eq!(files[1].status, FileStatus::Renamed);
+    assert_eq!(files[1].old_path.as_deref(), Some("old.rs"));
+    assert!(!files[1].binary && files[2].binary);
+
+    core.add_pr_comment(comment(None, None)).await.unwrap();
+    assert_eq!(
+        body_of(&mock, "/api/v3/repos/octo/hello/issues/7/comments")["body"],
+        "note"
+    );
+    core.add_pr_comment(comment(Some(line("a.rs", Some(3), None)), None))
+        .await
+        .unwrap();
+    let v = body_of(&mock, "/api/v3/repos/octo/hello/pulls/7/comments");
+    assert_eq!(
+        (v["line"].as_u64(), v["side"].as_str()),
+        (Some(3), Some("LEFT"))
+    );
+    assert_eq!(v["commit_id"], HEAD);
+    core.add_pr_comment(comment(None, Some("10")))
+        .await
+        .unwrap();
+    assert_eq!(
+        body_of(
+            &mock,
+            "/api/v3/repos/octo/hello/pulls/7/comments/10/replies"
+        )["body"],
+        "note"
+    );
+
+    let out = core
+        .submit_review(review_of(
+            ReviewEvent::RequestChanges,
+            "please",
+            vec![LineComment {
+                at: line("a.rs", Some(2), Some(5)),
+                body: "here".into(),
+            }],
+        ))
+        .await
+        .unwrap();
+    assert_eq!((out.posted, out.body_posted), (1, true));
+    let v = body_of(&mock, "/api/v3/repos/octo/hello/pulls/7/reviews");
+    assert_eq!(v["event"], "REQUEST_CHANGES");
+    assert_eq!(
+        v["comments"][0],
+        serde_json::json!({"path": "a.rs", "line": 5, "side": "RIGHT", "body": "here"})
+    );
+
+    // The forge's own words reach the UI.
+    let e = core
+        .submit_review(review_of(ReviewEvent::Approve, "", vec![]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::Invalid);
+    assert!(e.detail.unwrap().contains("approve your own pull request"));
+
+    // Refused before any request.
+    let posts = || {
+        mock.requests()
+            .iter()
+            .filter(|r| r.method == "POST")
+            .count()
+    };
+    let n = posts();
+    for bad in [
+        review_of(ReviewEvent::Comment, " ", vec![]),
+        review_of(ReviewEvent::RequestChanges, "", vec![]),
+        review_of(
+            ReviewEvent::Comment,
+            "x",
+            vec![LineComment {
+                at: line("a.rs", None, None),
+                body: "y".into(),
+            }],
+        ),
+    ] {
+        assert_eq!(
+            core.submit_review(bad).await.unwrap_err().code,
+            ErrCode::Invalid
+        );
+    }
+    assert!(core
+        .add_pr_comment(comment(None, Some("1/../2")))
+        .await
+        .is_err());
+    assert_eq!(posts(), n);
+}
+
+#[tokio::test]
+async fn gitlab_review() {
+    let mock = Mock::start(|_| {
+        Box::new(|r: &Req| {
+            let mr = "/api/v4/projects/octo%2Fhello/merge_requests/7";
+            let p = r.path.strip_prefix(mr).unwrap_or(&r.path);
+            match (r.method.as_str(), p) {
+                ("GET", "/api/v4/user") => json(200, serde_json::json!({"username": "alice"})),
+                ("GET", "") => json(
+                    200,
+                    serde_json::json!({"diff_refs": {"base_sha": "b".repeat(40),
+                        "start_sha": "c".repeat(40), "head_sha": HEAD}}),
+                ),
+                ("GET", "/discussions") => json(
+                    200,
+                    serde_json::json!([
+                        {"id": "abc1", "notes": [
+                            {"id": 1, "author": {"username": "bob"}, "body": "why", "created_at": "2026-11-01T10:00:00Z",
+                             "resolvable": true, "resolved": true,
+                             "position": {"new_path": "a.rs", "old_path": "a.rs", "new_line": null, "old_line": 3, "head_sha": HEAD}},
+                            {"id": 2, "author": {"username": "alice"}, "body": "because", "created_at": "2026-11-01T10:10:00Z",
+                             "resolvable": true, "resolved": true}
+                        ]},
+                        {"id": "abc2", "notes": [{"id": 3, "author": {"username": "gl"}, "body": "added 1 commit",
+                            "created_at": "2026-11-01T11:00:00Z", "system": true}]},
+                        {"id": "abc3", "notes": [{"id": 4, "author": {"username": "bob"}, "body": "stale",
+                            "created_at": "2026-11-01T12:00:00Z",
+                            "position": {"new_path": "a.rs", "new_line": 2, "head_sha": "d".repeat(40)}}]}
+                    ]),
+                ),
+                // An older server: no /diffs.
+                ("GET", "/changes") => json(
+                    200,
+                    serde_json::json!({"changes": [
+                        {"old_path": "a.rs", "new_path": "a.rs", "diff": "@@ -1 +1,2 @@\n a\n+b\n"},
+                        {"old_path": "big", "new_path": "big", "diff": "", "too_large": true}
+                    ]}),
+                ),
+                ("POST", "/approve") => {
+                    json(401, serde_json::json!({"message": "401 Unauthorized"}))
+                }
+                ("POST", "/unapprove") => json(404, serde_json::json!({"message": "Not Found"})),
+                ("POST", _) => json(201, serde_json::json!({"id": 9})),
+                _ => json(404, serde_json::json!({"message": "Not Found"})),
+            }
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitlab, &mock.base).await;
+    let origin = "git@127.0.0.1:octo/hello.git";
+    let mr = "/api/v4/projects/octo%2Fhello/merge_requests/7";
+
+    let conv = core.pr_comments(origin, 7).await.unwrap();
+    assert_eq!(conv.threads.len(), 2);
+    let t = &conv.threads[0];
+    assert_eq!(
+        (t.id.as_str(), t.line, t.side),
+        ("abc1", Some(3), Side::Old)
+    );
+    assert!(t.resolved && !t.outdated && t.comments.len() == 2);
+    assert!(conv.threads[1].outdated);
+
+    let files = core.pr_files(origin, 7).await.unwrap().files;
+    assert_eq!(files[0].patch.as_deref(), Some("@@ -1 +1,2 @@\n a\n+b"));
+    assert_eq!((files[0].additions, files[0].deletions), (1, 0));
+    assert!(files[1].patch.is_none());
+
+    core.add_pr_comment(comment(Some(line("a.rs", Some(1), Some(1))), None))
+        .await
+        .unwrap();
+    let v = body_of(&mock, &format!("{mr}/discussions"));
+    assert_eq!(v["position"]["position_type"], "text");
+    assert_eq!(v["position"]["head_sha"], HEAD);
+    assert_eq!(v["position"]["old_path"], "a.rs");
+    assert_eq!(
+        (
+            v["position"]["old_line"].as_u64(),
+            v["position"]["new_line"].as_u64()
+        ),
+        (Some(1), Some(1))
+    );
+    core.add_pr_comment(comment(None, Some("abc1")))
+        .await
+        .unwrap();
+    assert_eq!(
+        body_of(&mock, &format!("{mr}/discussions/abc1/notes"))["body"],
+        "note"
+    );
+    core.add_pr_comment(comment(None, None)).await.unwrap();
+    assert_eq!(body_of(&mock, &format!("{mr}/notes"))["body"], "note");
+
+    // The comments go out before the refused approval: reported as partly done.
+    let out = core
+        .submit_review(review_of(
+            ReviewEvent::Approve,
+            "lgtm",
+            vec![LineComment {
+                at: line("a.rs", None, Some(2)),
+                body: "nit".into(),
+            }],
+        ))
+        .await
+        .unwrap();
+    assert_eq!((out.posted, out.body_posted), (1, true));
+    assert_eq!(out.failed.unwrap().code, ErrCode::Forbidden);
+    // Nothing posted before the refusal: a plain error.
+    let e = core
+        .submit_review(review_of(ReviewEvent::Approve, "", vec![]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrCode::Forbidden);
+
+    // No request-changes call: the note, then an approval taken back (its failure is ignored).
+    let out = core
+        .submit_review(review_of(ReviewEvent::RequestChanges, "fix", vec![]))
+        .await
+        .unwrap();
+    assert!(out.failed.is_none() && out.body_posted);
+    assert_eq!(mock.count(&format!("{mr}/unapprove")), 1);
+
+    // A diff that moved on is not commented at stale positions.
+    let mut stale = comment(Some(line("a.rs", None, Some(2))), None);
+    stale.head_sha = Some("2".repeat(40));
+    assert_eq!(
+        core.add_pr_comment(stale).await.unwrap_err().code,
+        ErrCode::Conflict
+    );
+}
+
+#[tokio::test]
+async fn gitea_review() {
+    let mock = Mock::start(|_| {
+        Box::new(|r: &Req| {
+            match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/api/v1/user") => json(200, serde_json::json!({"login": "alice"})),
+            ("GET", "/api/v1/repos/octo/hello/issues/7/comments") => {
+                json(200, serde_json::json!([]))
+            }
+            ("GET", "/api/v1/repos/octo/hello/pulls/7/reviews") => json(
+                200,
+                serde_json::json!([
+                    {"id": 5, "user": {"login": "bob"}, "body": "no", "state": "REQUEST_CHANGES",
+                     "submitted_at": "2026-11-01T10:00:00Z", "comments_count": 2},
+                    {"id": 6, "user": {"login": "me"}, "body": "", "state": "PENDING", "comments_count": 1}
+                ]),
+            ),
+            ("GET", "/api/v1/repos/octo/hello/pulls/7/reviews/5/comments") => json(
+                200,
+                serde_json::json!([
+                    {"id": 21, "user": {"login": "bob", "username": "bob"}, "body": "one", "created_at": "2026-11-01T10:00:00Z",
+                     "path": "a.rs", "position": 4, "original_position": 0, "resolver": null},
+                    {"id": 22, "user": {"login": "bob"}, "body": "gone", "created_at": "2026-11-01T10:01:00Z",
+                     "path": "a.rs", "position": 0, "original_position": 4, "resolver": {"login": "x"}}
+                ]),
+            ),
+            ("GET", "/api/v1/repos/octo/hello/pulls/7.diff") => Resp {
+                status: 200,
+                body: "diff --git a/a.rs b/a.rs\nindex 1..2 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-x\n+y\n\
+                       diff --git a/old name b/new name\nsimilarity index 100%\nrename from old name\nrename to new name\n\
+                       diff --git \"a/\\355\\225\\234.txt\" \"b/\\355\\225\\234.txt\"\ndeleted file mode 100644\n--- \"a/\\355\\225\\234.txt\"\n+++ /dev/null\n@@ -1 +0,0 @@\n-z\n\
+                       diff --git a/i.png b/i.png\nnew file mode 100644\nBinary files /dev/null and b/i.png differ\n"
+                    .into(),
+                headers: vec![],
+            },
+            ("POST", _) => json(201, serde_json::json!({"id": 1})),
+            _ => json(404, serde_json::json!({"message": "Not Found"})),
+        }
+        })
+    });
+    let (core, _) = core();
+    connect(&core, ForgeKind::Gitea, &mock.base).await;
+    let origin = "git@127.0.0.1:octo/hello.git";
+
+    let conv = core.pr_comments(origin, 7).await.unwrap();
+    assert_eq!(conv.threads.len(), 3);
+    assert_eq!(
+        conv.threads[0].comments[0].verdict,
+        Some(Verdict::ChangesRequested)
+    );
+    assert_eq!(
+        (conv.threads[1].line, conv.threads[1].side),
+        (Some(4), Side::New)
+    );
+    assert_eq!(
+        (conv.threads[2].line, conv.threads[2].side),
+        (Some(4), Side::Old)
+    );
+    assert!(conv.threads[2].resolved);
+    assert_eq!(
+        mock.count("/api/v1/repos/octo/hello/pulls/7/reviews/6/comments"),
+        0
+    );
+
+    let files = core.pr_files(origin, 7).await.unwrap().files;
+    let got: Vec<(&str, FileStatus, bool)> = files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status, f.binary))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("a.rs", FileStatus::Modified, false),
+            ("new name", FileStatus::Renamed, false),
+            ("\u{d55c}.txt", FileStatus::Deleted, false),
+            ("i.png", FileStatus::Added, true),
+        ]
+    );
+    assert_eq!(files[0].patch.as_deref(), Some("@@ -1 +1 @@\n-x\n+y"));
+    assert_eq!(files[1].old_path.as_deref(), Some("old name"));
+
+    let reviews = "/api/v1/repos/octo/hello/pulls/7/reviews";
+    core.add_pr_comment(comment(Some(line("a.rs", Some(4), None)), Some("22")))
+        .await
+        .unwrap();
+    let v = body_of(&mock, reviews);
+    assert_eq!(v["event"], "COMMENT");
+    assert_eq!(
+        v["comments"][0],
+        serde_json::json!({"path": "a.rs", "body": "note", "new_position": 0, "old_position": 4})
+    );
+    core.submit_review(review_of(ReviewEvent::Approve, "", vec![]))
+        .await
+        .unwrap();
+    let v = body_of(&mock, reviews);
+    assert_eq!(
+        (v["event"].as_str(), v["commit_id"].as_str()),
+        (Some("APPROVED"), Some(HEAD))
+    );
+}

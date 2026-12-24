@@ -6404,3 +6404,116 @@ body.graph-refuse * {
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* Commits the bisect has ruled out: faded, not hidden. Chips keep their strength. */
+.grow.bisect-out .c-msg {
+  color: color-mix(in srgb, var(--text-strong) 38%, transparent);
+}
+.grow.bisect-out .merge-ic,
+.grow.bisect-out .c-auth,
+.grow.bisect-out .c-date,
+.grow.bisect-out .c-sha {
+  opacity: 0.42;
+}
+/* The blocked-checkout message names files and says what to do: it wraps instead of being cut. */
+.bisect-bar .op-bar-d:has(.bisect-err) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bisect-bar .bisect-err {
+  color: var(--danger);
+}
+
+/* ───── merge options and patch apply (MergeDialog, PatchDialog) ───── */
+.opts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+.opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.opt:hover:not(.on):not(:disabled) {
+  background: var(--row-hover);
+}
+.opt.on {
+  background: var(--accent-soft);
+}
+.opt:disabled {
+  opacity: 0.45;
+}
+.opt-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+}
+.opt.on .opt-dot {
+  border: 4.5px solid var(--accent);
+}
+.opt-t {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  word-break: keep-all;
+}
+.opt-t b {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.opt-t span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.opts + .field-hint {
+  margin: 8px 0 0;
+}
+.patch-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+.patch-pick .btn {
+  flex: none;
+}
+.patch-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-strong);
+}
+.patch-file > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+.patch-file-n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.input.ta.patch-ta {
+  height: 150px;
+  font-size: 11.5px;
+  white-space: pre;
+  overflow: auto;
+}
+.patch-sum {
+  margin-right: auto;
+  align-self: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.patch-err .field-hint {
+  margin: 10px 0 4px;
+}

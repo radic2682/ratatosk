@@ -6,6 +6,8 @@ import { agoTime, absTime } from "../core/time";
 import { t } from "../i18n";
 import { Button, Details, IconButton, Spinner } from "../ui/primitives";
 import { cx } from "../ui/util";
+import { isDemo } from "../demo";
+import { ConversationList, FilesPane, ReviewMenu, useReview } from "./PrReview";
 import { forge, toForgeError, type ForgeError, type ForgeKind, type PrDetail } from "./api";
 import { CheckDot } from "./ForgeSection";
 import { Markdown } from "./Markdown";
@@ -23,6 +25,7 @@ export function PrDetailView({
   number,
   canCheckout,
   hideCheckout,
+  readOnly,
   checkoutTip,
   onCheckout,
   onOpenUrl,
@@ -34,6 +37,8 @@ export function PrDetailView({
   canCheckout: boolean;
   /** Read-only view: no way to check the PR out. */
   hideCheckout?: boolean;
+  /** No comments and no review. */
+  readOnly?: boolean;
   checkoutTip?: string;
   onCheckout: (n: number) => void;
   /** Asks first, then opens the browser. */
@@ -45,6 +50,14 @@ export function PrDetailView({
   const [nonce, setNonce] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const word = prWord(kind);
+  const [tab, setTab] = useState<"conv" | "files">(() => (isDemo("prreview") ? "files" : "conv"));
+  const [path, setPath] = useState<string | null>(null);
+  const review = useReview(remoteUrl, number, pr?.headSha ?? null, !readOnly, tab === "files");
+  // After a review the state chips change; no spinner for that.
+  const refresh = () => {
+    review.reload();
+    forge.prDetail(remoteUrl, number).then(setPr).catch(() => {});
+  };
 
   useEffect(() => {
     let alive = true;
@@ -93,6 +106,18 @@ export function PrDetailView({
           {pr?.title ?? ""}
         </span>
         <span className="flex1" />
+        {pr && (
+          <div className="seg prv-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === "conv"} className={cx("seg-b", tab === "conv" && "on")} onClick={() => setTab("conv")}>
+              {t("대화")}
+            </button>
+            <button type="button" role="tab" aria-selected={tab === "files"} className={cx("seg-b", tab === "files" && "on")} onClick={() => setTab("files")}>
+              {t("바뀐 파일")}
+              {pr.changedFiles !== null && <span className="prv-tab-n">{pr.changedFiles}</span>}
+            </button>
+          </div>
+        )}
+        {pr && pr.state === "open" && review.canWrite && <ReviewMenu kind={kind} review={review} remoteUrl={remoteUrl} number={number} onDone={refresh} />}
         {pr?.webUrl && (
           <IconButton tip={t("브라우저에서 열기")} onClick={() => onOpenUrl(pr.webUrl!)}>
             <ExternalLink size={15} />
@@ -102,7 +127,8 @@ export function PrDetailView({
           <X size={16} />
         </IconButton>
       </div>
-      <div className="prv-body" tabIndex={-1}>
+      {pr && !error && tab === "files" && <FilesPane kind={kind} review={review} path={path} onPath={setPath} onOpenUrl={onOpenUrl} />}
+      <div className="prv-body" tabIndex={-1} hidden={!!pr && !error && tab === "files"}>
         {error ? (
           <div className="empty-state tall">
             <GitPullRequest size={22} />
@@ -216,6 +242,16 @@ export function PrDetailView({
             <div className="prv-desc">
               {pr.body.trim() ? <Markdown source={pr.body} onLink={onOpenUrl} /> : <p className="dim">{t("설명이 없습니다.")}</p>}
             </div>
+
+            <ConversationList
+              kind={kind}
+              review={review}
+              onOpenUrl={onOpenUrl}
+              onShowLine={(p) => {
+                setPath(p);
+                setTab("files");
+              }}
+            />
           </div>
         )}
       </div>

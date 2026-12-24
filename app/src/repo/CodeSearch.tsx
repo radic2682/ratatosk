@@ -16,12 +16,15 @@ export interface CodeQuery {
   regex: boolean;
   ignoreCase: boolean;
   path: string | null;
+  allRefs: boolean;
 }
 
 export interface CodeResult {
   hits: CodeHit[];
   truncated: boolean;
   timedOut: boolean;
+  /** Absent from a server that does not know `allRefs`. */
+  allRefs?: boolean;
 }
 
 export interface CodeSearchApi {
@@ -36,11 +39,12 @@ interface Saved {
   scope: SearchScope;
   regex: boolean;
   ignoreCase: boolean;
+  allRefs: boolean;
 }
 
 function saved(): Saved {
   const o = readJson<Partial<Saved> | null>(KEY, null);
-  return { scope: o?.scope === "code" ? "code" : "text", regex: o?.regex === true, ignoreCase: o?.ignoreCase === true };
+  return { scope: o?.scope === "code" ? "code" : "text", regex: o?.regex === true, ignoreCase: o?.ignoreCase === true, allRefs: o?.allRefs === true };
 }
 
 type State = { phase: "idle" } | { phase: "running" } | { phase: "done"; result: CodeResult } | { phase: "error"; message: string };
@@ -87,7 +91,7 @@ export function useCodeSearch(api: CodeSearchApi | undefined, q: string, open: b
     stop();
     setState({ phase: "idle" });
     setCur(0);
-  }, [q, path, opts.regex, opts.ignoreCase, scope, repo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, path, opts.regex, opts.ignoreCase, opts.allRefs, scope, repo]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open) stop();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -102,7 +106,7 @@ export function useCodeSearch(api: CodeSearchApi | undefined, q: string, open: b
     setCur(0);
     let next: State;
     try {
-      const result = await api.search({ query, regex: opts.regex, ignoreCase: opts.ignoreCase, path: path.trim() || null }, id);
+      const result = await api.search({ query, regex: opts.regex, ignoreCase: opts.ignoreCase, path: path.trim() || null, allRefs: opts.allRefs }, id);
       next = { phase: "done", result };
     } catch (e) {
       next = (e as RpcError).code === "cancelled" ? { phase: "idle" } : { phase: "error", message: errorText(e as RpcError) };
@@ -126,6 +130,7 @@ export function useCodeSearch(api: CodeSearchApi | undefined, q: string, open: b
     setScope: (s: SearchScope) => change({ scope: s }),
     regex: opts.regex,
     ignoreCase: opts.ignoreCase,
+    allRefs: opts.allRefs,
     change,
     path,
     setPath,
@@ -175,6 +180,7 @@ export function CodeSearchPane({ code, q, onKey, onPick }: { code: CodeSearch; q
         spellCheck={false}
       />
       <div className="cs-opts">
+        <Checkbox checked={code.allRefs} onChange={(allRefs) => code.change({ allRefs })} label={t("모든 브랜치")} />
         <Checkbox checked={code.regex} onChange={(regex) => code.change({ regex })} label={t("정규식")} />
         <Checkbox checked={code.ignoreCase} onChange={(ignoreCase) => code.change({ ignoreCase })} label={t("대소문자 무시")} />
         {running ? (
@@ -205,12 +211,21 @@ function Results({ code, q, onPick }: { code: CodeSearch; q: string; onPick: (i:
     return <div className="menu-empty">{!q.trim() ? t("찾을 코드를 입력하세요") : code.regex ? t("Enter를 누르면 바뀐 줄이 정규식에 맞는 커밋을 찾습니다") : t("Enter를 누르면 이 코드를 더하거나 뺀 커밋을 찾습니다")}</div>;
   const { hits, truncated, timedOut } = state.result;
   const slow = <div className="cs-note">{t("시간이 오래 걸려 여기까지만 찾았습니다. 경로를 정하면 더 빨라집니다.")}</div>;
-  if (!hits.length) return timedOut ? slow : <div className="menu-empty">{t("맞는 커밋이 없습니다")}</div>;
+  // An older server ignores the option and searches the graph's branches only.
+  const narrow = code.allRefs && !state.result.allRefs && <div className="cs-note">{t("서버의 Ratatosk가 오래되어 그래프에 보이는 브랜치만 찾았습니다.")}</div>;
+  if (!hits.length)
+    return (
+      <>
+        {narrow}
+        {timedOut ? slow : <div className="menu-empty">{t("맞는 커밋이 없습니다")}</div>}
+      </>
+    );
   return (
     <>
       <div className="menu-h">
         {t("결과")} <span className="menu-h-n">{truncated && !timedOut ? t("더 있음 (처음 {n}개)", { n: hits.length }) : t("{n}개", { n: hits.length })}</span>
       </div>
+      {narrow}
       {timedOut && slow}
       <div className="menu-scroll" role="listbox" aria-label={t("결과")}>
         {hits.map((h, i) => (

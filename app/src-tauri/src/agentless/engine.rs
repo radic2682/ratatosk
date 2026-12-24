@@ -10,6 +10,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use ratatosk_protocol::{is_mail_patch, MergeMode, PatchMode, MAX_PATCH};
 use ratatosk_protocol::{
     read_frame, write_frame, BisectMarkKind, BisectState, ChangeKind, ClientMsg, CommitDetail,
     ConflictSide, DiffTarget, DirEntry, ErrorCode, Event, FileDiff, GraphOrder, OperationAction,
@@ -17,7 +18,7 @@ use ratatosk_protocol::{
     PROTOCOL_VERSION,
 };
 
-use ratatosk_protocol::{check_code_query, parse_code_hits, CODE_SEARCH_BUDGET, CODE_SEARCH_MAX};
+use ratatosk_protocol::{check_code_query, parse_code_hits, CODE_SEARCH_MAX};
 use ratatosk_server::bisect;
 
 use ratatosk_protocol::{mark_lost, parse_reflog, reflog_ref, MAX_REFLOG, MAX_REFLOG_LOST};
@@ -84,6 +85,11 @@ enum Next {
     Poll,
     Keepalive,
 }
+/// How long a `SearchCode` may run here. The loop answers one request at a
+/// time, so everything else waits for it: much less than
+/// `CODE_SEARCH_BUDGET`, and the answer keeps what was found.
+const SEARCH_BUDGET: Duration = Duration::from_secs(10);
+
 /// Excluded tips sent with an incremental `rev-list`; they only bound the
 /// walk, so a cap costs at most some commits fetched twice.
 const MAX_NEGATIVES: usize = 1000;
@@ -259,6 +265,7 @@ pub fn spawn(
     let out = Out(Arc::new(Mutex::new(Some(engine_w))));
     out.send(&ServerMsg::Hello {
         server_version: SERVER_VERSION.into(),
+        features: ratatosk_protocol::features(),
         protocol: PROTOCOL_VERSION,
         pid: 0,
         arch: info.arch.clone(),
@@ -411,6 +418,7 @@ fn is_read(req: &Request) -> bool {
             | Q::Blame { .. }
             | Q::Blob { .. }
             | Q::CommitTemplate
+            | Q::FormatPatch { .. }
             | Q::UndoInfo
             | Q::SetGraphFilter { .. }
             | Q::SetGraphOrder { .. }
@@ -581,7 +589,16 @@ impl Engine {
                 ignore_case,
                 path,
                 limit,
-            } => self.search_code(id, &query, regex, ignore_case, path.as_deref(), limit),
+                all_refs,
+            } => self.search_code(
+                id,
+                &query,
+                regex,
+                ignore_case,
+                path.as_deref(),
+                limit,
+                all_refs,
+            ),
             Q::CommitDetail { sha } => Ok(Response::CommitDetail {
                 detail: self.commit_detail(&sha)?,
             }),
@@ -777,6 +794,7 @@ impl Engine {
             Q::BisectStart { bad, good } => self.bisect_start(bad.as_deref(), &good),
             Q::BisectMark { mark, sha } => self.bisect_mark(mark, sha.as_deref()),
             Q::BisectReset => self.bisect_reset(),
+            Q::BisectNext => self.bisect_next(),
             Q::ResolveConflict { path, side } => self.resolve(&path, side),
             Q::Rebase { onto } => {
                 check_rev("branch", &onto)?;
@@ -884,10 +902,18 @@ impl Engine {
                 ensure_ok("branch", self.call("brmv", &[&root, &from, &to], b"")?)?;
                 done(None)
             }
-            Q::Merge { branch } => {
+            Q::FormatPatch { shas, base } => self.format_patch(&shas, base.as_deref()),
+            Q::ApplyPatch { data, mode } => self.apply_patch(&data, mode),
+            Q::Merge { branch, mode } => {
                 check_rev("branch", &branch)?;
                 let root = self.worktree()?;
-                let r = self.stream(id, "merge", &[root, branch], b"", None)?;
+                let op = match mode {
+                    MergeMode::Default => "merge",
+                    MergeMode::NoFf => "mergenf",
+                    MergeMode::FfOnly => "mergeff",
+                    MergeMode::Squash => "mergesq",
+                };
+                let r = self.stream(id, op, &[root, branch], b"", None)?;
                 if !r.ok() {
                     return Err(self.conflict_or_failure("merge", &r)?);
                 }
@@ -1361,7 +1387,9 @@ impl Engine {
         })
     }
 
-    /// `SearchCode`, over the same tips and with the same limits as `ratatosk serve`.
+    /// `SearchCode`, over the same tips as `ratatosk serve` but with a shorter
+    /// time budget ([`SEARCH_BUDGET`]).
+    #[allow(clippy::too_many_arguments)]
     fn search_code(
         &mut self,
         id: u64,
@@ -1370,6 +1398,7 @@ impl Engine {
         ignore_case: bool,
         path: Option<&str>,
         limit: u32,
+        all_refs: bool,
     ) -> R<Response> {
         check_code_query(query).map_err(bad)?;
         let path = path.filter(|p| !p.is_empty());
@@ -1377,27 +1406,36 @@ impl Engine {
             check_rel_path(p)?;
         }
         let r = self.repo()?;
-        let (root, tips) = (r.root.clone(), repo::tips(&r.graph.snap, &r.graph.filter));
+        let tips = match all_refs {
+            // git names every ref itself; only HEAD has to be given
+            true => r.graph.snap.head_id.iter().cloned().collect(),
+            false => repo::tips(&r.graph.snap, &r.graph.filter),
+        };
+        let root = r.root.clone();
         let limit = limit.clamp(1, CODE_SEARCH_MAX) as usize;
         let (mut hits, mut timed_out) = (Vec::new(), false);
         // no revisions on stdin would make `git log` fall back to HEAD
-        if !tips.is_empty() {
+        if !tips.is_empty() || all_refs {
             let mut input = tips.join("\n");
             input.push('\n');
-            let args: [&[u8]; 6] = [
+            if tips.is_empty() {
+                input.clear();
+            }
+            let args: [&[u8]; 7] = [
                 root.as_bytes(),
                 if regex { b"g" } else { b"s" },
                 flag(ignore_case).as_bytes(),
                 query.as_bytes(),
                 &(limit + 1).to_string().into_bytes(),
                 &path.map(lit).unwrap_or_default().into_bytes(),
+                flag(all_refs).as_bytes(),
             ];
             let (reply, late) = self.lp.stream(
                 id,
                 "pickaxe",
                 &args,
                 input.as_bytes(),
-                Some(CODE_SEARCH_BUDGET),
+                Some(SEARCH_BUDGET),
                 &mut |_| {},
             )?;
             if !late && !reply.ok() {
@@ -1412,6 +1450,7 @@ impl Engine {
             hits,
             truncated,
             timed_out,
+            all_refs,
         })
     }
 
@@ -1516,6 +1555,7 @@ impl Engine {
             staged: p.staged,
             unstaged: p.unstaged,
             operation: parse::operation(&markers),
+            squash: parse::squash_pending(&markers),
             bisect,
         })
     }
@@ -2015,7 +2055,14 @@ impl Engine {
     fn operation(&mut self, id: u64, action: OperationAction) -> R<Response> {
         let root = self.worktree()?;
         let st = self.call("opst", &[&root], b"")?;
-        let op = parse::operation(&String::from_utf8_lossy(&st.out)).ok_or_else(|| {
+        let markers = String::from_utf8_lossy(&st.out).into_owned();
+        if action == OperationAction::Abort && parse::squash_pending(&markers) {
+            let r = ensure_ok("reset", self.call("sqabort", &[&root], b"")?)?;
+            return Ok(Response::Done {
+                summary: parse::summary(&r.out, &r.err),
+            });
+        }
+        let op = parse::operation(&markers).ok_or_else(|| {
             bad("nothing in progress: no merge, rebase, cherry-pick or revert to finish")
         })?;
         let verb = match action {
@@ -2038,6 +2085,123 @@ impl Engine {
         Ok(Response::Done {
             summary: parse::summary(&r.out, &r.err),
         })
+    }
+
+    // ── patches (the server's are in `crates/server/src/patch.rs`) ──
+
+    fn format_patch(&mut self, shas: &[String], base: Option<&str>) -> R<Response> {
+        let root = self.root()?;
+        let tip = shas.first().ok_or_else(|| bad("no commits given"))?.clone();
+        for s in shas {
+            check_rev("commit", s)?;
+        }
+        if shas.len() > 500 {
+            return Err(bad("more than 500 commits"));
+        }
+        let (data, commits) = match base {
+            Some(base) => {
+                check_rev("base", base)?;
+                if shas.len() != 1 {
+                    return Err(bad("a range has one tip"));
+                }
+                let range = format!("{base}..{tip}");
+                let n = ensure_ok("rev-list", self.call("fpcount", &[&root, &range], b"")?)?;
+                let n: u32 = String::from_utf8_lossy(&n.out).trim().parse().unwrap_or(0);
+                if n == 0 {
+                    return Err(bad("there are no commits to export"));
+                }
+                if n > 500 {
+                    return Err(bad("more than 500 commits"));
+                }
+                let r = self.call("fpatchr", &[&root, &range], b"")?;
+                (ensure_ok("format-patch", r)?.out, n)
+            }
+            None => {
+                let mut args = vec![root.clone()];
+                args.extend(shas.iter().cloned());
+                let r = self.call_owned("fpatch", &args, b"")?;
+                if r.rc == 3 {
+                    return Err(bad(r.message()));
+                }
+                (ensure_ok("format-patch", r)?.out, shas.len() as u32)
+            }
+        };
+        if data.len() > MAX_PATCH {
+            return Err(bad(format!(
+                "the patch is larger than {} MB",
+                MAX_PATCH / (1024 * 1024)
+            )));
+        }
+        let r = ensure_ok("log", self.call("fpname", &[&root, &tip], b"")?)?;
+        let text = String::from_utf8_lossy(&r.out).into_owned();
+        let (short, subject) = text.trim().split_once('\0').unwrap_or((text.trim(), ""));
+        let name = if commits == 1 {
+            let subject: String = subject.chars().take(52).collect();
+            let subject = if subject.is_empty() { short } else { &subject };
+            format!("0001-{subject}.patch")
+        } else {
+            format!("{commits}-patches-{short}.patch")
+        };
+        Ok(Response::Patch {
+            name,
+            data: parse::base64(&data),
+            commits,
+        })
+    }
+
+    fn apply_patch(&mut self, data: &str, mode: PatchMode) -> R<Response> {
+        let root = self.worktree()?;
+        let too_big = || {
+            bad(format!(
+                "the patch is larger than {} MB",
+                MAX_PATCH / (1024 * 1024)
+            ))
+        };
+        if data.len() > MAX_PATCH / 3 * 4 + MAX_PATCH / 16 {
+            return Err(too_big());
+        }
+        let patch = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+            .map_err(|_| bad("content is not valid base64"))?;
+        if patch.len() > MAX_PATCH {
+            return Err(too_big());
+        }
+        if patch.iter().all(u8::is_ascii_whitespace) {
+            return Err(bad("the patch is empty"));
+        }
+        if mode == PatchMode::Apply {
+            let r = self.call("wapply", &[&root], &patch)?;
+            ensure_ok("apply", r)?;
+            return Ok(Response::Done { summary: None });
+        }
+        let st = self.call("opst", &[&root], b"")?;
+        if let Some(op) = parse::operation(&String::from_utf8_lossy(&st.out)) {
+            return Err(bad(format!(
+                "a {op} is in progress; finish or abort it first"
+            )));
+        }
+        if !is_mail_patch(&patch) {
+            return Err(bad("the patch has no commit information (not mail format)"));
+        }
+        let r = self.call("am", &[&root], &patch)?;
+        if r.rc == 3 {
+            return Err(bad(r.message()));
+        }
+        if !r.ok() {
+            let st = self.call("opst", &[&root], b"")?;
+            if parse::operation(&String::from_utf8_lossy(&st.out)).as_deref() == Some("am") {
+                let text = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&r.out),
+                    String::from_utf8_lossy(&r.err)
+                );
+                return Err(err(
+                    ErrorCode::Conflict,
+                    format!("git am stopped\n{}", text.trim()),
+                ));
+            }
+            return Err(git_failed("am", &r));
+        }
+        Ok(Response::Done { summary: None })
     }
 
     // ── bisect (the parsing is the server's: `ratatosk_server::bisect`) ──
@@ -2071,7 +2235,13 @@ impl Engine {
             args.extend(s.good.iter().cloned());
             let r = self.call_owned("bisectn", &args, b"")?;
             if r.ok() {
-                (s.remaining, s.steps) = bisect::parse_vars(&String::from_utf8_lossy(&r.out));
+                let vars = String::from_utf8_lossy(&r.out).into_owned();
+                (s.remaining, s.steps) = bisect::parse_vars(&vars);
+                if bisect::wants_candidates(&vars) {
+                    let r = self.call_owned("bisectc", &args, b"")?;
+                    let list = bisect::parse_candidates(&String::from_utf8_lossy(&r.out));
+                    s.candidates = (r.ok() && !list.is_empty()).then_some(list);
+                }
             }
         }
         Ok((s, terms))
@@ -2179,6 +2349,18 @@ impl Engine {
         }
         let word = bisect::mark_word(mark, &terms);
         let r = self.call("bisect", &[&root, "mark", &word, &sha], b"")?;
+        if !r.ok() && self.bisect_state(&root)?.0.suspects.is_empty() {
+            return Err(git_failed("bisect", &r));
+        }
+        Ok(Response::Done { summary: None })
+    }
+
+    fn bisect_next(&mut self) -> R<Response> {
+        let root = self.worktree()?;
+        if !self.bisecting(&root)? {
+            return Err(bisect::not_bisecting().into());
+        }
+        let r = self.call("bisect", &[&root, "next"], b"")?;
         if !r.ok() && self.bisect_state(&root)?.0.suspects.is_empty() {
             return Err(git_failed("bisect", &r));
         }

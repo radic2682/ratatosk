@@ -1,4 +1,4 @@
-import { createContext, Fragment, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDiff as FileDiffIcon, FileWarning, HardDrive, Minus, Plus, Scissors, Space, Trash2, WrapText } from "lucide-react";
 import { call, toRpcError } from "../bridge";
 import { emptyDiffMessage } from "../core/changes";
@@ -25,7 +25,16 @@ export const MODE_KEY = "ratatosk.diffMode";
 
 export type HunkAction = "stage" | "unstage" | "discard";
 
+/** Things attached to single lines (PR review comments). Inline mode only. */
+export interface LineNotes {
+  /** Shown under the line. */
+  after: (l: DiffLine) => ReactNode;
+  /** A button in the gutter and, on right-click, the line's menu. */
+  add?: { label: string; run: (l: DiffLine) => void; menu: (e: React.MouseEvent, l: DiffLine) => void };
+}
+
 export interface DiffProps {
+  notes?: LineNotes;
   diff: FileDiff | null;
   loading: boolean;
   error: string | null;
@@ -194,6 +203,7 @@ export function DiffBody(p: BodyProps) {
                 onLineClick={interactive && h.complete ? onLineClick : null}
                 onHunk={p.onHunk}
                 onLines={p.onLines}
+                notes={p.notes}
                 clearSel={() => setSel(null)}
               />
             </Fragment>
@@ -262,8 +272,10 @@ const HunkView = memo(function HunkView({
   onLineClick,
   onHunk,
   onLines,
+  notes,
   clearSel,
 }: {
+  notes?: LineNotes;
   h: Hunk;
   hi: number;
   mode: "split" | "inline";
@@ -331,15 +343,18 @@ const HunkView = memo(function HunkView({
             </div>
           ))
         : h.lines.map((l, li) => (
-            <Line
-              key={li}
-              l={l}
-              twoCols={twoCols}
-              lang={lang}
-              ranges={words.get(li)}
-              selected={selected.has(li)}
-              onClick={pick(li, l)}
-            />
+            <Fragment key={li}>
+              <Line
+                l={l}
+                twoCols={twoCols}
+                lang={lang}
+                ranges={words.get(li)}
+                selected={selected.has(li)}
+                onClick={pick(li, l)}
+                add={l.kind === "noNewline" ? undefined : notes?.add}
+              />
+              {notes?.after(l)}
+            </Fragment>
           ))}
     </div>
   );
@@ -375,7 +390,9 @@ function Line({
   ranges,
   selected,
   onClick,
+  add,
 }: {
+  add?: LineNotes["add"];
   l: DiffLine;
   twoCols: boolean;
   lang: string | null;
@@ -389,8 +406,14 @@ function Line({
       onClick={onClick ? (e) => onClick(e.shiftKey) : undefined}
       role={onClick ? "checkbox" : undefined}
       aria-checked={onClick ? selected : undefined}
+      onContextMenu={add ? (e) => add.menu(e, l) : undefined}
     >
       <span className="gut">
+        {add && (
+          <button type="button" className="ln-add" aria-label={add.label} data-tip={add.label} onClick={() => add.run(l)}>
+            <Plus size={11} strokeWidth={2.5} />
+          </button>
+        )}
         {twoCols ? (
           <>
             <span className="ln">{l.oldNo ?? ""}</span>

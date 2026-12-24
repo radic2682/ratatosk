@@ -16,6 +16,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileDiff,
   FolderGit2,
   FolderOpen,
   GitBranchPlus,
@@ -37,7 +38,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { bridge, call, isLocalTarget, toRpcError, type UpdateInfo } from "../bridge";
-import type { BisectMarkKind, Branch, GraphOrder, GraphRow, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
+import type { BisectMarkKind, Branch, GraphOrder, GraphRow, MergeMode, PatchMode, PullMode, Remote, RepoInfo, Request, ResetMode, Stash, Tag, RpcError } from "../protocol";
 import { changedCount, errorHint, isDivergentPull, isPushBehind, needsPrompt } from "../core/changes";
 import { maskUrl, urlHasSecret } from "../core/text";
 import { emptyContinue, isStaleStash, operationName, sshCommand } from "../core/commit";
@@ -60,12 +61,16 @@ import { ChangesPanel } from "./ChangesPanel";
 import { CommitInfo } from "./CommitInfo";
 import { ForcePushDialog, FormDialog, StashDialog, validators } from "./dialogs";
 import { ViewBar } from "./ViewBar";
+import { MergeDialog } from "./MergeDialog";
+import { PatchDialog, type PatchFailure } from "./PatchDialog";
+import { patchFiles } from "./patchFiles";
+import { utf8Of } from "../core/patch";
 import { DiffHost } from "./DiffView";
 import { Graph } from "./Graph";
 import type { GraphDnd } from "./useGraphDrag";
 import { OpBanner } from "./OpBanner";
 import { BisectBanner } from "./BisectBanner";
-import { bisectPhase, bisectRefusal, bisectTags } from "../core/bisect";
+import { bisectPhase, bisectRefusal, bisectTags, blockedFiles } from "../core/bisect";
 import type { Action } from "./Palette";
 import { Sidebar } from "./Sidebar";
 import type { Side } from "./SideView";
@@ -190,6 +195,10 @@ export function RepoView({
   const isExample = !!tab.demo;
   /** Connected without the server program (sh + git only): some features answer BadRequest. */
   const agentless = tab.hello?.serverVersion === "agentless";
+  // An older server would silently do a plain merge for squash, so options follow Hello.features.
+  const mergeModes = !!tab.hello?.features?.includes("mergeModes");
+  const patchesOn = !!tab.hello?.features?.includes("patches");
+  const oldServerTip = () => t("서버 프로그램을 업데이트하면 쓸 수 있습니다.");
   const [prune, setPrune] = useState(() => readJson<boolean>(`ratatosk.prune:${repoKey}`, false));
   // Built-in terminal under the graph: mounted on first open, then only hidden so shells survive.
   const [term, setTerm] = useState<{ open: boolean; mounted: boolean; nonce: number }>({ open: false, mounted: false, nonce: 0 });
@@ -706,7 +715,9 @@ export function RepoView({
 
   const opAction = (a: "continue" | "skip" | "abort") => {
     const opName = operationName(status?.operation ?? "");
-    if (a === "abort")
+    if (a === "abort" && status?.squash)
+      askConfirm(t("Squash Merge 중단"), t("Squash Merge로 들어온 변경을 버립니다. 그 뒤에 스테이징한 변경도 함께 버립니다."), t("중단"), { type: "operation", action: "abort" }, t("중단하지 못했습니다"), true);
+    else if (a === "abort")
       askConfirm(t("{op} 중단", { op: opName }), t("{op:을} 시작하기 전 상태로 돌아갑니다. 지금까지 푼 충돌도 버립니다.", { op: opName }), t("중단"), { type: "operation", action: "abort" }, t("중단하지 못했습니다"), true);
     else
       void run({ type: "operation", action: a }, a === "continue" ? t("계속하지 못했습니다") : t("건너뛰지 못했습니다"), {
@@ -741,9 +752,19 @@ export function RepoView({
       on = false;
     };
   }, [bisectAt, api.gen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bisectCandidates = useMemo(() => (bisect?.candidates ? new Set(bisect.candidates) : undefined), [bisect]);
+  // A checkout a file was in the way of: the banner names it until HEAD moves.
+  const [bisectBlock, setBisectBlock] = useState<string[] | null>(null);
+  useEffect(() => setBisectBlock(null), [bisect?.current, !bisect]); // eslint-disable-line react-hooks/exhaustive-deps
   const bisectRun = (req: Request, fail: string) =>
     void run(req, fail, {
       onError: (err) => {
+        // Git recorded the mark but could not check the next commit out (a start is rolled back instead).
+        const files = req.type === "bisectMark" || req.type === "bisectNext" ? blockedFiles(err.message) : null;
+        if (files && bisect) {
+          setBisectBlock(files);
+          return true;
+        }
         const why = bisectRefusal(err.message);
         if (!why) return false;
         api.setError({
@@ -840,6 +861,102 @@ export function RepoView({
   const openRebase = (onto: string, ontoLabel: string) =>
     open((c) => <RebaseDialog sessionId={sessionId} onto={onto} ontoLabel={ontoLabel} start={startRebase} onClose={c} />);
 
+  // ───────────── merge options ─────────────
+
+  const runMerge = async (branch: string, mode: MergeMode, checkout: string | null) => {
+    if (checkout && !(await run({ type: "checkout", branch: checkout }, t("전환하지 못했습니다")))) return;
+    const req: Request = mode === "default" ? { type: "merge", branch } : { type: "merge", branch, mode };
+    const ok = await run(req, t("Merge하지 못했습니다"), {
+      label: "Merge",
+      onError: (err) => {
+        // A squash that stopped leaves the conflicted files in the change list; no operation to show.
+        if (mode === "squash" && err.code === "conflict") setSel({ kind: "wip" });
+        if (mode !== "ffOnly" || !/fast-forward/i.test(err.message)) return false;
+        api.setError({
+          title: t("Merge하지 못했습니다"),
+          hint: t("Fast-forward할 수 없습니다. Merge 커밋이 필요합니다."),
+          detail: err.message,
+          actions: [{ label: t("Merge 커밋 만들기"), primary: true, run: () => void runMerge(branch, "noFf", null) }],
+        });
+        return true;
+      },
+    });
+    if (!ok || mode !== "squash") return;
+    setSel({ kind: "wip" });
+    const now = await call(sessionId, { type: "status" }, "status").catch(() => null);
+    if (now)
+      api.toast(
+        { kind: "info", text: now.status.squash ? t("Squash한 변경을 스테이징했습니다. 확인하고 커밋하세요.") : t("이미 모두 들어 있어 합칠 것이 없습니다.") },
+        6000,
+      );
+  };
+  /** `checkout`: the branch to merge into when it is not the current one. */
+  const askMerge = useStable((source: string, checkout: string | null = null) =>
+    open((c) => <MergeDialog source={source} into={checkout ?? headBranch ?? "HEAD"} checkout={!!checkout} supported={mergeModes} onMerge={(mode) => void runMerge(source, mode, checkout)} onClose={c} />),
+  );
+
+  // ───────────── patches ─────────────
+
+  const exportPatch = async (shas: string[], base: string | null, how: "save" | "copy") => {
+    try {
+      const p = await call(sessionId, { type: "formatPatch", shas, base }, "patch");
+      if (how === "copy") {
+        const text = utf8Of(p.data);
+        if (text === null) api.toast({ kind: "info", text: t("UTF-8이 아니라 복사할 수 없습니다. 파일로 저장하세요.") });
+        else copy(text, t("패치"));
+        return;
+      }
+      const where = await patchFiles.save(p.name, p.data);
+      if (where) api.toast({ kind: "info", text: t("패치를 저장했습니다"), sub: where });
+    } catch (e) {
+      const err = toRpcError(e);
+      const empty = /no commits to export/.test(err.message);
+      api.setError({ title: t("패치를 만들지 못했습니다"), hint: empty ? t("내보낼 커밋이 없습니다.") : errorHint(err.code, err.message), detail: err.message });
+    }
+  };
+  const applyFailure = (err: RpcError): PatchFailure => {
+    const hint = /staged changes/.test(err.message)
+      ? t("스테이징된 변경이 있습니다. 먼저 커밋하거나 Stash하세요.")
+      : /is in progress/.test(err.message)
+        ? t("진행 중인 작업을 먼저 끝내세요.")
+        : /larger than/.test(err.message)
+          ? t("패치가 20MB보다 큽니다.")
+          : /not mail format/.test(err.message)
+            ? t("커밋 정보가 없는 diff입니다. 파일만 바꾸기를 고르세요.")
+            : /does not apply|patch failed/.test(err.message)
+              ? t("패치가 지금 파일과 맞지 않아 아무것도 바꾸지 않았습니다.")
+              : /corrupt patch|No valid patches/.test(err.message)
+                ? t("패치 형식이 아닙니다.")
+                : errorHint(err.code, err.message);
+    return { text: hint, detail: err.message };
+  };
+  const applyPatch = async (data: string, mode: PatchMode): Promise<PatchFailure | null> => {
+    let failure: PatchFailure | null = null;
+    const ok = await run({ type: "applyPatch", data, mode }, t("패치를 적용하지 못했습니다"), {
+      onError: (err) => {
+        if (err.code === "conflict") {
+          // `git am` stopped: the banner over the graph takes it from here.
+          api.setError({ title: t("패치를 적용하다 멈췄습니다"), hint: t("충돌을 풀고 계속하거나, 건너뛰거나, 중단하세요."), detail: err.message });
+        } else failure = applyFailure(err);
+        return true;
+      },
+    });
+    if (ok) {
+      api.toast({ kind: "info", text: t("패치를 적용했습니다") });
+      if (mode === "apply") setSel({ kind: "wip" });
+    }
+    return failure;
+  };
+  const openPatchDialog = useStable((initialText: string = "") => open((c) => <PatchDialog initialText={initialText} apply={applyPatch} onClose={c} />));
+  const applyPatchOff = bare || offline || !patchesOn || !!status?.operation;
+  const applyPatchItem = (): MenuItem => ({
+    label: t("패치 적용…"),
+    icon: <FileDiff size={13} />,
+    disabled: applyPatchOff,
+    tip: !patchesOn ? oldServerTip() : status?.operation ? t("진행 중인 작업을 먼저 끝내세요.") : undefined,
+    onSelect: () => openPatchDialog(),
+  });
+
   // ───────────── drag and drop in the graph ─────────────
 
   const dndRange = useMemo(
@@ -934,16 +1051,7 @@ export function RepoView({
           icon: <GitMerge size={13} />,
           disabled: busy,
           tip: dr.checkout ? t("{b:으로} 전환한 뒤 Merge합니다.", { b: dr.into }) : undefined,
-          onSelect: () =>
-            open((c) => (
-              <ConfirmDialog
-                title="Merge"
-                confirmLabel="Merge"
-                message={dr.checkout ? t("{b:으로} 전환하고 {a:을} Merge합니다.", { a: dr.source, b: dr.into }) : t("{name:을} {cur}에 Merge합니다.", { name: dr.source, cur: dr.into })}
-                onConfirm={() => void switchThen(dr.checkout ? dr.into : null, { type: "merge", branch: dr.source }, t("Merge하지 못했습니다"), "Merge")}
-                onClose={c}
-              />
-            )),
+          onSelect: () => askMerge(dr.source, dr.checkout ? dr.into : null),
         };
       if (dr.kind === "rebase")
         return {
@@ -1082,6 +1190,15 @@ export function RepoView({
       { kind: "sep" },
       ...bisectItems(row.sha),
       { kind: "sep" },
+      ...(["save", "copy"] as const).map((how): MenuItem => ({
+        label: how === "save" ? t("패치로 저장…") : t("패치 복사"),
+        icon: how === "save" ? <FileDiff size={13} /> : <Copy size={13} />,
+        read: true,
+        disabled: offline || !patchesOn || row.parents.length > 1,
+        tip: !patchesOn ? oldServerTip() : row.parents.length > 1 ? t("Merge 커밋은 패치로 만들 수 없습니다.") : undefined,
+        onSelect: () => void exportPatch([row.sha], null, how),
+      })),
+      { kind: "sep" },
       { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, onSelect: () => setSide({ kind: "compare", from: row.sha, to: null, fromLabel: row.short, toLabel: t("작업 폴더") }) },
       {
         label: other ? t("고른 커밋 {sha}와 비교", { sha: shortOf(other) }) : t("고른 커밋과 비교"),
@@ -1092,7 +1209,7 @@ export function RepoView({
         onSelect: () => other && setSide({ kind: "compare", from: other, to: row.sha, fromLabel: shortOf(other), toLabel: row.short }),
       },
       { kind: "sep" },
-      ...(isHead ? [{ label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(null) }] : []),
+      ...(isHead ? [{ label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, disabled: offline, onSelect: () => openReflog(null) }] : []),
       { label: t("SHA 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.sha, "SHA") },
       { label: t("메시지 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(row.summary, t("메시지")) },
     ];
@@ -1113,7 +1230,7 @@ export function RepoView({
     const items: MenuItem[] = remote
       ? [
           { label: t("{name:으로} 받아서 전환", { name: short }), icon: <ArrowRightLeft size={13} />, disabled: bare || offline, onSelect: () => askCheckout(b.name, true) },
-          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
+          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || !headBranch, onSelect: () => askMerge(b.name) },
           rebaseItem,
           {
             label: t("원격에서 지우기…"),
@@ -1138,7 +1255,7 @@ export function RepoView({
         ]
       : [
           { label: t("전환"), icon: <ArrowRightLeft size={13} />, disabled: bare || offline || isCur, onSelect: () => askCheckout(b.name, false) },
-          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || isCur || !headBranch, onSelect: () => askConfirm(t("Merge"), t("{name:을} {cur}에 Merge합니다.", { name: b.name, cur: headBranch ?? "" }), "Merge", { type: "merge", branch: b.name }, t("Merge하지 못했습니다"), false, "Merge") },
+          { label: t("현재 브랜치에 Merge"), icon: <GitMerge size={13} />, disabled: bare || offline || isCur || !headBranch, onSelect: () => askMerge(b.name) },
           rebaseItem,
           {
             label: t("여기서부터 커밋 정리(interactive rebase)…"),
@@ -1165,7 +1282,16 @@ export function RepoView({
           { label: t("이름 바꾸기…"), icon: <Pencil size={13} />, disabled: offline, onSelect: () => renameBranch(b.name) },
           { label: t("지우기…"), icon: <Trash2 size={13} />, danger: true, disabled: offline || isCur, tip: isCur ? t("현재 브랜치는 지울 수 없습니다") : undefined, onSelect: () => deleteBranch(b.name) },
         ];
-    if (!remote) items.push({ label: t("이 브랜치의 Reflog"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(b.name) });
+    if (!remote) items.push({ label: t("이 브랜치의 Reflog"), icon: <History size={13} />, disabled: offline, onSelect: () => openReflog(b.name) });
+    if (!isCur && headBranch)
+      items.push({
+        label: t("{cur}에 없는 커밋을 패치로 저장…", { cur: headBranch }),
+        icon: <FileDiff size={13} />,
+        read: true,
+        disabled: offline || !patchesOn,
+        tip: patchesOn ? undefined : oldServerTip(),
+        onSelect: () => void exportPatch([b.name], "HEAD", "save"),
+      });
     items.push(...forgeUi.branchItems(b, remote));
     items.push({ kind: "sep" });
     items.push({
@@ -1185,6 +1311,26 @@ export function RepoView({
     items.push({ kind: "sep" }, { label: t("이름 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(b.name, t("이름")) });
     rmenu.open(e, items);
   });
+
+  /** The sidebar's detached-HEAD row: what the graph offers on the HEAD row and applies there. */
+  const headMenu = useStable((e: React.MouseEvent, sha: string) =>
+    rmenu.open(e, [
+      ...(refs?.local ?? [])
+        .filter((b) => b.sha === sha)
+        .flatMap((b, i, all): MenuItem[] => [
+          { label: t("{name:으로} 전환", { name: b.name }), icon: <ArrowRightLeft size={13} />, disabled: bare || offline, onSelect: () => askCheckout(b.name, false) },
+          ...(i === all.length - 1 ? [{ kind: "sep" as const }] : []),
+        ]),
+      { label: t("여기서 브랜치 만들기…"), icon: <GitBranchPlus size={13} />, disabled: offline, onSelect: () => newBranch(sha) },
+      { label: t("여기에 태그 붙이기…"), icon: <TagIcon size={13} />, disabled: offline, onSelect: () => newTag(sha) },
+      { kind: "sep" },
+      ...bisectItems(sha),
+      { kind: "sep" },
+      { label: t("작업 폴더와 비교"), icon: <GitCompare size={13} />, disabled: bare, onSelect: () => setSide({ kind: "compare", from: sha, to: null, fromLabel: shortOf(sha), toLabel: t("작업 폴더") }) },
+      { label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, disabled: offline, onSelect: () => openReflog(null) },
+      { label: t("SHA 복사"), icon: <Copy size={13} />, read: true, onSelect: () => copy(sha, "SHA") },
+    ]),
+  );
 
   const tagMenu = useStable((e: React.MouseEvent, tag: Tag) =>
     rmenu.open(e, [
@@ -1272,8 +1418,9 @@ export function RepoView({
       { label: t("VS Code로 열기"), icon: <Terminal size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: openVscode },
       { label: copyShellLabel, icon: <Copy size={13} />, disabled: isExample, tip: isExample ? t("예제 저장소에서는 쓸 수 없습니다") : undefined, onSelect: copyShell },
       { kind: "sep" },
-      { label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, read: true, disabled: offline, onSelect: () => openReflog(null) },
+      { label: t("Reflog 보기 (잃어버린 커밋 찾기)"), icon: <History size={13} />, disabled: offline, onSelect: () => openReflog(null) },
       { label: t("원격 추가…"), icon: <Plus size={13} />, disabled: offline, onSelect: () => remoteForm("add") },
+      applyPatchItem(),
       { label: t("숨긴 브랜치 모두 보이기"), icon: <Eye size={13} />, read: true, disabled: !filter.hidden.length && !filter.solo.length, onSelect: clearFilter },
       { kind: "sep" },
       { kind: "header", label: "Gitflow" },
@@ -1432,6 +1579,7 @@ export function RepoView({
       { id: "picker", group: g.repo, label: t("다른 저장소 열기"), disabled: offline, run: onOpenPicker },
       { id: "remote", group: g.repo, label: t("원격 추가…"), disabled: offline, run: () => remoteForm("add") },
       { id: "reflog", group: g.repo, label: t("Reflog 보기 (잃어버린 커밋 찾기)"), disabled: offline, run: () => openReflog(null) },
+      { id: "applyPatch", group: g.repo, label: t("패치 적용…"), disabled: applyPatchOff, run: () => openPatchDialog() },
       { id: "branch", group: g.branch, label: t("새 브랜치…"), disabled: offline, run: () => newBranch(null) },
       ...(refs?.local ?? []).filter((b) => !b.isHead).map((b) => ({ id: `co:${b.name}`, group: g.branch, label: t("{name:으로} 전환", { name: b.name }), disabled: bare || offline, run: () => askCheckout(b.name, false) })),
       { id: "tag", group: g.branch, label: t("HEAD에 태그 붙이기…"), disabled: offline || !api.info.headSha, run: () => api.info.headSha && newTag(api.info.headSha) },
@@ -1526,6 +1674,12 @@ export function RepoView({
       if (a && b) setSide({ kind: "compare", from: b, to: a, fromLabel: b.slice(0, 7), toLabel: a.slice(0, 7) });
     }
     if (isDemo("palette")) openPalette();
+    if (isDemo("merge-options")) {
+      const other = refs.local.find((b) => !b.isHead);
+      if (other) askMerge(other.name);
+    }
+    if (isDemo("patch-apply"))
+      openPatchDialog("From 3f2a1b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a Mon Sep 17 00:00:00 2001\nFrom: Dana Lee <dana@example.invalid>\nSubject: [PATCH] Clamp the lane count\n\n---\n src/graph/lanes.ts | 2 +-\n\ndiff --git a/src/graph/lanes.ts b/src/graph/lanes.ts\n--- a/src/graph/lanes.ts\n+++ b/src/graph/lanes.ts\n@@ -1 +1 @@\n-const MAX = 64;\n+const MAX = 128;\n");
     if (isDemo("rebase")) {
       const onto = api.get(3)?.sha;
       if (onto) openRebase(onto, onto.slice(0, 7));
@@ -1573,9 +1727,13 @@ export function RepoView({
         : {
             search: (q, clientId) => call(sessionId, { type: "searchCode", ...q, limit: 100 }, "searchCodeHits", clientId),
             cancel: (clientId) => void bridge.cancel(sessionId, clientId),
-            onJump: (sha) => void jumpToSha(sha),
+            // A hit on a branch the graph hides has no row: its detail only, like a reflog entry.
+            onJump: (sha) => {
+              setSide(null);
+              void showCommit(sha);
+            },
           },
-    [sessionId, ro, jumpToSha],
+    [sessionId, ro, showCommit],
   );
 
   const wipLabel = status ? t("파일 {n}개 바뀜", { n: changeCount }) + (status.operation ? ` · ${t("{op} 중", { op: operationName(status.operation) })}` : "") : "";
@@ -1635,6 +1793,7 @@ export function RepoView({
         onNewBranch={newBranch}
         onSearch={useStable(() => searchRef.current?.focus())}
         onRepoMenu={repoMenu}
+        onHeadMenu={headMenu}
         onBranchMenu={branchMenu}
         onTagMenu={tagMenu}
         onStashMenu={stashMenu}
@@ -1725,11 +1884,15 @@ export function RepoView({
                 onMark={(m) => bisectMark(m)}
                 onShow={(sha) => void jumpToSha(sha)}
                 onEnd={bisectEnd}
+                blocked={bisectBlock}
+                onRetry={() => bisectRun({ type: "bisectNext" }, t("Bisect 표시를 남기지 못했습니다"))}
+                onStash={openStashDialog}
               />
             )}
-            {status?.operation && status.operation !== "bisect" && (
+            {((status?.operation && status.operation !== "bisect") || status?.squash) && !ro && (
               <OpBanner
-                operation={status.operation}
+                operation={status.operation ?? "squash"}
+                stuck={status.operation === "am" && !conflicts && status.staged.length === 0}
                 conflicts={conflicts}
                 busy={offline || !!api.busy}
                 onAction={opAction}
@@ -1753,6 +1916,7 @@ export function RepoView({
               dnd={ro ? undefined : graphDnd}
               scrollTo={scrollTo}
               marks={ro ? undefined : bisectMarks}
+              candidates={ro ? undefined : bisectCandidates}
               headSha={api.info.headSha}
               headRow={api.headRow}
               theme={theme}

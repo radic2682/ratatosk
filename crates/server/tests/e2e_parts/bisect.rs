@@ -62,6 +62,11 @@ fn bisect_finds_the_first_bad_commit_and_reset_returns() {
     assert_eq!(s.current.as_deref(), Some(env.git(&r, &["rev-parse", "HEAD"]).as_str()));
     // eight candidates (c3..c10): git's own "N left (roughly M steps)"
     assert_eq!((s.remaining, s.steps), (Some(3), Some(2)));
+    let mut left = s.candidates.unwrap();
+    left.sort();
+    let mut want = shas[2..].to_vec();
+    want.sort();
+    assert_eq!(left, want);
 
     let end = bisect_to_end(&mut cl, &r);
     assert_eq!(end.first_bad.as_deref(), Some(shas[6].as_str()));
@@ -112,6 +117,49 @@ fn bisect_one_side_first_and_wrong_order_is_refused() {
         .unwrap_err();
     assert!(err.message.contains("older than the bad commit"), "{err}");
     assert!(cl.status().bisect.is_none());
+}
+
+#[test]
+fn bisect_blocked_checkout_is_named_and_can_be_retried() {
+    let env = Env::new();
+    let (r, shas) = bisect_repo(&env);
+    // c3 and c4 have a file the later commits do not
+    env.git(&r, &["checkout", "-q", "--detach", &shas[1]]);
+    env.write(&r.join("in the way.txt"), "tracked\n");
+    env.git(&r, &["add", "."]);
+    env.git(&r, &["commit", "-q", "-m", "with file"]);
+    env.write(&r.join("app.txt"), "fine\nnext\n");
+    env.git(&r, &["commit", "-q", "-am", "after"]);
+    env.git(&r, &["rm", "-q", "in the way.txt"]);
+    env.git(&r, &["commit", "-q", "-m", "gone"]);
+    env.git(&r, &["checkout", "-q", "-B", "work"]);
+    let mut cl = env.serve(&[]);
+    cl.open(&r);
+    env.write(&r.join("in the way.txt"), "mine\n");
+    cl.done(Request::BisectStart {
+        bad: Some("work".into()),
+        good: vec![],
+    });
+    let before = env.git(&r, &["rev-parse", "HEAD"]);
+    let err = cl
+        .call(Request::BisectMark {
+            mark: BisectMarkKind::Good,
+            sha: Some(shas[1].clone()),
+        })
+        .unwrap_err();
+    assert!(
+        err.message.contains("would be overwritten by checkout") && err.message.contains("\tin the way.txt"),
+        "{err}"
+    );
+    // the mark is recorded, HEAD did not move
+    assert_eq!(bisect_of(&mut cl).good, vec![shas[1].clone()]);
+    assert_eq!(env.git(&r, &["rev-parse", "HEAD"]), before);
+    assert!(cl.call(Request::BisectNext).is_err());
+    std::fs::remove_file(r.join("in the way.txt")).unwrap();
+    cl.done(Request::BisectNext);
+    // one of the two commits that track the file
+    let at = env.git(&r, &["rev-parse", "HEAD"]);
+    assert!(at != before && env.git(&r, &["ls-tree", "--name-only", &at]).contains("in the way"));
 }
 
 #[test]

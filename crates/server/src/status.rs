@@ -217,6 +217,11 @@ pub fn operation(git_dir: &Path) -> Option<String> {
     Some(op.to_string())
 }
 
+/// A `merge --squash` not committed yet: git keeps its message until the commit (or a reset).
+pub fn squash_pending(git_dir: &Path) -> bool {
+    operation(git_dir).is_none() && git_dir.join("SQUASH_MSG").exists()
+}
+
 /// Entries per status list sent at most.
 pub const MAX_ENTRIES: usize = 100_000;
 
@@ -308,6 +313,7 @@ pub fn status(root: &Path, git_dir: &Path) -> Result<Status, RpcError> {
         staged: p.staged,
         unstaged: p.unstaged,
         operation: operation(git_dir),
+        squash: squash_pending(git_dir),
         bisect: crate::bisect::state(root, git_dir).map(Box::new),
     })
 }

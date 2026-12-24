@@ -673,6 +673,7 @@ fn undo_history_moves_need_a_clean_tree() {
     let work = head(&env, &r);
     c.done(Request::Merge {
         branch: "feature".into(),
+        mode: Default::default(),
     });
     assert_ne!(head(&env, &r), work);
     assert_eq!(undo_info(&mut c).0.unwrap().kind, UndoKind::Merge);
@@ -726,6 +727,7 @@ fn undo_merge_finished_after_conflicts() {
     let err = c
         .call(Request::Merge {
             branch: "other".into(),
+            mode: Default::default(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict);

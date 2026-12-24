@@ -13,6 +13,7 @@ pub mod hosts;
 pub mod legacy;
 pub mod local;
 pub mod locale;
+pub mod patch_file;
 pub mod platform;
 pub mod session;
 pub mod terminal;
@@ -665,6 +666,10 @@ pub fn configure<R: Runtime>(
             forge::forge_list_repos,
             forge::forge_open_view,
             forge::forge_cancel_view,
+            forge::review::forge_pr_comments,
+            forge::review::forge_pr_files,
+            forge::review::forge_add_pr_comment,
+            forge::review::forge_submit_review,
             ai::ai_settings,
             ai::ai_save,
             ai::ai_set_key,
@@ -673,7 +678,9 @@ pub fn configure<R: Runtime>(
             ai::ai_generate,
             ai::ai_cancel,
             workspace::workspace_save_file,
-            workspace::workspace_open_file
+            workspace::workspace_open_file,
+            patch_file::patch_save_file,
+            patch_file::patch_open_file
         ])
 }
 

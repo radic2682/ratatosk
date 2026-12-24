@@ -15,6 +15,7 @@ import {
   Search,
   Tag as TagIcon,
   Trash2,
+  Unlink,
 } from "lucide-react";
 import type { Branch, Refs, Remote, Stash, Tag } from "../protocol";
 import { Logo } from "../ui/Logo";
@@ -83,6 +84,8 @@ export interface SidebarProps {
   onNewBranch: () => void;
   onSearch: () => void;
   onRepoMenu: (el: HTMLElement) => void;
+  /** Context menu of the detached-HEAD row. */
+  onHeadMenu: (e: React.MouseEvent, sha: string) => void;
   onBranchMenu: (e: React.MouseEvent, b: Branch, remote: boolean) => void;
   onTagMenu: (e: React.MouseEvent, tag: Tag) => void;
   onStashMenu: (e: React.MouseEvent, s: Stash) => void;
@@ -137,6 +140,26 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
     </div>
   );
 
+  const detached = refs?.head && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(refs.head) ? refs.head : null;
+  const headRow = (sha: string) => (
+    <div
+      className="row-s on"
+      tabIndex={0}
+      role="treeitem"
+      aria-selected
+      onClick={() => p.onSelectSha(sha)}
+      onContextMenu={(e) => p.onHeadMenu(e, sha)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || keyMenu(e, (ev) => p.onHeadMenu(ev, sha))) return;
+        if (e.key === "Enter") p.onSelectSha(sha);
+      }}
+    >
+      <Unlink size={12} />
+      <span className="row-t">{t("분리된 HEAD")}</span>
+      <span className="side-n mono">{sha.slice(0, 7)}</span>
+    </div>
+  );
+
   const tags = refs?.tags ?? [];
   const shownTags = tagsAll ? tags : tags.slice(0, 8);
 
@@ -181,7 +204,9 @@ export const Sidebar = memo(function Sidebar(p: SidebarProps) {
         ) : (
           <>
             <Section icon={<Laptop size={14} />} title={readOnly ? t("브랜치") : t("로컬")} count={refs.local.length}>
-              {refs.local.length ? refs.local.map((b) => branchRow(b, false)) : <div className="row-s dim">{refs.head && /^[0-9a-f]{40}$/.test(refs.head) ? t("분리된 HEAD") : t("아직 없음")}</div>}
+              {detached && headRow(detached)}
+              {refs.local.map((b) => branchRow(b, false))}
+              {!detached && !refs.local.length && <div className="row-s dim">{t("아직 없음")}</div>}
             </Section>
 
             {!readOnly && (

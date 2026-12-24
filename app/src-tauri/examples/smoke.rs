@@ -9,10 +9,12 @@
 //!   --answer A        auto-answer every askpass prompt with A ("-" = cancel,
 //!                     "never" = leave it open);
 //!                     without it, prompts are read from stdin
-//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal | perf | history
+//!   --scenario S      basic (default) | watch | stream | cancel | killmid | many | terminal | perf | history | patches
 //!                     (terminal: open a shell in --repo or ~, echo, resize, exit;
 //!                     perf: times OpenRepo, Log pages, Refs, Status, Search, then a reconnect;
-//!                     history: Reflog, SearchCode and a bisect round trip in --repo, which moves HEAD)
+//!                     history: Reflog, SearchCode and a bisect round trip in --repo, which moves HEAD;
+//!                     patches: merge --squash, then format-patch -> am. Needs a scratch clone on a
+//!                     branch with nothing staged and at least 4 commits)
 //!   --mode M          agent | agentless | auto (default auto)
 //!   --ssh PATH        ssh executable override
 //!   --cancel-connect-after S  cancel the connect attempt after S seconds
@@ -436,6 +438,7 @@ fn main() {
                         ignore_case: false,
                         path: None,
                         limit: 3,
+                        all_refs: true,
                     })
                     .await,
                 );
@@ -459,6 +462,64 @@ fn main() {
                 show("Status (bisect)", s.rpc(Request::Status).await);
                 show("BisectReset", s.rpc(Request::BisectReset).await);
                 show("Status (after reset)", s.rpc(Request::Status).await);
+            }
+            "patches" => {
+                // Creates and deletes the branches smoke-patches and smoke-squash in --repo.
+                use ratatosk_protocol::{MergeMode, PatchMode, Response};
+                let repo = repo.clone().expect("--repo needed");
+                show("OpenRepo", s.rpc(Request::OpenRepo { path: repo }).await);
+                let branch = match s.rpc(Request::Status).await {
+                    Ok(Response::Status { status }) => status.branch.expect("on a branch"),
+                    other => panic!("{other:?}"),
+                };
+                let data = match s
+                    .rpc(Request::FormatPatch {
+                        shas: vec!["HEAD".into()],
+                        base: None,
+                    })
+                    .await
+                {
+                    Ok(Response::Patch { name, data, .. }) => {
+                        println!("patch {name}: {} base64 bytes", data.len());
+                        data
+                    }
+                    other => panic!("{other:?}"),
+                };
+                let at = |name: &str, start: &str| Request::CreateBranch {
+                    name: name.into(),
+                    start: Some(start.into()),
+                    checkout: true,
+                };
+                let back = || Request::Checkout {
+                    branch: branch.clone(),
+                };
+                show("Branch HEAD~1", s.rpc(at("smoke-patches", "HEAD~1")).await);
+                let am = Request::ApplyPatch {
+                    data,
+                    mode: PatchMode::Am,
+                };
+                show("ApplyPatch am", s.rpc(am).await);
+                show("Status (after am)", s.rpc(Request::Status).await);
+                show("Checkout", s.rpc(back()).await);
+                show("Branch HEAD~3", s.rpc(at("smoke-squash", "HEAD~3")).await);
+                let squash = Request::Merge {
+                    branch: branch.clone(),
+                    mode: MergeMode::Squash,
+                };
+                show("Merge --squash", s.rpc(squash).await);
+                show("Status (squash)", s.rpc(Request::Status).await);
+                let abort = Request::Operation {
+                    action: ratatosk_protocol::OperationAction::Abort,
+                };
+                show("Abort squash", s.rpc(abort).await);
+                show("Checkout", s.rpc(back()).await);
+                for name in ["smoke-patches", "smoke-squash"] {
+                    let delete = Request::DeleteBranch {
+                        name: name.into(),
+                        force: true,
+                    };
+                    show("DeleteBranch", s.rpc(delete).await);
+                }
             }
             other => panic!("unknown scenario {other}"),
         }

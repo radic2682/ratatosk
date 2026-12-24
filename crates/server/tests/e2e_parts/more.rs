@@ -146,6 +146,7 @@ fn diff_ids_whitespace_range_and_conflicts() {
     let err = c
         .call(Request::Merge {
             branch: "other".into(),
+            mode: Default::default(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict);
@@ -690,6 +691,7 @@ fn cherry_pick_revert_reset_rebase() {
     let err = c
         .call(Request::Merge {
             branch: "del".into(),
+            mode: Default::default(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict, "{err:?}");

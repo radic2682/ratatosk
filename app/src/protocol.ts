@@ -20,6 +20,8 @@ export type HelloMsg = {
   protocol: number;
   pid: number;
   arch: string;
+  /** What the server knows beyond protocol 1 ("mergeModes", "patches"); older servers leave it out. */
+  features?: string[];
 };
 
 export type ServerMsg =
@@ -61,6 +63,12 @@ export type DiffTarget =
 
 export type PullMode = "default" | "fastForwardOnly" | "merge" | "rebase";
 export type ResetMode = "soft" | "mixed" | "hard";
+/** `default`: a plain merge. `squash`: changes staged, no commit. */
+export type MergeMode = "default" | "noFf" | "ffOnly" | "squash";
+/** `am`: commits (mail-formatted patches). `apply`: work-tree changes only. */
+export type PatchMode = "am" | "apply";
+/** Largest patch `applyPatch` accepts. */
+export const MAX_PATCH = 20 * 1024 * 1024;
 export type OperationAction = "abort" | "continue" | "skip";
 export type ConflictSide = "ours" | "theirs";
 
@@ -76,7 +84,7 @@ export type Request =
   | { type: "findCommit"; sha: string }
   | { type: "search"; query: string; limit: number }
   /** Commits whose diff adds or removes `query` (`git log -S`; `regex`: `-G`). Cancellable; a server without it answers badRequest "cannot decode request". */
-  | { type: "searchCode"; query: string; regex: boolean; ignoreCase: boolean; path: string | null; limit: number }
+  | { type: "searchCode"; query: string; regex: boolean; ignoreCase: boolean; path: string | null; limit: number; allRefs?: boolean }
   | { type: "commitDetail"; sha: string }
   | { type: "status" }
   /** Hunk staging is refused while `ignoreWhitespace` is on. */
@@ -115,6 +123,8 @@ export type Request =
   /** `sha` default: HEAD, the commit being tested. */
   | { type: "bisectMark"; mark: BisectMarkKind; sha?: string | null }
   | { type: "bisectReset" }
+  /** `git bisect next`: check out the commit to test again after a blocked checkout. */
+  | { type: "bisectNext" }
   | { type: "resolveConflict"; path: string; side: ConflictSide }
   | { type: "rebase"; onto: string }
   /** Commits of `onto..HEAD` an interactive rebase would replay, oldest first. */
@@ -155,7 +165,12 @@ export type Request =
   | { type: "createBranch"; name: string; start: string | null; checkout: boolean }
   | { type: "deleteBranch"; name: string; force: boolean }
   | { type: "renameBranch"; from: string; to: string }
-  | { type: "merge"; branch: string }
+  /** `mode` other than default needs the `mergeModes` feature: an older server would ignore it. */
+  | { type: "merge"; branch: string; mode?: MergeMode }
+  /** Commits as an mbox (answered with `patch`). With `base`, `shas` is one tip and `base..tip` is exported. */
+  | { type: "formatPatch"; shas: string[]; base?: string | null }
+  /** `data`: the patch bytes, base64, at most `MAX_PATCH`. */
+  | { type: "applyPatch"; data: string; mode?: PatchMode }
   /** `remote: null` with prune fetches all remotes. */
   /** `refspecs`: explicit refspecs (forge PR checkout); default = the remote's configured ones.
    *  `background`: nobody asked for it (auto fetch), so git fails instead of asking for a password. */
@@ -190,9 +205,11 @@ export type Response =
   | { type: "found"; row: number | null }
   | { type: "searchHits"; rows: number[] }
   /** `truncated`: there may be more (the limit, or with `timedOut` the server's time budget). */
-  | { type: "searchCodeHits"; hits: CodeHit[]; truncated: boolean; timedOut: boolean }
+  | { type: "searchCodeHits"; hits: CodeHit[]; truncated: boolean; timedOut: boolean; allRefs?: boolean }
   | { type: "commitDetail"; detail: CommitDetail }
   | { type: "status"; status: Status }
+  /** `data`: the mbox, base64; `name`: a file name for it. */
+  | { type: "patch"; name: string; data: string; commits: number }
   | { type: "diff"; diff: FileDiff }
   | { type: "compare"; files: FileChange[]; truncated: boolean }
   | { type: "history"; entries: HistoryEntry[] }
@@ -325,7 +342,8 @@ export type UndoKind =
   | "createTag"
   | "deleteTag"
   | "flowStart"
-  | "flowFinish";
+  | "flowFinish"
+  | "applyPatch";
 
 export interface UndoEntry {
   id: number;
@@ -543,6 +561,8 @@ export interface BisectState {
   suspects: string[];
   /** Branch (or commit) `bisectReset` returns to. */
   original: string | null;
+  /** What the first bad commit can still be; absent above 2000 commits (or from an older server). */
+  candidates?: string[] | null;
 }
 
 export interface Status {
@@ -554,6 +574,8 @@ export interface Status {
   /** Includes untracked and conflicted files. */
   unstaged: FileChange[];
   operation: string | null;
+  /** A `merge --squash` waits to be committed; `operation` abort takes it back. */
+  squash?: boolean;
   bisect?: BisectState | null;
 }
 

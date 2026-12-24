@@ -18,6 +18,8 @@ import type {
   Hunk,
   OperationAction,
   PullMode,
+  MergeMode,
+  PatchMode,
   ResetMode,
   RefLabel,
   Refs,
@@ -97,6 +99,8 @@ export class MockRepo {
   files: WFile[] = [];
   operation: string | null = null;
   mergeHead: string | null = null;
+  /** `.git/SQUASH_MSG`: a squash merge waiting for its commit. */
+  squashMsg: string | null = null;
   /** What the in-progress operation applies (cherry-pick / revert). */
   opSubject: { summary: string; parent: string } | null = null;
   remoteUrls = new Map<string, string | null>();
@@ -511,7 +515,24 @@ export class MockRepo {
     if (mark === "good") b.good.push(at);
     else if (mark === "skip") b.skipped.push(at);
     else b.bad = at;
+    return this.bisectCheckout();
+  }
+
+  /** Tries left that fail with `&bisectblock`: the mark's checkout, then one retry. */
+  private blocks = 2;
+
+  private bisectCheckout(): Event[] {
+    if (typeof location !== "undefined" && location.hash.includes("&bisectblock") && this.blocks > 0) {
+      this.blocks--;
+      this.dirty();
+      fail("gitFailed", "git bisect failed\nerror: The following untracked working tree files would be overwritten by checkout:\n\tsrc/graph/layout.cache\n\tnotes.txt\nPlease move or remove them before you switch branches.\nAborting");
+    }
     return this.bisectNext();
+  }
+
+  bisectRetry(): Event[] {
+    if (!this.bisect) fail("badRequest", "no bisect in progress");
+    return this.bisectCheckout();
   }
 
   bisectReset(): Event[] {
@@ -542,6 +563,7 @@ export class MockRepo {
       firstBad: b.firstBad,
       suspects: [...b.suspects],
       original: b.original,
+      candidates: all && all <= 2000 ? this.candidates().map((c) => c.sha) : null,
     };
   }
 
@@ -555,17 +577,20 @@ export class MockRepo {
     const candidates = this.candidates();
     const culprit = candidates[Math.floor(candidates.length / 3)];
     const has = () => this.reach(this.headSha!).has(culprit.sha);
+    this.blocks = 0; // the seed's own marks go through
     if (done) for (let i = 0; i < 20 && !this.bisect!.firstBad; i++) this.bisectMark(has() ? "bad" : "good", null);
     else {
       this.bisectMark("bad", null);
       this.bisectMark("skip", null);
     }
+    this.blocks = 2;
   }
 
   /** Files git keeps in .git during an operation; null when missing. */
   gitFile(path: string): string | null {
     const f = path.slice(".git/".length);
     if (f === "MERGE_MSG") return this.mergeMessage();
+    if (f === "SQUASH_MSG") return this.squashMsg;
     const heads: Record<string, string> = { merge: "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", rebase: "REBASE_HEAD" };
     if (this.operation && f === heads[this.operation]) return this.mergeHead && `${this.mergeHead}\n`;
     if (this.operation !== "rebase") return null;
@@ -727,10 +752,13 @@ export class MockRepo {
   }
 
   /** Made up: every fifth commit "touches" any text, none for text with "없는". */
-  searchCode(query: string, limit: number): CodeHit[] {
+  searchCode(query: string, limit: number, allRefs = false): CodeHit[] {
     if (query.includes("없는")) return [];
-    return this.graph()
-      .filter((r, i) => i % 5 === 1 && r.parents.length < 2)
+    const shown = this.graph();
+    // `allRefs`: a couple of commits only hidden branches hold come first.
+    const inGraph = new Set(shown.map((r) => r.sha));
+    const hidden = allRefs ? this.commits.filter((c) => !inGraph.has(c.sha) && c.parents.length < 2).slice(0, 2) : [];
+    return [...hidden, ...shown.filter((r, i) => i % 5 === 1 && r.parents.length < 2)]
       .slice(0, limit)
       .map((r) => ({ sha: r.sha, summary: r.summary, author: r.author, time: r.time }));
   }
@@ -800,6 +828,7 @@ export class MockRepo {
       staged: this.files.filter((f) => f.parts.some((p) => p.staged)).map((f) => change(f, true)),
       unstaged: this.files.filter((f) => f.parts.some((p) => !p.staged)).map((f) => change(f, false)),
       operation: this.operation,
+      ...(this.squashMsg && !this.operation ? { squash: true } : {}),
       ...(this.bisect ? { bisect: this.bisectState() } : {}),
     };
   }
@@ -924,6 +953,49 @@ export class MockRepo {
     return c.sha;
   }
 
+  /** `git format-patch --stdout`: an mbox of made-up diffs for the named commits (or `base..tip`). */
+  formatPatch(shas: string[], base: string | null): { name: string; text: string; commits: number } {
+    const at = (rev: string) => (rev === "HEAD" ? this.headSha! : (this.branches.get(rev) ?? this.remote.get(rev) ?? rev));
+    let list = shas.map((s) => this.bySha.get(at(s)) ?? fail("notFound", `bad revision '${s}'`));
+    if (base) {
+      const have = this.reach(at(base));
+      list = [...this.reach(at(shas[0]))].filter((x) => !have.has(x)).map((x) => this.bySha.get(x)!).filter((c) => c.parents.length < 2).sort((a, b) => a.time - b.time);
+      if (!list.length) fail("badRequest", "there are no commits to export");
+    } else if (list.some((c) => c.parents.length > 1)) fail("badRequest", "it is a merge or empty commit: it has no patch");
+    const text = list
+      .map(
+        (c, i) =>
+          `From ${c.sha} Mon Sep 17 00:00:00 2001\nFrom: ${c.author} <${c.email}>\nSubject: [PATCH${list.length > 1 ? ` ${i + 1}/${list.length}` : ""}] ${c.summary}\n\n---\n src/graph/lanes.ts | 2 +-\n\ndiff --git a/src/graph/lanes.ts b/src/graph/lanes.ts\n--- a/src/graph/lanes.ts\n+++ b/src/graph/lanes.ts\n@@ -1 +1 @@\n-const MAX = 64;\n+const MAX = 128;\n-- \n2.45.0\n\n`,
+      )
+      .join("");
+    const slug = list[0].summary.replace(/[^\w가-힣.]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 52);
+    return { name: list.length > 1 ? `${list.length}-patches-${at(shas[0]).slice(0, 7)}.patch` : `0001-${slug || list[0].sha.slice(0, 7)}.patch`, text, commits: list.length };
+  }
+
+  /** `git am` / `git apply`. A patch that mentions "conflict" stops `am`; "stale" does not apply. */
+  applyPatch(text: string, mode: PatchMode): Event[] {
+    if (/stale/i.test(text)) fail("gitFailed", "error: patch failed: src/graph/lanes.ts:1\nerror: src/graph/lanes.ts: patch does not apply");
+    const paths = [...new Set([...text.matchAll(/^diff --git a\/.* b\/(.*)$/gm)].map((m) => m[1]))];
+    if (mode === "apply") {
+      if (!paths.length) fail("gitFailed", "error: No valid patches in input");
+      for (const path of paths) this.files = [...this.files.filter((f) => f.path !== path), this.modified(path, 1)];
+      return [{ type: "workTreeChanged", paths }];
+    }
+    if (this.operation) fail("badRequest", `a ${this.operation} is in progress; finish or abort it first`);
+    if (this.files.some((f) => f.parts.some((p) => p.staged))) fail("badRequest", "there are staged changes; commit or stash them first");
+    const subjects = [...text.matchAll(/^Subject: (?:\[PATCH[^\]]*\] )?(.*)$/gm)].map((m) => m[1]);
+    if (/conflict/i.test(text)) {
+      this.operation = "am";
+      this.opSubject = { summary: subjects[0] ?? "patch", parent: this.headSha! };
+      const bad = this.modified(paths[0] ?? "src/boot.c", 2);
+      bad.kind = "conflicted";
+      this.files = [...this.files.filter((f) => f.path !== bad.path), bad];
+      fail("conflict", `git am stopped\nApplying: ${subjects[0]}\nCONFLICT (content): Merge conflict in ${bad.path}\nPatch failed at 0001 ${subjects[0]}`);
+    }
+    for (const subject of subjects.length ? subjects : ["patch"]) this.moveHead(this.newCommit(this.headSha ? [this.headSha] : [], subject, ""));
+    return [{ type: "refsChanged", total: this.commits.length }];
+  }
+
   /** Someone else committed on the server: `n` new commits on top of HEAD (browser tests). */
   externalCommits(n: number): Event[] {
     let head = this.headSha;
@@ -975,6 +1047,7 @@ export class MockRepo {
       if (f.parts.length && (f.kind === "untracked" || f.kind === "added")) f.kind = "modified";
     }
     this.files = this.files.filter((f) => f.parts.length);
+    this.squashMsg = null;
     return [{ type: "indexChanged" }, { type: "refsChanged", total: this.commits.length }];
   }
 
@@ -1040,10 +1113,24 @@ export class MockRepo {
     return [{ type: "refsChanged", total: this.commits.length }];
   }
 
-  merge(branch: string): Event[] {
+  merge(branch: string, mode: MergeMode = "default"): Event[] {
     const sha = this.branches.get(branch) ?? this.remote.get(branch);
     if (!sha || !this.headSha) fail("notFound", `merge: ${branch} - not something we can merge`);
     if (this.reach(this.headSha).has(sha)) return [];
+    if (mode === "ffOnly") {
+      if (!this.reach(sha).has(this.headSha)) fail("gitFailed", "fatal: Not possible to fast-forward, aborting.");
+      this.moveHead(sha);
+      return [{ type: "refsChanged", total: this.commits.length }];
+    }
+    if (mode === "squash") {
+      const mine = this.reach(this.headSha);
+      const taken = [...this.reach(sha)].filter((x) => !mine.has(x)).map((x) => this.bySha.get(x)!).sort((a, b) => b.time - a.time);
+      this.squashMsg = `Squashed commit of the following:\n\n${taken.map((c) => `commit ${c.sha}\nAuthor: ${c.author} <${c.email}>\n\n    ${c.summary}\n`).join("\n")}`;
+      const staged = this.modified("src/graph/squashed.ts", 2);
+      staged.parts.forEach((p) => (p.staged = true));
+      this.files = [...this.files.filter((f) => f.path !== staged.path), staged];
+      return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [staged.path] }];
+    }
     this.moveHead(this.newCommit([this.headSha, sha], `Merge branch '${branch}'`, ""));
     return [{ type: "refsChanged", total: this.commits.length }];
   }
@@ -1635,6 +1722,11 @@ export class MockRepo {
 
   operationAction(action: OperationAction): Event[] {
     if (this.bisect && action === "abort") return this.bisectReset();
+    if (!this.operation && this.squashMsg && action === "abort") {
+      this.squashMsg = null;
+      this.files = this.files.filter((x) => !x.parts.every((p) => p.staged));
+      return [{ type: "indexChanged" }, { type: "workTreeChanged", paths: [] }];
+    }
     if (!this.operation) fail("badRequest", "There is no merge, rebase, cherry-pick or revert in progress.");
     if (action === "abort" || action === "skip") {
       this.files = this.files.filter((x) => x.kind !== "conflicted" && !x.parts.every((p) => p.staged));

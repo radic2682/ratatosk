@@ -131,7 +131,7 @@ export function useForge(h: ForgeHost) {
   useEffect(() => {
     if (demoDone.current || !prs.data?.items.length) return;
     demoDone.current = true;
-    if (isDemo("forge-detail")) setDetail(prs.data.items[0].number);
+    if (isDemo("forge-detail", "prreview")) setDetail(prs.data.items[0].number);
   }, [prs.data]);
   useEffect(() => {
     if (isDemo("accounts")) openSettings("accounts");
@@ -356,6 +356,7 @@ export function useForge(h: ForgeHost) {
         number={detail}
         canCheckout={!h.offline}
         hideCheckout={h.readOnly}
+        readOnly={h.readOnly}
         checkoutTip={t("연결이 끊겨 쓸 수 없습니다")}
         onCheckout={(n) => void checkout(n)}
         onOpenUrl={askOpen}

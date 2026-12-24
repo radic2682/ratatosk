@@ -86,13 +86,22 @@ pub const OPS: &[&str] = &[
     "init",
     "bisectst",
     "bisectn",
+    "bisectc",
     "bisectanc",
     "bisect",
+    "sqabort",
+    "fpatch",
+    "fpatchr",
+    "fpcount",
+    "fpname",
+    "am",
+    "wapply",
 ];
 
 /// Opcodes that stream progress and can be cancelled.
 pub const STREAM_OPS: &[&str] = &[
-    "commit", "merge", "pick", "rebase", "oper", "fetch", "pull", "push", "pushref", "pushdel",
+    "commit", "merge", "mergenf", "mergeff", "mergesq", "pick", "rebase", "oper", "fetch", "pull",
+    "push", "pushref", "pushdel",
     "clone", // not a mutation: a stream op so that it can be cancelled
     "pickaxe",
 ];
@@ -115,7 +124,7 @@ const HELPERS: &[&str] = &[
     r#"S_cdir() { ( cd -- "$(g rev-parse --git-common-dir)" && pwd -P ); }"#,
     r#"S_cnt() { ( cd -- "$(g rev-parse --show-toplevel)" && g ls-files | wc -l ); }"#,
     r#"S_ick() { cksum <"$(g rev-parse --git-path index)"; }"#,
-    r#"S_opst() { S_gd=$(g rev-parse --absolute-git-dir) || return 1; for S_f in rebase-merge rebase-apply/rebasing rebase-apply/applying rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e "$S_gd/$S_f" ] && printf "%s\n" "$S_f"; done; return 0; }"#,
+    r#"S_opst() { S_gd=$(g rev-parse --absolute-git-dir) || return 1; for S_f in rebase-merge rebase-apply/rebasing rebase-apply/applying rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG SQUASH_MSG; do [ -e "$S_gd/$S_f" ] && printf "%s\n" "$S_f"; done; return 0; }"#,
     r#"S_refs() { g for-each-ref "--format=%(objectname)^{} %(objectname) %(refname) %(upstream)" refs/heads refs/remotes refs/tags | g cat-file "--batch-check=%(objectname) %(objecttype) %(rest)"; }"#,
     r#"S_rq0() { g for-each-ref "--format=%(objectname) %(refname) %(upstream)" refs/heads refs/remotes refs/tags; }"#,
     r#"S_refsp() { S_rq0 >"$S_T/rq" || return 1; if [ "$1" != f ] && [ -f "$S_T/rq0" ] && [ "$(cat "$S_T/rqr" 2>/dev/null)" = "$PWD" ] && cmp -s "$S_T/rq" "$S_T/rq0"; then return 75; fi; mv -f "$S_T/rq" "$S_T/rq0" && printf "%s" "$PWD" >"$S_T/rqr"; sed "s/^\([0-9a-fA-F]*\) /\1^{} \1 /" "$S_T/rq0" | g cat-file "--batch-check=%(objectname) %(objecttype) %(rest)"; }"#,
@@ -169,14 +178,27 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_brdel() { S_cd "$1"; if [ "$3" = 1 ]; then g branch -D "$2"; else g branch -d "$2"; fi; }"#,
     r#"S_o_brmv() { S_cd "$1"; g branch -m "$2" "$3"; }"#,
     r#"S_o_merge() { S_cd "$1"; S_bg merge --progress --no-edit "$2"; }"#,
+    r#"S_o_mergenf() { S_cd "$1"; S_bg merge --progress --no-edit --no-ff "$2"; }"#,
+    r#"S_o_mergeff() { S_cd "$1"; S_bg merge --progress --no-edit --ff-only "$2"; }"#,
+    r#"S_o_mergesq() { S_cd "$1"; S_bg merge --progress --no-edit --ff --squash "$2"; }"#,
+    // take a squash back (it is no operation to git)
+    r#"S_o_sqabort() { S_cd "$1"; g reset --merge -q; }"#,
+    // patches: out as format-patch, in from stdin (the payload)
+    r#"S_o_fpatch() { S_cd "$1"; shift; for S_s in "$@"; do g format-patch --stdout --binary --no-ext-diff --no-textconv --no-cover-letter --src-prefix=a/ --dst-prefix=b/ -1 "$S_s" -- >"$S_T/p" || return 1; S_id=$(g rev-parse -q --verify "$S_s^{commit}") || return 1; case $(head -n 1 "$S_T/p") in "From $S_id "*) grep -q "^diff --git " "$S_T/p";; *) false;; esac || { printf "%s is a merge or empty commit: it has no patch\n" "$S_s" >&2; return 3; }; cat "$S_T/p"; done; }"#,
+    r#"S_o_fpatchr() { S_cd "$1"; g format-patch --stdout --binary --no-ext-diff --no-textconv --no-cover-letter --src-prefix=a/ --dst-prefix=b/ "$2" --; }"#,
+    r#"S_o_fpcount() { S_cd "$1"; g rev-list --count --no-merges "$2" --; }"#,
+    r#"S_o_fpname() { S_cd "$1"; g log -1 "--format=%h%x00%f" "$2" --; }"#,
+    r#"S_o_am() { S_cd "$1"; g diff --cached --quiet || { printf "there are staged changes; commit or stash them first\n" >&2; return 3; }; g am --3way; }"#,
+    r#"S_o_wapply() { S_cd "$1"; g apply --whitespace=nowarn -; }"#,
     r#"S_o_pick() { S_cd "$1"; S_s=$2; S_v=$3; S_c=$(g rev-list --parents -n1 "$S_s" -- | wc -w); if [ "$S_v" = 1 ]; then set -- revert --no-edit; else set -- cherry-pick; fi; [ "${S_c##* }" -gt 2 ] && set -- "$@" -m 1; S_bg "$@" "$S_s"; }"#,
     r#"S_o_reset() { S_cd "$1"; case $3 in s) S_m=--soft;; m) S_m=--mixed;; h) S_m=--hard;; *) return 2;; esac; g reset -q $S_m "$2" --; S_r=$?; [ "$S_r" = 1 ] && [ "$3" = m ] && return 0; return "$S_r"; }"#,
     r#"S_o_rebase() { S_cd "$1"; S_bg -c core.editor=true rebase "$2"; }"#,
     r#"S_o_oper() { S_cd "$1"; case $2:$3 in merge:abort) S_bg merge --abort;; merge:continue) S_bg -c core.editor=true commit --no-edit --cleanup=strip;; rebase:abort|rebase:continue|rebase:skip|cherry-pick:abort|cherry-pick:continue|cherry-pick:skip|revert:abort|revert:continue|revert:skip|am:abort|am:continue|am:skip) S_bg -c core.editor=true "$2" "--$3";; bisect:abort) S_bg bisect reset;; *) return 2;; esac; }"#,
     r#"S_o_bisectst() { S_cd "$1"; S_gd=$(g rev-parse --absolute-git-dir) || return 1; S_pt cat "$S_gd/BISECT_START"; S_pt cat "$S_gd/BISECT_TERMS"; S_pt tail -c 1048576 "$S_gd/BISECT_LOG"; S_pt g for-each-ref "--format=%(objectname) %(refname)" refs/bisect; S_pt g rev-parse -q --verify HEAD; }"#,
     r#"S_o_bisectn() { S_cd "$1"; S_b=$2; shift 2; g rev-list --bisect-vars "$S_b" --not "$@" --; }"#,
+    r#"S_o_bisectc() { S_cd "$1"; S_b=$2; shift 2; g rev-list "$S_b" --not "$@" --; }"#,
     r#"S_o_bisectanc() { S_cd "$1"; g merge-base --is-ancestor "$2" "$3"; }"#,
-    r#"S_o_bisect() { S_cd "$1"; case $2 in start) shift 2; g bisect start "$@" --;; mark) case $3 in good|bad|skip|old|new) g bisect "$3" "$4";; *) return 2;; esac;; reset) g bisect reset;; *) return 2;; esac; }"#,
+    r#"S_o_bisect() { S_cd "$1"; case $2 in start) shift 2; g bisect start "$@" --;; mark) case $3 in good|bad|skip|old|new) g bisect "$3" "$4";; *) return 2;; esac;; reset) g bisect reset;; next) g bisect next;; *) return 2;; esac; }"#,
     r#"S_o_lsu() { S_cd "$1"; g ls-files -u -z -- "$2"; }"#,
     r#"S_o_take() { S_cd "$1"; case $2 in ours) S_s=--ours;; theirs) S_s=--theirs;; *) return 2;; esac; g checkout $S_s -- "$3" && g add -- "$3"; }"#,
     r#"S_o_tag() { S_cd "$1"; g tag "$2" "$3"; }"#,
@@ -189,7 +211,7 @@ const OP_FUNCS: &[&str] = &[
     r#"S_o_revp() { S_cd "$1"; g rev-parse --verify -q "$2"; }"#,
     r#"S_o_cfg() { S_cd "$1"; g config --get "$2"; }"#,
     r#"S_o_remotes() { S_cd "$1"; g remote; }"#,
-    r#"S_o_pickaxe() { S_cd "$1"; case $2 in s) S_pk="-S$4";; g) S_pk="-G$4";; *) return 2;; esac; S_ic=; [ "$3" = 1 ] && S_ic=--regexp-ignore-case; S_bg -c log.follow=false log --stdin -z --no-textconv --no-ext-diff --no-show-signature "--format=%H%x00%an%x00%at%x00%s" "-n$5" $S_ic "$S_pk" -- ${6:+"$6"}; }"#,
+    r#"S_o_pickaxe() { S_cd "$1"; export GIT_FLUSH=1; S_all=; [ "$7" = 1 ] && S_all="--branches --remotes --tags"; case $2 in s) S_pk="-S$4";; g) S_pk="-G$4";; *) return 2;; esac; S_ic=; [ "$3" = 1 ] && S_ic=--regexp-ignore-case; S_bg -c log.follow=false log --stdin -z --no-textconv --no-ext-diff --no-show-signature "--format=%H%x00%an%x00%at%x00%s" "-n$5" $S_all $S_ic "$S_pk" -- ${6:+"$6"}; }"#,
     r#"S_o_hist() { S_cd "$1"; g log --follow -z --name-only --no-color "--format=%x1e%H%x1f%an%x1f%at%x1f%s" "-n$2" -- "$3"; }"#,
     r#"S_o_reflog() { S_cd "$1"; g reflog exists "$2" || return 0; g rev-parse -q --verify "$2^{commit}" >/dev/null || return 0; g log -g -z --no-show-signature --date=unix "--format=%H%x1f%gd%x1f%gs" "-n$3" "$2" --; }"#,
     r#"S_o_lost() { S_cd "$1"; g rev-list --ignore-missing --stdin --not HEAD --branches --remotes --tags -- | head -c "$2"; }"#,
@@ -582,16 +604,6 @@ mod tests {
                 .unwrap();
             assert!(out.status.success(), "git {args:?}");
         };
-        let Some(mut child) = local_loop() else {
-            return;
-        };
-        let mut out = BufReader::new(child.stdout.take().unwrap());
-        let mut first = String::new();
-        out.read_line(&mut first).unwrap();
-        if !first.starts_with("RATATOSK_SH 1") {
-            eprintln!("loop said {first:?}");
-            return;
-        }
         git(&["init", "-q"]);
         for (text, subject) in [
             ("x\n", "start"),
@@ -601,6 +613,23 @@ mod tests {
             std::fs::write(dir.path().join("my file"), text).unwrap();
             git(&["add", "-A"]);
             git(&["commit", "-q", "-m", subject]);
+        }
+        // a branch the graph filter will hide
+        git(&["checkout", "-q", "-b", "side"]);
+        std::fs::write(dir.path().join("s"), "onside\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "side"]);
+        git(&["checkout", "-q", "-"]);
+        // after the setup: the test loop ends itself after 4 idle seconds
+        let Some(mut child) = local_loop() else {
+            return;
+        };
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        out.read_line(&mut first).unwrap();
+        if !first.starts_with("RATATOSK_SH 1") {
+            eprintln!("loop said {first:?}");
+            return;
         }
         let (mut w, mut r) = engine::spawn(
             Box::new(child.stdin.take().unwrap()),
@@ -621,12 +650,15 @@ mod tests {
         };
         call(Request::OpenRepo { path: root });
         let mut search = |query: &str, regex, ignore_case, path: Option<&str>, limit| {
+            // every other call asks for all refs: the same answer on a one-branch repo
+            let all = limit == 50 && regex;
             let res = call(Request::SearchCode {
                 query: query.into(),
                 regex,
                 ignore_case,
                 path: path.map(Into::into),
                 limit,
+                all_refs: all,
             });
             match res {
                 RpcResult::Ok {
@@ -635,11 +667,15 @@ mod tests {
                             hits,
                             truncated,
                             timed_out: false,
+                            all_refs,
                         },
-                } => Ok((
-                    hits.into_iter().map(|h| h.summary).collect::<Vec<_>>(),
-                    truncated,
-                )),
+                } => {
+                    assert_eq!(all_refs, all);
+                    Ok((
+                        hits.into_iter().map(|h| h.summary).collect::<Vec<_>>(),
+                        truncated,
+                    ))
+                }
                 RpcResult::Err { error } => Err(error.message),
                 other => panic!("{other:?}"),
             }
@@ -668,6 +704,40 @@ mod tests {
         assert!(search("(", true, false, None, 50)
             .unwrap_err()
             .contains("invalid regex"));
+        // all refs: a commit on a branch the graph filter hides
+        call(Request::SetGraphFilter {
+            hidden: vec!["side".into()],
+            solo: vec![],
+        });
+        for (all_refs, want) in [(false, 0), (true, 1)] {
+            let res = call(Request::SearchCode {
+                query: "onside".into(),
+                regex: false,
+                ignore_case: false,
+                path: None,
+                limit: 10,
+                all_refs,
+            });
+            match res {
+                RpcResult::Ok {
+                    value: Response::SearchCodeHits { hits, .. },
+                } => assert_eq!(hits.len(), want, "all_refs {all_refs}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        // bisect: candidates come back, and next is accepted
+        call(Request::BisectStart {
+            bad: Some("HEAD".into()),
+            good: vec!["HEAD~2".into()],
+        });
+        match call(Request::Status) {
+            RpcResult::Ok {
+                value: Response::Status { status },
+            } => assert_eq!(status.bisect.unwrap().candidates.unwrap().len(), 2),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(call(Request::BisectNext), RpcResult::Ok { .. }));
+        call(Request::BisectReset);
         drop(w);
         let _ = child.kill();
         let _ = child.wait();
@@ -783,6 +853,15 @@ mod tests {
             assert!(out.status.success(), "git {args:?}");
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
+        git(&["init", "-q"]);
+        let mut shas = Vec::new();
+        for i in 1..=8 {
+            std::fs::write(dir.path().join("f"), format!("v{i}\n")).unwrap();
+            git(&["add", "f"]);
+            git(&["commit", "-q", "-m", &format!("c{i}")]);
+            shas.push(git(&["rev-parse", "HEAD"]));
+        }
+        // after the setup: the test loop ends itself after 4 idle seconds
         let Some(mut child) = local_loop() else {
             return;
         };
@@ -792,14 +871,6 @@ mod tests {
         if !first.starts_with("RATATOSK_SH 1") {
             eprintln!("loop said {first:?}");
             return;
-        }
-        git(&["init", "-q"]);
-        let mut shas = Vec::new();
-        for i in 1..=8 {
-            std::fs::write(dir.path().join("f"), format!("v{i}\n")).unwrap();
-            git(&["add", "f"]);
-            git(&["commit", "-q", "-m", &format!("c{i}")]);
-            shas.push(git(&["rev-parse", "HEAD"]));
         }
         let (mut w, mut r) = engine::spawn(
             Box::new(child.stdin.take().unwrap()),
@@ -859,6 +930,188 @@ mod tests {
         ok(call(Request::BisectReset));
         assert!(status(call(Request::Status)).bisect.is_none());
         assert_eq!(git(&["rev-parse", "HEAD"]), shas[7]);
+        drop(w);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    /// Merge modes and patches through the engine and a live loop. Skipped where there is no
+    /// `sh` or git.
+    #[test]
+    fn merge_modes_and_patches_through_a_local_loop() {
+        use crate::agentless::engine;
+        use ratatosk_protocol::{
+            read_frame, write_frame, ClientMsg, ErrorCode, MergeMode, OperationAction, PatchMode,
+            Request, Response, RpcResult, ServerMsg, Status,
+        };
+        use std::io::{BufRead, BufReader};
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().replace('\\', "/");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        let Some(mut child) = local_loop() else {
+            return;
+        };
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut first = String::new();
+        out.read_line(&mut first).unwrap();
+        if !first.starts_with("RATATOSK_SH 1") {
+            eprintln!("loop said {first:?}");
+            return;
+        }
+        git(&["init", "-q"]);
+        for (k, v) in [
+            ("user.name", "T"),
+            ("user.email", "t@example.invalid"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ] {
+            git(&["config", k, v]);
+        }
+        write("f", "one\n");
+        git(&["add", "f"]);
+        git(&["commit", "-q", "-m", "c1"]);
+        git(&["branch", "-M", "main"]);
+        git(&["checkout", "-q", "-b", "topic"]);
+        write("t", "t\n");
+        git(&["add", "t"]);
+        git(&["commit", "-q", "-m", "topic work"]);
+        let topic = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "main"]);
+        let base = git(&["rev-parse", "HEAD"]);
+
+        let (mut w, mut r) = engine::spawn(
+            Box::new(child.stdin.take().unwrap()),
+            Box::new(out),
+            Default::default(),
+            "patch-test",
+        );
+        let mut id = 0;
+        let mut call = |req: Request| {
+            id += 1;
+            write_frame(&mut w, &ClientMsg::Request { id, req }).unwrap();
+            loop {
+                match read_frame::<_, ServerMsg>(&mut r).unwrap().unwrap() {
+                    ServerMsg::Response { id: got, result } if got == id => return result,
+                    _ => {}
+                }
+            }
+        };
+        fn ok(r: RpcResult) -> Response {
+            match r {
+                RpcResult::Ok { value } => value,
+                RpcResult::Err { error } => panic!("{error:?}"),
+            }
+        }
+        fn code(r: RpcResult) -> ErrorCode {
+            match r {
+                RpcResult::Ok { value } => panic!("{value:?}"),
+                RpcResult::Err { error } => error.code,
+            }
+        }
+        fn status(r: RpcResult) -> Status {
+            match ok(r) {
+                Response::Status { status } => status,
+                other => panic!("{other:?}"),
+            }
+        }
+        fn merge(mode: MergeMode) -> Request {
+            Request::Merge {
+                branch: "topic".into(),
+                mode,
+            }
+        }
+        ok(call(Request::OpenRepo { path: root.clone() }));
+
+        ok(call(merge(MergeMode::Squash)));
+        let s = status(call(Request::Status));
+        assert!(s.squash && s.operation.is_none() && s.staged.len() == 1);
+        ok(call(Request::Operation {
+            action: OperationAction::Abort,
+        }));
+        let s = status(call(Request::Status));
+        assert!(!s.squash && s.staged.is_empty());
+        ok(call(merge(MergeMode::NoFf)));
+        assert_eq!(
+            git(&["log", "-1", "--format=%P"]),
+            format!("{base} {topic}")
+        );
+
+        // a merge commit has no patch; one commit does
+        let head = git(&["rev-parse", "HEAD"]);
+        let merged = call(Request::FormatPatch {
+            shas: vec![head],
+            base: None,
+        });
+        assert_eq!(code(merged), ErrorCode::BadRequest);
+        let Response::Patch {
+            name,
+            data,
+            commits,
+        } = ok(call(Request::FormatPatch {
+            shas: vec![topic.clone()],
+            base: None,
+        }))
+        else {
+            panic!("no patch");
+        };
+        assert_eq!((name.as_str(), commits), ("0001-topic-work.patch", 1));
+        let Response::Patch { commits, .. } = ok(call(Request::FormatPatch {
+            shas: vec!["topic".into()],
+            base: Some(base.clone()),
+        })) else {
+            panic!("no patch");
+        };
+        assert_eq!(commits, 1);
+
+        git(&["reset", "-q", "--hard", &base]);
+        ok(call(merge(MergeMode::FfOnly)));
+        assert_eq!(git(&["rev-parse", "HEAD"]), topic);
+        git(&["reset", "-q", "--hard", &base]);
+        ok(call(Request::ApplyPatch {
+            data: data.clone(),
+            mode: PatchMode::Am,
+        }));
+        assert_eq!(git(&["log", "-1", "--format=%s"]), "topic work");
+        git(&["reset", "-q", "--hard", &base]);
+        ok(call(Request::ApplyPatch {
+            data: data.clone(),
+            mode: PatchMode::Apply,
+        }));
+        assert!(dir.path().join("t").exists());
+        let again = call(Request::ApplyPatch {
+            data: data.clone(),
+            mode: PatchMode::Apply,
+        });
+        assert_eq!(code(again), ErrorCode::GitFailed);
+        std::fs::remove_file(dir.path().join("t")).unwrap();
+
+        // a conflicting patch leaves "am" in progress
+        write("t", "mine\n");
+        git(&["add", "t"]);
+        git(&["commit", "-q", "-m", "mine"]);
+        let stopped = call(Request::ApplyPatch {
+            data,
+            mode: PatchMode::Am,
+        });
+        assert_eq!(code(stopped), ErrorCode::Conflict);
+        assert_eq!(
+            status(call(Request::Status)).operation.as_deref(),
+            Some("am")
+        );
+        ok(call(Request::Operation {
+            action: OperationAction::Abort,
+        }));
+        assert!(status(call(Request::Status)).operation.is_none());
         drop(w);
         let _ = child.kill();
         let _ = child.wait();

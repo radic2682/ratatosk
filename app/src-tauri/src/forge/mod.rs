@@ -9,7 +9,7 @@
 //! Bridge commands: `forge_accounts`, `forge_add_account`, `forge_remove_account`,
 //! `forge_set_account_hosts`, `forge_detect`, `forge_list_prs`, `forge_pr_detail`,
 //! `forge_create_pr`, `forge_list_issues`, `forge_checkout_pr`, `forge_avatar`, `forge_list_repos`,
-//! `forge_open_view`, `forge_cancel_view` (see docs/spec.md).
+//! `forge_open_view`, `forge_cancel_view`, and the review commands in [`review`] (see docs/spec.md).
 
 pub mod avatar;
 mod gitea;
@@ -19,6 +19,7 @@ pub mod http;
 pub mod launchpad;
 pub mod remote;
 pub mod repos;
+pub mod review;
 pub mod store;
 pub mod view;
 

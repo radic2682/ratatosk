@@ -16,6 +16,7 @@ use crate::code_search;
 use crate::diff::{self, check_rel_path, check_rev};
 use crate::git::{self, Output, Procs};
 use crate::ops::{self, conflict_or_failure, summary};
+use crate::patch;
 use crate::reflog;
 use crate::repo::{self, Graph, GraphFilter, Location, RefSnapshot};
 use crate::store::ReadAhead;
@@ -205,6 +206,7 @@ fn is_read(req: &Request) -> bool {
             | R::Worktrees
             | R::FlowConfig
             | R::LfsLocks
+            | R::FormatPatch { .. }
     )
 }
 
@@ -315,6 +317,15 @@ impl Server {
         use Request as R;
         Ok(match req {
             R::Ping => Response::Pong,
+            R::FormatPatch { shas, base } => {
+                let r = self.repo()?;
+                let out = patch::format_patch(&r.loc.root, &shas, base.as_deref())?;
+                Response::Patch {
+                    name: out.name,
+                    data: out.data,
+                    commits: out.commits,
+                }
+            }
             R::Home => {
                 let (home, suggestions) = fsops::home()?;
                 Response::Home { home, suggestions }
@@ -355,6 +366,7 @@ impl Server {
                 ignore_case,
                 path,
                 limit,
+                all_refs,
             } => {
                 let r = self.repo()?;
                 let found = code_search::search(
@@ -366,6 +378,7 @@ impl Server {
                         ignore_case,
                         path: path.as_deref(),
                         limit,
+                        all_refs,
                     },
                     ratatosk_protocol::CODE_SEARCH_BUDGET,
                 )?;
@@ -373,6 +386,7 @@ impl Server {
                     hits: found.hits,
                     truncated: found.truncated,
                     timed_out: found.timed_out,
+                    all_refs,
                 }
             }
             R::CommitDetail { sha } => {
@@ -847,15 +861,8 @@ impl Server {
                 git::run_ok(git::cmd(root).args(["branch", "-m", &from, &to]), "branch")?;
                 Ok(None)
             }
-            R::Merge { branch } => {
-                check_rev("branch", &branch)?;
-                let out =
-                    stream(git::cmd(root).args(["merge", "--progress", "--no-edit", &branch]))?;
-                if !out.ok() {
-                    return Err(conflict_or_failure("merge", &out, git_dir));
-                }
-                Ok(summary(&out))
-            }
+            R::Merge { branch, mode } => ops::merge(root, git_dir, &branch, mode, &stream),
+            R::ApplyPatch { data, mode } => patch::apply_patch(root, git_dir, &data, mode),
             R::CherryPick { sha } => ops::pick(root, git_dir, &sha, false, &stream),
             R::Revert { sha } => ops::pick(root, git_dir, &sha, true, &stream),
             R::Reset { target, mode } => ops::reset(root, &target, mode),
@@ -863,6 +870,7 @@ impl Server {
             R::BisectStart { bad, good } => bisect::start(root, git_dir, bad.as_deref(), &good),
             R::BisectMark { mark, sha } => bisect::mark(root, git_dir, mark, sha.as_deref()),
             R::BisectReset => bisect::reset(root, git_dir),
+            R::BisectNext => bisect::next(root, git_dir),
             R::Operation { action } => rebase_i::operation(root, git_dir, action),
             R::RebaseInteractive {
                 onto,

@@ -220,6 +220,19 @@ impl Api {
         Ok(self.request::<T, ()>(Method::GET, url, None).await?.body)
     }
 
+    /// A plain-text answer (a `.diff`), and whether it was cut at the size cap.
+    pub async fn get_text(&self, path: &str) -> Result<(String, bool), ForgeError> {
+        let url = self.url(path, &[])?;
+        let (status, _, bytes) = self.send::<()>(Method::GET, url, None).await?;
+        if !status.is_success() {
+            let detail = error_detail(&bytes).map(|d| scrub(&d, &self.token));
+            return Err(ForgeError::from_status(status.as_u16(), detail));
+        }
+        // `read_capped` stops before the chunk that would cross the cap.
+        let cut = bytes.len() > MAX_BODY - 64 * 1024;
+        Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
+    }
+
     pub async fn post<T: DeserializeOwned, B: Serialize>(
         &self,
         path: &str,

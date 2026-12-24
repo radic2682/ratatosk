@@ -16,6 +16,7 @@ mod graph;
 mod inspect;
 mod lfs;
 mod ops;
+mod patch;
 mod rebase_i;
 mod rebase_merges;
 mod reflog;
@@ -229,6 +230,7 @@ fn serve() -> ! {
         protocol: PROTOCOL_VERSION,
         pid: std::process::id(),
         arch: std::env::consts::ARCH.to_string(),
+        features: ratatosk_protocol::features(),
     });
 
     let srv = server::Server::new(tx.clone(), procs);

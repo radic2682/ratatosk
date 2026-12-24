@@ -143,6 +143,7 @@ fn undo_forgets_an_operation_aborted_in_a_terminal() {
         let req = match op {
             "merge" => Request::Merge {
                 branch: "other".into(),
+                mode: Default::default(),
             },
             "cherry-pick" => Request::CherryPick { sha: other },
             "revert" => Request::Revert { sha: other },
@@ -174,6 +175,7 @@ fn undo_forgets_an_operation_aborted_in_a_terminal() {
     c.open(&r);
     let merge = Request::Merge {
         branch: "other".into(),
+        mode: Default::default(),
     };
     assert_eq!(c.call(merge).unwrap_err().code, ErrorCode::Conflict);
     env.git(&r, &["merge", "--abort"]);
@@ -533,6 +535,7 @@ fn merge_and_tag_messages() {
     c.open(&r);
     let merge = Request::Merge {
         branch: "other".into(),
+        mode: Default::default(),
     };
     assert_eq!(c.call(merge).unwrap_err().code, ErrorCode::Conflict);
     c.done(Request::ResolveConflict {

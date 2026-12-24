@@ -62,6 +62,35 @@ test("uncommitted changes are refused with a way to stash them", async ({ page }
   await expect(banner(page)).toHaveCount(0);
 });
 
+test("commits ruled out are dimmed, not hidden", async ({ page }) => {
+  await open(page, "bisect");
+  const out = view(page).locator(".graph-pane [role=row].bisect-out");
+  await expect(out.first()).toBeVisible();
+  // the commit under test and the bad one are candidates, the good one is not
+  await expect(rows(page).filter({ has: page.locator(".bchip.test") })).not.toHaveClass(/bisect-out/);
+  await expect(rows(page).filter({ has: page.locator(".bchip.bad") })).not.toHaveClass(/bisect-out/);
+  await expect(rows(page).filter({ has: page.locator(".bchip.good") })).toHaveClass(/bisect-out/);
+  await banner(page).getByRole("button", { name: "끝내기" }).click();
+  await dialog(page).getByRole("button", { name: "끝내기" }).click();
+  await expect(out).toHaveCount(0);
+});
+
+test("a checkout with a file in the way names it and can be retried", async ({ page }) => {
+  await open(page, "bisect", { flags: ["bisectblock"] });
+  const test = banner(page).locator(".mono");
+  const before = await test.innerText();
+  await banner(page).getByRole("button", { name: "나쁨", exact: true }).click();
+  await expect(banner(page)).toContainText("src/graph/layout.cache, notes.txt 때문에");
+  await expect(banner(page).getByRole("button", { name: "Stash…" })).toBeVisible();
+  await expect(banner(page).getByRole("button", { name: "좋음", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await banner(page).getByRole("button", { name: "다시 시도" }).click();
+  await expect(banner(page)).toContainText("때문에");
+  await banner(page).getByRole("button", { name: "다시 시도" }).click();
+  await expect(banner(page).getByRole("button", { name: "좋음", exact: true })).toBeVisible();
+  await expect(test).not.toHaveText(before);
+});
+
 test("a read-only view has no bisect controls", async ({ page }) => {
   await open(page, null, { flags: ["repos"], waitFor: "none" });
   await page.getByRole("region", { name: "내 저장소" }).getByRole("option").filter({ hasText: "dev/dotfiles" }).click();

@@ -18,6 +18,14 @@ pub use reflog::*;
 
 /// Bump on any breaking change to the types below.
 pub const PROTOCOL_VERSION: u32 = 1;
+/// `Hello.features`. `mergeModes`: `Merge.mode` is honored (an older server would silently do a
+/// plain merge for squash). `patches`: `FormatPatch` and `ApplyPatch`.
+pub const FEATURES: &[&str] = &["mergeModes", "patches"];
+
+/// [`FEATURES`] as `Hello` carries them.
+pub fn features() -> Vec<String> {
+    FEATURES.iter().map(|f| f.to_string()).collect()
+}
 /// The reserved connection target for repositories on the computer the app runs on.
 /// An ssh alias or `user@host` can never start with `:`, so it cannot collide with a host.
 /// The UI mirrors it in `app/src/protocol.ts`.
@@ -56,6 +64,10 @@ pub enum ServerMsg {
         protocol: u32,
         pid: u32,
         arch: String,
+        /// Requests and fields this server understands beyond protocol 1 (see [`FEATURES`]).
+        /// An older server leaves it out; the UI then does not offer them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     Response {
         id: u64,
@@ -170,6 +182,11 @@ pub enum Request {
         #[serde(default)]
         path: Option<String>,
         limit: u32,
+        /// Every local branch, remote branch and tag (and HEAD) instead of the
+        /// tips of the graph filter. An older server ignores this and searches
+        /// less; the answer's `allRefs` says which was done.
+        #[serde(default)]
+        all_refs: bool,
     },
     CommitDetail {
         sha: String,
@@ -325,6 +342,9 @@ pub enum Request {
     },
     /// `git bisect reset`: back to where bisect started.
     BisectReset,
+    /// `git bisect next`: checks out the commit to test again, after a mark
+    /// whose checkout was blocked by a file in the way.
+    BisectNext,
     /// Abort / continue / skip the merge, rebase, cherry-pick or revert in progress.
     Operation {
         action: OperationAction,
@@ -449,6 +469,29 @@ pub enum Request {
     },
     Merge {
         branch: String,
+        /// Left out = a plain `git merge`. A squash leaves HEAD where it is, with the changes
+        /// staged and `Status.squash` set. Needs the `mergeModes` feature.
+        #[serde(default)]
+        mode: MergeMode,
+    },
+    /// Commits as an mbox of patches (`git format-patch --stdout`), answered with
+    /// `Response::Patch`. Without `base`: each of `shas`, in that order. With `base`: `shas`
+    /// names one tip and the commits of `base..tip` are exported, oldest first, merges left out.
+    /// Merge commits named directly are refused (BadRequest), as is a result over
+    /// [`MAX_PATCH`] bytes.
+    FormatPatch {
+        shas: Vec<String>,
+        #[serde(default)]
+        base: Option<String>,
+    },
+    /// Applies a patch given as bytes (base64), at most [`MAX_PATCH`] of them. `am` makes
+    /// commits (`git am --3way`); when it stops, the operation "am" is in progress and
+    /// `Operation` continue / skip / abort finish it. `apply` only changes files in the work
+    /// tree (`git apply`, all or nothing). Journaled for undo only for `am`.
+    ApplyPatch {
+        data: String,
+        #[serde(default)]
+        mode: PatchMode,
     },
     Fetch {
         remote: Option<String>,
@@ -810,6 +853,8 @@ pub enum UndoKind {
     /// Undo restores the flow branch (if deleted), moves main / develop back,
     /// deletes the tag and switches back to the flow branch.
     FlowFinish,
+    /// The commits `git am` made (`ApplyPatch`). Undo moves the branch back.
+    ApplyPatch,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -853,6 +898,44 @@ pub enum PullMode {
     FastForwardOnly,
     Merge,
     Rebase,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum MergeMode {
+    /// Fast-forward when possible, else a merge commit (unless git config says otherwise).
+    #[default]
+    Default,
+    /// `--no-ff`: always a merge commit.
+    NoFf,
+    /// `--ff-only`: refused (GitFailed) when a merge commit would be needed.
+    FfOnly,
+    /// `--squash`: the changes staged, no commit.
+    Squash,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PatchMode {
+    /// `git am --3way`: commits, keeping author and message. Needs mail-formatted patches.
+    #[default]
+    Am,
+    /// `git apply`: work-tree changes only.
+    Apply,
+}
+
+/// Largest patch `ApplyPatch` accepts and `FormatPatch` answers with.
+pub const MAX_PATCH: usize = 20 * 1024 * 1024;
+
+/// Whether `patch` is a mail-formatted patch (`git format-patch`), which `git am` needs: among
+/// its first lines there is a `From <sha>` separator or a `From:` / `Subject:` header before any
+/// diff. `git am` reading a bare diff from stdin would stop half way instead of refusing.
+pub fn is_mail_patch(patch: &[u8]) -> bool {
+    patch
+        .split(|&b| b == b'\n')
+        .take(40)
+        .take_while(|l| !l.starts_with(b"diff ") && !l.starts_with(b"--- "))
+        .any(|l| l.starts_with(b"From ") || l.starts_with(b"From: ") || l.starts_with(b"Subject: "))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -899,7 +982,14 @@ pub struct BisectState {
     pub suspects: Vec<String>,
     /// Branch (or commit) `BisectReset` returns to.
     pub original: Option<String>,
+    /// The commits the first bad one can still be (`bad` not reachable from any
+    /// good one, `bad` included), when there are at most [`BISECT_CANDIDATES_MAX`].
+    #[serde(default)]
+    pub candidates: Option<Vec<String>>,
 }
+
+/// Longest `BisectState.candidates`; a wider range sends none.
+pub const BISECT_CANDIDATES_MAX: u32 = 2000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -977,6 +1067,9 @@ pub enum Response {
         hits: Vec<CodeHit>,
         truncated: bool,
         timed_out: bool,
+        /// Echo of `SearchCode.allRefs`; absent (false) from an older server.
+        #[serde(default)]
+        all_refs: bool,
     },
     CommitDetail {
         detail: CommitDetail,
@@ -1013,6 +1106,15 @@ pub enum Response {
     },
     Template {
         text: Option<String>,
+    },
+    /// Answer to `FormatPatch`.
+    Patch {
+        /// Suggested file name (`0001-subject.patch`).
+        name: String,
+        /// The mbox, base64.
+        data: String,
+        /// Patches in it.
+        commits: u32,
     },
     Repos {
         paths: Vec<String>,
@@ -1543,6 +1645,10 @@ pub struct Status {
     pub unstaged: Vec<FileChange>,
     /// "merge", "rebase", "cherry-pick" … when one is in progress.
     pub operation: Option<String>,
+    /// A `merge --squash` waits to be committed (`.git/SQUASH_MSG`, no operation in
+    /// progress). `Operation` abort then undoes it (`git reset --merge`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub squash: bool,
     /// Set while bisecting (also alongside another `operation`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bisect: Option<Box<BisectState>>,

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { SearchCode } from "lucide-react";
 import { call } from "../bridge";
-import { bisectPhase } from "../core/bisect";
+import { bisectPhase, bisectStuck } from "../core/bisect";
 import { t } from "../i18n";
 import type { BisectMarkKind, BisectState } from "../protocol";
 import { Button } from "../ui/primitives";
@@ -32,6 +32,9 @@ export function BisectBanner({
   onMark,
   onShow,
   onEnd,
+  blocked,
+  onRetry,
+  onStash,
 }: {
   sessionId: string;
   state: BisectState;
@@ -40,8 +43,14 @@ export function BisectBanner({
   onMark: (mark: BisectMarkKind) => void;
   onShow: (sha: string) => void;
   onEnd: () => void;
+  /** Files git named when it could not check out the next commit. */
+  blocked: string[] | null;
+  onRetry: () => void;
+  onStash: () => void;
 }) {
   const phase = bisectPhase(state);
+  const stuck = phase === "testing" && (blocked !== null || bisectStuck(state));
+  const files = blocked?.length ? blocked.slice(0, 3).join(", ") + (blocked.length > 3 ? " " + t("외 {n}개", { n: blocked.length - 3 }) : "") : null;
   const answer = state.firstBad ?? state.suspects[0] ?? null;
   const shown = phase === "found" ? answer : phase === "testing" ? state.current : null;
   const subject = useSubject(sessionId, shown);
@@ -60,7 +69,14 @@ export function BisectBanner({
       <span className="op-bar-d">
         {phase === "needGood" && t("좋은 커밋을 하나 고르세요. 그래프에서 버그가 없던 커밋을 오른쪽 클릭합니다.")}
         {phase === "needBad" && t("나쁜 커밋을 하나 고르세요. 그래프에서 버그가 있는 커밋을 오른쪽 클릭합니다.")}
-        {phase === "testing" && (
+        {stuck && (
+          <span className="bisect-err" data-tip={blocked && blocked.length > 3 ? blocked.join(", ") : undefined}>
+            {files
+              ? t("{files} 때문에 다음 커밋으로 옮기지 못했습니다. 파일을 옮기거나 지우거나, 새 파일까지 Stash한 뒤 다시 시도하세요.", { files })
+              : t("다음 커밋으로 옮기지 못했습니다. 다시 시도하면 막는 파일을 알려줍니다.")}
+          </span>
+        )}
+        {phase === "testing" && !stuck && (
           <>
             {t("남은 단계 약 {n}번", { n: Math.max(1, state.steps ?? 1) })} · {t("지금 커밋")} {commit}
           </>
@@ -80,7 +96,17 @@ export function BisectBanner({
           {t("지금 커밋이 나쁨")}
         </Button>
       )}
-      {phase === "testing" && (
+      {stuck && (
+        <>
+          <Button variant="primary" className="xs" disabled={busy} onClick={onRetry}>
+            {t("다시 시도")}
+          </Button>
+          <Button className="xs" disabled={busy} onClick={onStash}>
+            {t("Stash…")}
+          </Button>
+        </>
+      )}
+      {phase === "testing" && !stuck && (
         <>
           <Button className="xs bisect-good" disabled={busy} onClick={() => onMark("good")}>
             {t("좋음")}

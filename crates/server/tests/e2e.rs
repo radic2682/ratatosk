@@ -100,8 +100,10 @@ impl Env {
                 server_version,
                 arch,
                 pid,
+                features,
             }) => {
                 assert_eq!(protocol, PROTOCOL_VERSION);
+                assert_eq!(features, ratatosk_protocol::features());
                 assert_eq!(server_version, env!("CARGO_PKG_VERSION"));
                 assert_eq!(arch, std::env::consts::ARCH);
                 assert_eq!(pid, cl.child.id());
@@ -1132,6 +1134,7 @@ fn merge_conflict_and_stash() {
     let err = c
         .call(Request::Merge {
             branch: "other".into(),
+            mode: Default::default(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Conflict, "{err:?}");
@@ -1570,6 +1573,7 @@ include!("e2e_parts/history.rs");
 include!("e2e_parts/features.rs");
 include!("e2e_parts/safety.rs");
 include!("e2e_parts/bisect.rs");
+include!("e2e_parts/patches.rs");
 
 #[test]
 fn code_search_follows_the_graph_filter() {
@@ -1582,29 +1586,33 @@ fn code_search_follows_the_graph_filter() {
     env.git(&r, &["checkout", "-q", "main"]);
     let mut c = env.serve(&[]);
     c.open(&r);
-    let search = |c: &mut Client| match c.ok(Request::SearchCode {
+    let search = |c: &mut Client, all: bool| match c.ok(Request::SearchCode {
         query: "f1".into(),
         regex: false,
         ignore_case: false,
         path: None,
         limit: 10,
+        all_refs: all,
     }) {
         Response::SearchCodeHits {
             hits,
             truncated,
             timed_out,
+            all_refs,
         } => {
             assert!(!truncated && !timed_out);
+            assert_eq!(all_refs, all);
             let mut s: Vec<String> = hits.into_iter().map(|h| h.summary).collect();
             s.sort();
             s
         }
         other => panic!("{other:?}"),
     };
-    assert_eq!(search(&mut c), ["f1", "side"]);
+    assert_eq!(search(&mut c, false), ["f1", "side"]);
     c.done(Request::SetGraphFilter {
         hidden: vec!["side".into()],
         solo: vec![],
     });
-    assert_eq!(search(&mut c), ["f1"]);
+    assert_eq!(search(&mut c, false), ["f1"]);
+    assert_eq!(search(&mut c, true), ["f1", "side"]);
 }

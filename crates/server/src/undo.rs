@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use ratatosk_protocol::{
-    ErrorCode, OperationAction, Request, ResetMode, RpcError, UndoEntry, UndoKind,
+    ErrorCode, OperationAction, PatchMode, Request, ResetMode, RpcError, UndoEntry, UndoKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -894,7 +894,16 @@ pub fn prepare(root: &Path, req: &Request) -> Option<Prep> {
             Some(target.clone()),
             Extra::Reset(*mode),
         ),
-        R::Merge { branch } => (
+        R::ApplyPatch {
+            mode: PatchMode::Am,
+            ..
+        } => (
+            UndoKind::ApplyPatch,
+            "Apply patch".to_string(),
+            None,
+            Extra::None,
+        ),
+        R::Merge { branch, .. } => (
             UndoKind::Merge,
             format!("Merge {branch}"),
             Some(branch.clone()),
@@ -980,6 +989,11 @@ fn still_pending(p: &Pending, root: &Path, git_dir: &Path) -> bool {
         UndoKind::Merge => op.as_deref() == Some("merge"),
         UndoKind::CherryPick => op.as_deref() == Some("cherry-pick"),
         UndoKind::Revert => op.as_deref() == Some("revert"),
+        // HEAD moves along with each applied patch; git keeps where it started
+        UndoKind::ApplyPatch => {
+            return op.as_deref() == Some("am")
+                && rev(root, "ORIG_HEAD").is_ok_and(|o| o.is_some() && o == p.head.sha);
+        }
         _ => {
             // HEAD moves along during a rebase; git keeps where it started
             return op.as_deref() == Some("rebase")
@@ -1015,6 +1029,7 @@ fn is_merge_like(k: UndoKind) -> bool {
             | UndoKind::Revert
             | UndoKind::Rebase
             | UndoKind::InteractiveRebase
+            | UndoKind::ApplyPatch
     )
 }
 

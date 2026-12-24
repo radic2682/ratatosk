@@ -17,6 +17,8 @@ pub struct Query<'a> {
     pub ignore_case: bool,
     pub path: Option<&'a str>,
     pub limit: u32,
+    /// Every branch, remote branch and tag besides `tips`.
+    pub all_refs: bool,
 }
 
 pub struct Found {
@@ -25,7 +27,8 @@ pub struct Found {
     pub timed_out: bool,
 }
 
-/// Searches the history of `tips` (commit ids), for at most `budget`. The text
+/// Searches the history of `tips` (commit ids; with `all_refs` of every branch
+/// and tag too), for at most `budget`. The text
 /// is one argument glued to its option, so it can neither become an option of
 /// its own nor reach a shell.
 pub fn search(
@@ -49,7 +52,7 @@ pub fn search(
         timed_out: false,
     };
     // no revisions on stdin would make `git log` fall back to HEAD
-    if tips.is_empty() {
+    if tips.is_empty() && !q.all_refs {
         return Ok(found);
     }
     let limit = q.limit.clamp(1, CODE_SEARCH_MAX) as usize;
@@ -59,6 +62,9 @@ pub fn search(
         .arg(CODE_SEARCH_FORMAT)
         // one more than asked, to know whether there is more
         .arg(format!("-n{}", limit + 1));
+    if q.all_refs {
+        c.args(["--branches", "--remotes", "--tags"]);
+    }
     if q.ignore_case {
         c.arg("--regexp-ignore-case");
     }
@@ -69,6 +75,9 @@ pub fn search(
     }
     let mut input = tips.join("\n");
     input.push('\n');
+    if tips.is_empty() {
+        input.clear();
+    }
     let (out, timed_out) = git::run_partial(&mut c, Some(input.as_bytes()), budget)?;
     if !timed_out && !out.ok() {
         return Err(git::git_failed("log", &out));
@@ -127,7 +136,36 @@ mod tests {
             ignore_case: false,
             path: None,
             limit: 50,
+            all_refs: false,
         }
+    }
+
+    #[test]
+    fn all_refs_reaches_commits_outside_the_tips() {
+        let r = Repo::new();
+        r.commit("a.txt", "one\n", "start");
+        r.git(&["checkout", "-q", "-b", "side"]);
+        r.commit("s.txt", "needle\n", "on a branch");
+        r.git(&["checkout", "-q", "main"]);
+        r.git(&["checkout", "-q", "--detach"]);
+        r.commit("t.txt", "needle too\n", "only tagged");
+        r.git(&["tag", "-a", "-m", "v", "v1"]);
+        r.git(&["tag", "-a", "-m", "tree", "tree", "HEAD^{tree}"]);
+        r.git(&["checkout", "-q", "main"]);
+        assert!(r.subjects(q("needle")).is_empty());
+        let all = Query {
+            all_refs: true,
+            ..q("needle")
+        };
+        let mut got = r.subjects(all);
+        got.sort();
+        assert_eq!(got, ["on a branch", "only tagged"]);
+        let no_tips = Query {
+            all_refs: true,
+            ..q("needle")
+        };
+        let found = search(r.0.path(), &[], &no_tips, Duration::from_secs(30)).unwrap();
+        assert_eq!(found.hits.len(), 2);
     }
 
     #[test]

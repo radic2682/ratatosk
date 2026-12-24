@@ -1,4 +1,5 @@
 // Commit message helpers: co-author trailers, templates, and small git text bits.
+import { t } from "../i18n";
 import type { Status } from "../protocol";
 
 export interface Person {
@@ -85,7 +86,7 @@ export function ignoreOptions(path: string): string[] {
 
 /** Display name for an operation in progress (glossary: Merge, Rebase, Cherry-pick, Revert). */
 export function operationName(op: string): string {
-  const known: Record<string, string> = { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect", am: "am" };
+  const known: Record<string, string> = { merge: "Merge", rebase: "Rebase", "cherry-pick": "Cherry-pick", revert: "Revert", bisect: "Bisect", am: t("패치 적용") };
   return known[op] ?? op;
 }
 

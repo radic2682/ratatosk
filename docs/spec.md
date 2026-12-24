@@ -91,21 +91,27 @@ scripts/          build helpers (server musl build runs inside WSL)
 
 ### Code search (protocol)
 
-- `SearchCode { query, regex?, ignoreCase?, path?, limit }` → `SearchCodeHits { hits: [{ sha,
-  summary, author, time }], truncated, timedOut }`. Commits whose diff adds or removes `query`
+- `SearchCode { query, regex?, ignoreCase?, path?, limit, allRefs? }` → `SearchCodeHits { hits: [{ sha,
+  summary, author, time }], truncated, timedOut, allRefs? }`. Commits whose diff adds or removes `query`
   (`git log -S<query>`), or with `regex` whose added or removed lines match it (`-G`, extended
   regular expression). `ignoreCase` is `--regexp-ignore-case` and folds ASCII only (git runs in
   the C locale). `path` is one file or directory, taken literally. Merge commits have no diff and
   are never listed; textconv and external diff programs are not run.
 - Scope: the tips of the current graph filter and HEAD (hidden and non-solo branches are left
-  out), given to git on stdin. Hits come in git's order, newest commit date first, whatever the
-  graph order.
+  out), given to git on stdin. With `allRefs` ("모든 브랜치") git gets `--branches --remotes
+  --tags` and HEAD instead, so hidden and non-solo branches are searched too; stashes and other
+  refs are not. Hits come in git's order, newest commit date first, whatever the graph order.
+- A server that does not know `allRefs` ignores the field, searches the graph's tips and answers
+  without it; the app asked for it and did not get it back, so it says only the graph's branches
+  were searched.
 - Bounds: `limit` is at most 500 (the app asks for 100) and git gets 30 s; then it is stopped and
   the answer holds what it printed, with `truncated` and `timedOut`. `Cancel` stops it
   (`cancelled`). Bad regular expressions are `gitFailed`.
 - A server from before this request answers `badRequest` "cannot decode request"; the app says
   the server needs updating. Agentless runs the same command as the cancellable `pickaxe` op;
-  it answers one request at a time, so others wait while a search runs.
+  it answers one request at a time, so others wait while a search runs (a Ping is answered
+  locally). Its budget is therefore 10 s, not 30 s, and the op sets `GIT_FLUSH=1`: stdout goes to
+  a file there, and without it the hits found before the timeout stay in git's buffer and are lost.
 
 ### Interactive rebase (protocol)
 
@@ -184,6 +190,30 @@ scripts/          build helpers (server musl build runs inside WSL)
   completed finish are journaled (`flowStart`, `flowFinish`): undo restores the deleted branch,
   switches back to it, moves main/develop back and deletes the tag.
 
+### Merge options and patches (protocol)
+
+- `Hello.features` lists what was added within protocol 1: `mergeModes`, `patches`. An older server
+  program sends none. It also ignores fields it does not know, so a `squash` sent to it would run
+  as a plain merge: the app offers the other merge modes and the patch actions only when listed
+  (agentless mode sends both).
+- `Merge { branch, mode? }`, `mode`: `default` (git's own: fast-forward when possible), `noFf`,
+  `ffOnly` (refuses with git's "Not possible to fast-forward"), `squash` (`merge --ff --squash`:
+  stages the result, HEAD stays). There is no message field: git writes `MERGE_MSG` / `SQUASH_MSG`.
+- A squash is not one of git's operations. `Status.squash` is true while `SQUASH_MSG` exists with no
+  operation in progress; committing clears it. `Operation { abort }` then runs `git reset --merge`,
+  which also drops what was staged after the squash (the app's confirmation says so). No undo entry:
+  HEAD did not move. The commit made from it is an ordinary `commit` entry.
+- `FormatPatch { shas, base? }` → `Patch { name, data, commits }` (`data` = base64 of one mbox from
+  `git format-patch --stdout`). Without `base`, the listed commits (a merge or an empty commit is
+  BadRequest). With `base`, `base..shas[0]` with merges skipped. At most 500 commits. Works in bare
+  and read-only repositories.
+- `ApplyPatch { data, mode? }` → `Done`, at most 20 MB, through git's stdin. `am` (default): mail
+  format only, refused with staged changes or an operation in progress; `git am --3way`. When it
+  stops, the answer is Conflict "git am stopped …" and `Status.operation` is `am`
+  (continue/skip/abort). `apply`: `git apply`, work tree only, all or nothing.
+- A finished `am` is journaled (`applyPatch`, undone like a merge); `apply` is not. A server older
+  than this kind reads a journal that holds one as empty.
+
 ### Reflog (protocol)
 
 Lost commits (a `reset --hard`, a deleted branch, a rebase made in a terminal) are found again
@@ -205,24 +235,31 @@ through git's reflog; undo (below) only covers what Ratatosk did itself.
   commands (ops `reflog` and `lost`); the parser is shared (`crates/protocol/src/reflog.rs`).
 - UI: a view over the graph pane (`repo/ReflogView.tsx`), opened from the command palette, the
   repository menu, a local branch's menu (that branch's reflog) and the HEAD row's menu in the
-  graph. Picking an entry (click, ↑↓) shows the commit on the right and brings the graph to it
+  graph. Read-only views offer none of these: their bare clone keeps no reflog. Picking an entry (click, ↑↓) shows the commit on the right and brings the graph to it
   when it is there; Enter or a double click also closes the view; Esc closes it. Entries no ref
   holds are marked "그래프에 없음". Row actions (bar and context menu): new branch there, Reset the
-  current branch to it (the usual confirmation and undo journal), Cherry-pick, copy SHA. A
-  read-only view offers copy SHA only. Mock: `#demo=reflog`.
+  current branch to it (the usual confirmation and undo journal), Cherry-pick, copy SHA.
+  The sidebar's "분리된 HEAD" row (shown while HEAD is detached) offers it too. Mock: `#demo=reflog`.
 
 ### Bisect (protocol)
 
 - `BisectStart { bad?, good: [] }` (sha or ref), `BisectMark { mark: good|bad|skip, sha? }` (default
-  HEAD, the commit being tested), `BisectReset` → `Done`. One side may be left out at the start;
+  HEAD, the commit being tested), `BisectReset`, `BisectNext` → `Done`. One side may be left out at the start;
   git then waits for it. `Operation { abort }` on a bisect is the same as `BisectReset`.
 - `Status.bisect` (absent when not bisecting) = `{ bad?, good: [], skipped: [], current?, remaining?,
-  steps?, firstBad?, suspects: [], original? }`. Read from `BISECT_START`, `BISECT_TERMS`,
+  steps?, firstBad?, suspects: [], original?, candidates? }`. Read from `BISECT_START`, `BISECT_TERMS`,
   `BISECT_LOG` and `refs/bisect/*`, so a bisect started in a terminal (also with its own terms)
   shows up too. `remaining`/`steps` come from `git rev-list --bisect-vars`, `firstBad` from the log's
   "# first bad commit" line, `suspects` from its "possible first bad commit" lines (only skipped
   commits were left; that mark is not an error). The parsing is `crates/server/src/bisect.rs`,
   used by agentless mode as well.
+- `candidates`: the ids of `git rev-list bad --not good…` (skipped commits and `bad` included),
+  sent when `bisect_all` is at most 2000, else absent (also absent once there is an answer, and
+  from an older server). The graph fades the text and node of every other commit.
+- A mark can be recorded while its checkout fails (a file in the way): git exits non-zero, naming
+  the files, and HEAD stays. The app shows them in the banner with 다시 시도 (`BisectNext`:
+  `git bisect next`) and Stash. A banner that was not there for the failure notices the same state
+  from HEAD still carrying a verdict.
 - Refused: starting while any operation is in progress (Conflict); a good commit that is not older
   than the bad one (BadRequest "… older than the bad commit", before git records it); tracked
   uncommitted changes at the start and on a mark while one side is still missing (BadRequest
@@ -236,7 +273,7 @@ through git's reflog; undo (below) only covers what Ratatosk did itself.
 - `UndoInfo` → `Undo { undo: UndoEntry?, redo: UndoEntry? }`, where `UndoEntry { id, label, kind,
   time, detail?, blocked? }`. `kind`: commit, amend, checkout, createBranch, deleteBranch,
   renameBranch, reset, merge, cherryPick, revert, rebase, interactiveRebase, stashDrop, createTag,
-  deleteTag, flowStart, flowFinish. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
+  deleteTag, flowStart, flowFinish, applyPatch. `blocked` is a cheap refs/HEAD check (dirty tree is checked only by the request).
   The UI re-asks after each mutation and on `RefsChanged`.
 - `Undo { id }` / `Redo { id }` → `Done`. `id` must be the top entry (else Conflict).
 - Journal: per repository, in memory and in `<git dir>/ratatosk-undo.json` (survives reconnects),
@@ -355,6 +392,8 @@ For servers where uploading a program is forbidden or cannot work. The server ne
   --porcelain=v2`, `git diff --numstat` and the index checksum: changed refs rebuild the graph
   (`RefsChanged`), a changed index sends `IndexChanged`, changed status or line counts send
   `WorkTreeChanged` with up to 20 paths. An edit that keeps a file's line counts is not seen.
+- Merge modes and patches work the same: each mode is its own op (`mergenf`, `mergeff`, `mergesq`),
+  patch text is the payload of `am` / `wapply`, and export is `fpatch` / `fpatchr`.
 - Not available (BadRequest "not available in agentless mode"): interactive rebase plans,
   undo/redo (`UndoInfo` answers no entries), worktrees, submodule and LFS commands, gitflow,
   `WriteFile`. Untracked files show no line counts; `Blob` does not smudge LFS pointers.
@@ -431,6 +470,8 @@ Commands (`invoke`):
 | `terminal_write` | `{ terminalId, data }` (base64) | – |
 | `terminal_resize` | `{ terminalId, cols, rows }` | – |
 | `terminal_close` | `{ terminalId }` | – (idempotent) |
+| `patch_save_file` | `{ name, data }` (base64) | `string \| null` (where it was saved; native save dialog) |
+| `patch_open_file` | – | `{ name, data, tooLarge } \| null` (native open dialog, 20 MB cap) |
 | `forge_*` | see Forge integration | rejects with `ForgeError` `{ code, message, detail?, retryAfter? }` |
 
 `rpc` with a streaming request (fetch/pull/push/merge) resolves when git finishes;
@@ -537,6 +578,10 @@ Kinds: `github` (github.com → api.github.com; Enterprise → `<base>/api/v3`),
 | `forge_list_prs` | `{ remoteUrl, prState?: "open" \| "closed" \| "all" }` | `{ items: PrSummary[], truncated }` |
 | `forge_pr_detail` | `{ remoteUrl, number }` | `PrDetail`: summary + `body` (markdown source), `review`, `checkList`, `commentCount`, sizes, `mergeable`, `headRepo` |
 | `forge_create_pr` | `{ remoteUrl, headRemoteUrl?, head, base, title, body, draft }` | `PrSummary` (GitLab drafts: `Draft:` title; Gitea: `WIP:`; forks: `owner:branch` / `target_project_id`) |
+| `forge_pr_comments` | `{ remoteUrl, number }` | `{ threads: PrThread[], truncated }`, oldest first. `PrThread` = `{ id, path?, oldPath?, line?, side: "old"\|"new", outdated, resolved, canReply, comments: [{ id, author, body, createdAt, verdict? }] }` (see PR review) |
+| `forge_pr_files` | `{ remoteUrl, number }` | `{ files: [{ path, oldPath?, status, additions, deletions, patch?, binary }], truncated }`; `patch` starts at the first `@@`, left out for binary files and past 400 KB |
+| `forge_add_pr_comment` | `{ input: { remoteUrl, number, body, headSha?, at?: LineRef, threadId? } }` | –; neither `at` nor `threadId`: a general comment. `LineRef` = `{ path, oldPath?, oldLine?, newLine? }` (removed line: old only; added: new only; context: both) |
+| `forge_submit_review` | `{ input: { remoteUrl, number, event: "approve"\|"requestChanges"\|"comment", body, headSha, comments: [LineRef & { body }] } }` | `{ posted, bodyPosted, failed?: ForgeError }` |
 | `forge_list_issues` | `{ remoteUrl, issueState? }` | `{ items: Issue[], truncated }` (GitHub's PRs filtered out) |
 | `forge_list_repos` | `{ accountId, refresh? }` | `ForgeRepo[]` = `{ fullName, description?, private, fork, archived, sshUrl, httpsUrl, updatedAt, webUrl? }`, newest first (see Repository lists) |
 | `forge_avatar` | `{ email, sha?, remoteUrls, size }` | `string \| null`: a `data:` URL, null for no photo or any failure (see Profile photos) |
@@ -559,7 +604,33 @@ read-only issues group; a detail view over the graph pane (markdown rendered as 
 basic formatting, never HTML; links open after a confirm); "PR 만들기" from the section, a local
 branch's menu and the toast after Push (title and body from the branch's last commit). The
 example repo never uses it. The browser/test mock is `app/src/bridge/mock/forge.ts`
-(`#demo=forge`, `#demo=forge-detail`, `#demo=accounts`).
+(`#demo=forge`, `#demo=forge-detail`, `#demo=prreview`, `#demo=accounts`; `&reviewerr` refuses approvals).
+
+### PR review
+
+The PR view has two tabs, 대화 (description, comments, review summaries, line threads with a link to
+their file) and 바뀐 파일 (file list and one file's diff with the threads under their lines). A line is
+commented from the `+` in its gutter or its right-click menu "이 줄에 댓글"; "리뷰에 추가" keeps the
+comment in the app (대기 중, in memory per PR until the app quits), and "리뷰 제출" sends the pending
+ones with an optional summary and 댓글만 / 승인하기 / 변경 요청하기 (a summary is required for the last).
+Ctrl+Enter sends a comment box, Esc cancels it. Nothing can be written in a read-only view.
+
+**Diff source:** the forge's patches, not a local compare. Comment positions then match the forge's own
+diff, it works for forks and read-only views without a fetch, and no commit has to be present.
+
+| | GitHub | GitLab | Gitea / Forgejo |
+|---|---|---|---|
+| comments | `issues/{n}/comments`, `pulls/{n}/reviews`, `pulls/{n}/comments` (threads by `in_reply_to_id`) | `merge_requests/{n}/discussions` (system notes dropped) | `issues/{n}/comments`, `pulls/{n}/reviews` + `reviews/{id}/comments` (first 40 reviews; comments on one line are one thread; pending reviews skipped) |
+| files | `pulls/{n}/files` | `merge_requests/{n}/diffs`, `/changes` before 15.7 | `pulls/{n}.diff`, split by file |
+| general comment | `issues/{n}/comments` | `notes` | `issues/{n}/comments` |
+| line comment | `pulls/{n}/comments` `{ commit_id, path, line, side }` | `discussions` with a `text` position from the MR's `diff_refs` (refused when the head moved) | a `COMMENT` review with one comment (`new_position` / `old_position`) |
+| reply | `pulls/{n}/comments/{id}/replies` | `discussions/{id}/notes` | a comment on the same line (no reply call) |
+| review | one `pulls/{n}/reviews`: `APPROVE` / `REQUEST_CHANGES` / `COMMENT` + `comments` | discussions, then a note, then `approve` | one `pulls/{n}/reviews`: `APPROVED` / `REQUEST_CHANGES` / `COMMENT` + `comments` |
+
+GitLab's REST API has no "request changes": the comments are posted and the user's approval is
+withdrawn (`unapprove`), and the UI says so. GitLab posts piece by piece, so a later failure returns
+`posted`/`bodyPosted` with `failed`, and only what did not go out stays pending. A refusal (own pull
+request, missing scope) shows the forge's own text under 자세히.
 
 ### Repository lists (Clone dialog)
 
@@ -820,17 +891,32 @@ Screens/parts:
 6. Bisect: the commit menu's "Bisect 시작 ›" (여기가 나쁨 / 여기가 좋음) or the palette starts it. A
    banner over the graph (`BisectBanner.tsx`, in place of the merge/rebase one) asks for the missing
    side, then shows the steps left and the commit under test with 좋음 / 나쁨 / 건너뛰기 / 끝내기, and at
-   the end 처음 나쁜 커밋 with 커밋 보기. Graph rows carry chips (나쁨, 좋음, 건너뜀, 테스트 중, 처음 나쁨)
+   the end 처음 나쁜 커밋 with 커밋 보기. When the checkout of the next commit is blocked it names
+   the files and offers 다시 시도 and Stash… instead of the verdicts. Graph rows carry chips (나쁨, 좋음, 건너뜀, 테스트 중, 처음 나쁨)
    and the graph scrolls to the commit under test without changing the selection. 끝내기 asks first
-   unless the answer is already shown. Commits outside the remaining range are not dimmed. Not in a
-   read-only view. Mock: `#demo=bisect`, `#demo=bisect-done`, `&clean`. A switch in the search menu picks the 코드 scope
-   (palette: 코드로 커밋 찾기): `SearchCode` with 정규식, 대소문자 무시 and 경로. It runs on Enter or
+   unless the answer is already shown. Commits outside the remaining range are dimmed (see
+   `candidates`). Not in a
+   read-only view. Mock: `#demo=bisect`, `#demo=bisect-done`, `&clean`, `&bisectblock`. A switch in the search menu picks the 코드 scope
+   (palette: 코드로 커밋 찾기): `SearchCode` with 모든 브랜치, 정규식, 대소문자 무시 and 경로. It runs on Enter or
    찾기, never while typing, shows 찾는 중 with 취소, and is cancelled when the text or an option
-   changes or the menu closes. A hit jumps with `FindCommit`. The scope and the two switches are
+   changes or the menu closes. A hit jumps with `FindCommit`; one with no row (a hidden branch) shows its
+   detail only. The scope and the three switches are
    remembered per machine. Not offered in a read-only view (its bare copy has no file contents, so
    every commit searched would be downloaded).
 
 Copy: Korean, short and plain. Git verbs stay English (Fetch, Pull, Push, Stash).
+
+### Merge options and patches (UI)
+
+- Every "Merge" entry (branch menus, dragging a branch onto a branch) opens one dialog: 기본, 항상
+  Merge 커밋, Fast-forward만, Squash. The choice is remembered per computer. A refused fast-forward
+  offers "Merge 커밋 만들기".
+- After a squash the change list opens with the commit box filled from `SQUASH_MSG`, and the banner
+  over the graph offers 중단.
+- "패치로 저장…" and "패치 복사" on a commit; "{branch}에 없는 커밋을 패치로 저장…" on another branch.
+- "패치 적용…" (palette, repository menu): a picked file or pasted text, then `git am` or
+  `git apply`. A diff without mail headers can only be applied to the files.
+- Mock: `#demo=merge-options`, `#demo=patch-apply`; `&oldserver` shows the disabled state.
 
 ## Rename from Strata
 

@@ -2,6 +2,7 @@
 // (the mock repos' origin host) with sample pull requests and issues. No network.
 // Open the app at #demo=forge to start with an account connected.
 import { mockAvatarUrl } from "./avatars";
+import { createMockReview } from "./forgeReview";
 import type { Account, CheckoutPlan, ForgeApi, ForgeError, ForgeRepo, Issue, LpItem, PrDetail, PrSummary, RemoteForge } from "../../forge/api";
 
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
@@ -39,7 +40,7 @@ function makePrs(): PrDetail[] {
     draft: false,
     head: `feature/${n}`,
     base: "main",
-    headSha: null,
+    headSha: n.toString(16).padStart(40, "0"),
     updatedAt: ago(n * 37),
     webUrl: `https://git.example.com/team/ratatosk/pulls/${n}`,
     checks: "none",
@@ -142,7 +143,7 @@ const viewSlow = hashHas(/[#&]viewslow(?![a-z-])/);
 export const MOCK_VIEW_ROOT = "C:\\Users\\dev\\AppData\\Local\\ratatosk\\view-cache";
 const viewKey = (accountId: string, fullName: string) => `${accountId}|${fullName}`;
 
-const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad)/.test(location.hash);
+const preset = typeof location !== "undefined" && /demo=(forge|accounts|launchpad|prreview)/.test(location.hash);
 
 export function createMockForge(): ForgeApi {
   const viewCancelled = new Set<string>();
@@ -161,6 +162,13 @@ export function createMockForge(): ForgeApi {
   const accountFor = (url: string) => accounts.find((a) => host(a.baseUrl) === host(url) || a.hosts.includes(host(url)));
   const need = (url: string) => accountFor(url) ?? fail({ code: "noAccount", message: "이 저장소의 서버에 연결된 계정이 없습니다. 설정의 계정에서 연결하세요." });
   const summary = (p: PrDetail): PrSummary => ({ ...p });
+  const reviews = new Map<number, ReturnType<typeof createMockReview>>();
+  const review = (url: string, n: number) => {
+    const a = need(url);
+    let r = reviews.get(n);
+    if (!r) reviews.set(n, (r = createMockReview(n, prs.find((p) => p.number === n)?.author ?? "", () => a.login, ago)));
+    return r;
+  };
 
   return {
     async accounts() {
@@ -208,6 +216,29 @@ export function createMockForge(): ForgeApi {
       need(url);
       await wait(350);
       return { ...(prs.find((p) => p.number === number) ?? fail({ code: "notFound", message: "찾지 못했습니다. 저장소 주소와 토큰의 권한을 확인하세요.", detail: "HTTP 404" })) };
+    },
+    async prComments(url, number) {
+      const r = review(url, number);
+      await wait();
+      return r.conversation();
+    },
+    async prFiles(url, number) {
+      const r = review(url, number);
+      await wait();
+      return r.files();
+    },
+    async addPrComment(input) {
+      const r = review(input.remoteUrl, input.number);
+      await wait();
+      r.add(input);
+    },
+    async submitReview(input) {
+      const r = review(input.remoteUrl, input.number);
+      await wait(400);
+      const done = r.submit(input);
+      const p = prs.find((x) => x.number === input.number);
+      if (p && input.event !== "comment") p.review = input.event === "approve" ? "approved" : "changesRequested";
+      return done;
     },
     async createPr(pr) {
       need(pr.remoteUrl);

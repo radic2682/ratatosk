@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use ratatosk_protocol::{BisectMarkKind, BisectState, ErrorCode, RpcError};
+use ratatosk_protocol::{BisectMarkKind, BisectState, ErrorCode, RpcError, BISECT_CANDIDATES_MAX};
 
 use crate::diff::check_rev;
 use crate::git::{self, Output};
@@ -124,6 +124,23 @@ pub fn parse_vars(text: &str) -> (Option<u32>, Option<u32>) {
     (get("bisect_nr"), get("bisect_steps"))
 }
 
+/// Whether the range `--bisect-vars` counted is small enough to list.
+pub fn wants_candidates(vars: &str) -> bool {
+    vars.lines()
+        .find_map(|l| l.trim().strip_prefix("bisect_all="))
+        .and_then(|v| v.parse::<u32>().ok())
+        .is_some_and(|n| n > 0 && n <= BISECT_CANDIDATES_MAX)
+}
+
+/// The ids of a `git rev-list` listing.
+pub fn parse_candidates(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| is_sha(l))
+        .map(str::to_string)
+        .collect()
+}
+
 // ───────────── errors, shared with agentless mode ─────────────
 
 fn refuse(message: impl Into<String>) -> RpcError {
@@ -211,7 +228,13 @@ pub fn state(root: &Path, git_dir: &Path) -> Option<BisectState> {
         args.push("--not");
         args.extend(s.good.iter().map(String::as_str));
         args.push("--");
-        (s.remaining, s.steps) = parse_vars(&text(root, &args));
+        let vars = text(root, &args);
+        (s.remaining, s.steps) = parse_vars(&vars);
+        if wants_candidates(&vars) {
+            args.remove(1); // --bisect-vars
+            let list = parse_candidates(&text(root, &args));
+            s.candidates = (!list.is_empty()).then_some(list);
+        }
     }
     Some(s)
 }
@@ -331,6 +354,18 @@ pub fn mark(
     let word = mark_word(mark, &read_tail(&git_dir.join("BISECT_TERMS")));
     let out = bisect_cmd(root, &[&word, &sha])?;
     // "only skipped commits left" exits non-zero but is an answer, not a failure
+    if !out.ok() && state(root, git_dir).is_none_or(|s| s.suspects.is_empty()) {
+        return Err(git::git_failed("bisect", &out));
+    }
+    Ok(None)
+}
+
+/// `git bisect next`, for a mark git recorded but could not check out.
+pub fn next(root: &Path, git_dir: &Path) -> Result<Option<String>, RpcError> {
+    if !git_dir.join("BISECT_LOG").exists() {
+        return Err(not_bisecting());
+    }
+    let out = bisect_cmd(root, &["next"])?;
     if !out.ok() && state(root, git_dir).is_none_or(|s| s.suspects.is_empty()) {
         return Err(git::git_failed("bisect", &out));
     }

@@ -22,6 +22,7 @@ export function undoKindName(kind: UndoKind): string {
     deleteTag: t("태그 삭제"),
     flowStart: t("Gitflow 시작"),
     flowFinish: t("Gitflow 마무리"),
+    applyPatch: t("패치 적용"),
   };
   return names[kind] ?? kind;
 }

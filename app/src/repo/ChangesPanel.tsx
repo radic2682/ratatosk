@@ -273,22 +273,24 @@ export function ChangesPanel({
   const mergeMsgFor = useRef<string | null>(null);
   /** What the box was prefilled with, so it can be cleared again when the operation ends untouched. */
   const prefilled = useRef<{ summary: string; desc: string } | null>(null);
-  const opKey = status?.operation && status.operation !== "bisect" ? `${status.operation}:${api.info.headSha ?? ""}` : null;
+  // A waiting `merge --squash` is the same, with its message in .git/SQUASH_MSG.
+  const squash = !!status?.squash;
+  const opKey = squash ? `squash:${api.info.headSha ?? ""}` : status?.operation && status.operation !== "bisect" ? `${status.operation}:${api.info.headSha ?? ""}` : null;
   useEffect(() => {
     if (!status) return;
-    if (status.operation) return;
+    if (status.operation || status.squash) return;
     mergeMsgFor.current = null;
     const p = prefilled.current;
     if (!p) return;
     prefilled.current = null;
     setSummary((s) => (s === p.summary ? "" : s));
     setDesc((d) => (d === p.desc ? "" : d));
-  }, [status?.operation]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [status?.operation, status?.squash]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!opKey || offline || mergeMsgFor.current === opKey) return;
     mergeMsgFor.current = opKey;
     if (summary || desc) return;
-    call(sessionId, { type: "blob", rev: null, path: ".git/MERGE_MSG", maxBytes: 64 * 1024 }, "blob")
+    call(sessionId, { type: "blob", rev: null, path: squash ? ".git/SQUASH_MSG" : ".git/MERGE_MSG", maxBytes: 64 * 1024 }, "blob")
       .then((r) => {
         const text = new TextDecoder().decode(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0)));
         const msg = parseTemplate(text);
@@ -429,7 +431,7 @@ export function ChangesPanel({
 
   // Undo the last commit: only when it isn't pushed and isn't a merge.
   const headRow = api.headRow !== null ? api.get(api.headRow) : undefined;
-  const canUndo = !offline && !status?.operation && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
+  const canUndo = !offline && !status?.operation && !status?.squash && !!api.info.headSha && !!headRow && headRow.parents.length === 1 && (!status?.upstream || (status?.ahead ?? 0) > 0);
   const putBack = (message: string) => {
     const back = splitMessage(message);
     setSummary((s) => s || back.summary);

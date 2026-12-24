@@ -434,3 +434,315 @@
   flex: none;
   margin-top: 1.5px;
 }
+
+/* ───────────── PR review ───────────── */
+/* The title gives way first; the tabs and the review button keep their size. */
+.prv .dov-head > .prv-tabs,
+.prv .dov-head > .prr-menu {
+  flex: none;
+}
+.prv .dov-head .sv-title {
+  white-space: nowrap;
+}
+.prv-tabs .seg-b {
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.prv-tab-n {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.prv-body[hidden] {
+  display: none;
+}
+/* Narrow pane: the tabs get a row of their own, so the buttons stay on screen. */
+@container (max-width: 540px) {
+  .prv .dov-head {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+    row-gap: 6px;
+  }
+  .prv .prv-head-t {
+    display: none;
+  }
+  .prv .dov-head > .prv-tabs {
+    order: 1;
+    width: 100%;
+  }
+  .prv-tabs .seg-b {
+    flex: 1;
+    justify-content: center;
+  }
+}
+.prr-menu {
+  position: relative;
+}
+.prr-menu > .btn {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.prr-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-contrast);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.prr-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: min(360px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--paper);
+  box-shadow: var(--shadow-toast), 0 0 0 1px var(--hairline);
+}
+.prr-ta {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.prr-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.prr-opt {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+}
+.prr-opt:hover {
+  background: var(--chrome-hover);
+}
+.prr-opt.on {
+  background: var(--accent-soft);
+}
+.prr-opt input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.prr-opt span {
+  display: flex;
+  flex-direction: column;
+}
+.prr-opt b {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+.prr-opt small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.prr-pending-n {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.prr-conv {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.prr-conv > .btn {
+  align-self: flex-start;
+}
+.prr-thread {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--chrome);
+}
+.prr-thread > .prr-c,
+.prr-thread > .prr-composer {
+  align-self: stretch;
+}
+.prr-c {
+  min-width: 0;
+}
+.prr-c + .prr-c {
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.prr-c-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.prr-c-hd b {
+  color: var(--text-strong);
+}
+.prr-c .md code,
+.prr-c .md-pre {
+  background: var(--paper);
+}
+.prr-c .md-pre code {
+  background: none;
+}
+.prr-chip {
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--chrome-active);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+.prr-chip.approved {
+  background: var(--add-bg);
+  color: var(--add-fg);
+}
+.prr-chip.changesRequested {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.prr-chip.pending {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.prr-reply {
+  font-size: 12px;
+  font-weight: 600;
+}
+.prr-where {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  text-align: left;
+}
+button.prr-where:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.prr-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prr-composer-acts {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.prr-composer-acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.prr-err {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* files tab */
+.prr-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.prr-files .sv-list {
+  width: 260px;
+}
+.prr-unplaced {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+.prr-files .diff-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.prr-files .sv-diff > .diff {
+  display: flex;
+  flex-direction: column;
+}
+/* Comments stay in view while long code lines scroll sideways. */
+.prr-note {
+  position: sticky;
+  left: 0;
+  width: calc(100cqw - var(--sb, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--paper);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.prr-note .prr-thread {
+  max-width: 720px;
+}
+/* "+" over the line number: on hover or keyboard focus. */
+.diff .ln-add {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  opacity: 0;
+}
+.diff .dl:hover .ln-add,
+.diff .ln-add:focus-visible {
+  opacity: 1;
+}

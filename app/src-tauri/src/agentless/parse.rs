@@ -203,6 +203,11 @@ pub fn parse_numstat(data: &[u8]) -> HashMap<String, (Option<u32>, Option<u32>)>
     map
 }
 
+/// A `merge --squash` not committed yet (same rule as `status::squash_pending` in the server).
+pub fn squash_pending(markers: &str) -> bool {
+    operation(markers).is_none() && markers.lines().any(|l| l.trim() == "SQUASH_MSG")
+}
+
 /// In-progress operation from the marker names the loop found in the git dir
 /// (same precedence as `status::operation` in the server).
 pub fn operation(markers: &str) -> Option<String> {

@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ratatosk_protocol::{ConflictSide, ErrorCode, OperationAction, ResetMode, RpcError};
+use ratatosk_protocol::{ConflictSide, ErrorCode, MergeMode, OperationAction, ResetMode, RpcError};
 
 use crate::diff::{check_rel_path, check_rev};
 use crate::git::{self, Output};
@@ -117,6 +117,37 @@ pub fn reset(root: &Path, target: &str, mode: ResetMode) -> Result<Option<String
     Ok(summary(&out))
 }
 
+pub fn merge(
+    root: &Path,
+    git_dir: &Path,
+    branch: &str,
+    mode: MergeMode,
+    stream: Stream,
+) -> Result<Option<String>, RpcError> {
+    check_rev("branch", branch)?;
+    let mut c = git::cmd(root);
+    c.args(["merge", "--progress", "--no-edit"]);
+    match mode {
+        MergeMode::Default => {}
+        MergeMode::NoFf => {
+            c.arg("--no-ff");
+        }
+        MergeMode::FfOnly => {
+            c.arg("--ff-only");
+        }
+        // the flag, not `merge.ff`, decides: a configured `ff=false` refuses to squash
+        MergeMode::Squash => {
+            c.args(["--ff", "--squash"]);
+        }
+    }
+    c.arg(branch);
+    let out = stream(&mut c)?;
+    if !out.ok() {
+        return Err(conflict_or_failure("merge", &out, git_dir));
+    }
+    Ok(summary(&out))
+}
+
 pub fn rebase(
     root: &Path,
     git_dir: &Path,
@@ -137,6 +168,11 @@ pub fn operation(
     git_dir: &Path,
     action: OperationAction,
 ) -> Result<Option<String>, RpcError> {
+    // a squash is not an operation to git: taking it back is a reset of what it staged
+    if action == OperationAction::Abort && status::squash_pending(git_dir) {
+        let out = git::run_ok(git::cmd(root).args(["reset", "--merge", "-q"]), "reset")?;
+        return Ok(summary(&out));
+    }
     let op = status::operation(git_dir).ok_or_else(|| {
         bad("nothing in progress: no merge, rebase, cherry-pick or revert to finish")
     })?;

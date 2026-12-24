@@ -607,6 +607,7 @@ fn live_agentless_keeps_work() {
     ));
     let merge = Request::Merge {
         branch: "other".into(),
+        mode: Default::default(),
     };
     assert!(s.rpc_blocking(merge, T).is_err());
     remote(&format!("cd {work}; echo both > f; git add f"));

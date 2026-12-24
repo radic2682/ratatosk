@@ -126,6 +126,94 @@ export interface NewPr {
   draft: boolean;
 }
 
+// ───────────── review ─────────────
+
+export type DiffSide = "old" | "new";
+export type Verdict = "approved" | "changesRequested" | "commented";
+
+export interface PrComment {
+  id: string;
+  author: string;
+  /** Markdown source (untrusted). */
+  body: string;
+  createdAt: string;
+  /** Set when this entry is a submitted review. */
+  verdict: Verdict | null;
+}
+
+/** A comment, or a comment with its replies. With `path` it sits on a diff line. */
+export interface PrThread {
+  id: string;
+  path: string | null;
+  oldPath: string | null;
+  line: number | null;
+  side: DiffSide;
+  outdated: boolean;
+  resolved: boolean;
+  canReply: boolean;
+  comments: PrComment[];
+}
+
+export interface Conversation {
+  threads: PrThread[];
+  truncated: boolean;
+}
+
+export interface PrFile {
+  path: string;
+  oldPath: string | null;
+  status: "added" | "modified" | "deleted" | "renamed";
+  additions: number;
+  deletions: number;
+  /** Unified diff hunks; null for binary or too large files. */
+  patch: string | null;
+  binary: boolean;
+}
+
+export interface PrFiles {
+  files: PrFile[];
+  truncated: boolean;
+}
+
+/** A diff line: `oldLine` only for a removed line, `newLine` only for an added one. */
+export interface LineRef {
+  path: string;
+  oldPath: string | null;
+  oldLine: number | null;
+  newLine: number | null;
+}
+
+export interface LineComment extends LineRef {
+  body: string;
+}
+
+export interface NewComment {
+  remoteUrl: string;
+  number: number;
+  body: string;
+  headSha: string | null;
+  at: LineRef | null;
+  threadId: string | null;
+}
+
+export type ReviewEvent = "approve" | "requestChanges" | "comment";
+
+export interface NewReview {
+  remoteUrl: string;
+  number: number;
+  event: ReviewEvent;
+  body: string;
+  headSha: string;
+  comments: LineComment[];
+}
+
+/** GitLab takes a review piece by piece, so part of it can be posted when `failed` is set. */
+export interface Submitted {
+  posted: number;
+  bodyPosted: boolean;
+  failed?: ForgeError;
+}
+
 /** One Launchpad entry (a PR or an issue) on some repository of an account. */
 export interface LpItem {
   repo: string;
@@ -200,6 +288,10 @@ export interface ForgeApi {
   listPrs(remoteUrl: string, state?: ListState): Promise<Listed<PrSummary>>;
   prDetail(remoteUrl: string, number: number): Promise<PrDetail>;
   createPr(pr: NewPr): Promise<PrSummary>;
+  prComments(remoteUrl: string, number: number): Promise<Conversation>;
+  prFiles(remoteUrl: string, number: number): Promise<PrFiles>;
+  addPrComment(input: NewComment): Promise<void>;
+  submitReview(input: NewReview): Promise<Submitted>;
   listIssues(remoteUrl: string, state?: ListState): Promise<Listed<Issue>>;
   checkoutPr(remoteUrl: string, number: number, remotes: RemoteIn[]): Promise<CheckoutPlan>;
   /** Review requests, own PRs and assigned issues across every connected account. */
@@ -230,6 +322,10 @@ async function tauriApi(): Promise<ForgeApi> {
     listPrs: (remoteUrl, state = "open") => invoke("forge_list_prs", { remoteUrl, prState: state }),
     prDetail: (remoteUrl, number) => invoke("forge_pr_detail", { remoteUrl, number }),
     createPr: (pr) => invoke("forge_create_pr", { ...pr }),
+    prComments: (remoteUrl, number) => invoke("forge_pr_comments", { remoteUrl, number }),
+    prFiles: (remoteUrl, number) => invoke("forge_pr_files", { remoteUrl, number }),
+    addPrComment: (input) => invoke("forge_add_pr_comment", { input }),
+    submitReview: (input) => invoke("forge_submit_review", { input }),
     listIssues: (remoteUrl, state = "open") => invoke("forge_list_issues", { remoteUrl, issueState: state }),
     checkoutPr: (remoteUrl, number, remotes) => invoke("forge_checkout_pr", { remoteUrl, number, remotes }),
     launchpad: () => invoke("forge_launchpad"),
@@ -268,6 +364,10 @@ export const forge: ForgeApi = {
   listPrs: async (...a) => (await get()).listPrs(...a),
   prDetail: async (...a) => (await get()).prDetail(...a),
   createPr: async (pr) => (await get()).createPr(pr),
+  prComments: async (...a) => (await get()).prComments(...a),
+  prFiles: async (...a) => (await get()).prFiles(...a),
+  addPrComment: async (i) => (await get()).addPrComment(i),
+  submitReview: async (i) => (await get()).submitReview(i),
   listIssues: async (...a) => (await get()).listIssues(...a),
   checkoutPr: async (...a) => (await get()).checkoutPr(...a),
   launchpad: async () => (await get()).launchpad(),

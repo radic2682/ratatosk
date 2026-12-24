@@ -15,6 +15,7 @@ import type {
   UpdateProgress,
 } from "../types";
 import { LOCAL_TARGET } from "../../protocol";
+import { base64ToBytes, textToPatch } from "../../core/patch";
 import { createLocalFs, type LocalFs } from "./local";
 import { createMockTerminals } from "./terminal";
 import { PNG_AFTER, PNG_BEFORE } from "./images";
@@ -117,6 +118,9 @@ export const e2e = typeof window !== "undefined" && !!(window as unknown as { __
 /** A delay with jitter outside tests; tests get the fixed base. */
 const jitter = (base: number, spread: number) => (e2e ? base : base + Math.random() * spread);
 const err = (code: RpcError["code"], message: string): RpcError => ({ code, message });
+
+/** What Hello offers; `#oldserver` answers like a server program from before these existed. */
+const mockFeatures = () => (location.hash.includes("oldserver") ? [] : ["mergeModes", "patches"]);
 
 export interface MockControls {
   /** Every request the app sent, oldest first (browser tests only: `__RATATOSK_E2E__`). */
@@ -240,6 +244,7 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       reset: (r) => ["reset", (r as { target: string }).target],
       merge: (r) => ["merge", (r as { branch: string }).branch],
       cherryPick: (r) => ["cherryPick", (r as { sha: string }).sha.slice(0, 7)],
+      applyPatch: () => ["applyPatch", null],
       revert: (r) => ["revert", (r as { sha: string }).sha.slice(0, 7)],
       rebase: (r) => ["rebase", (r as { onto: string }).onto],
       rebaseInteractive: (r) => ["interactiveRebase", (r as { onto: string }).onto],
@@ -247,7 +252,9 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       deleteTag: (r) => ["deleteTag", (r as { name: string }).name],
     };
     if (e2e) bridge.controls.requests.push(req);
-    const rec = s.repo && undoable[req.type] ? { before: s.repo.snapshot(), meta: undoable[req.type]!(req) } : null;
+    // A squash or `git apply` leaves HEAD where it was: nothing to take back.
+    const keepsHead = (req.type === "merge" && req.mode === "squash") || (req.type === "applyPatch" && req.mode === "apply");
+    const rec = s.repo && !keepsHead && undoable[req.type] ? { before: s.repo.snapshot(), meta: undoable[req.type]!(req) } : null;
     const res = await handleInner(s, req, cid);
     if (rec && res.type === "done" && s.repo) s.repo.record(rec.meta[0], rec.meta[1], rec.before);
     return res;
@@ -356,9 +363,11 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
           if (s.closed) throw err("internal", "연결이 끊겼습니다");
           if (cid && s.cancelled.has(cid)) throw err("cancelled", "취소했습니다");
         }
-        const hits = repo().searchCode(req.query, flag("codemore") ? 8 : req.limit);
+        // &oldrefs: a server that ignores `allRefs`.
+        const allRefs = !!req.allRefs && !flag("oldrefs");
+        const hits = repo().searchCode(req.query, flag("codemore") ? 8 : req.limit, allRefs);
         const timedOut = flag("codetimeout");
-        return { type: "searchCodeHits", hits, truncated: timedOut || flag("codemore"), timedOut };
+        return { type: "searchCodeHits", hits, truncated: timedOut || flag("codemore"), timedOut, ...(allRefs ? { allRefs } : {}) };
       }
       case "commitDetail":
         return { type: "commitDetail", detail: repo().commitDetail(req.sha) };
@@ -419,6 +428,8 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
         return done(repo().bisectStart(req.bad ?? null, req.good));
       case "bisectMark":
         return done(repo().bisectMark(req.mark, req.sha ?? null));
+      case "bisectNext":
+        return done(repo().bisectRetry());
       case "bisectReset":
         return done(repo().bisectReset());
       case "resolveConflict":
@@ -503,8 +514,20 @@ export function createMockBridge(opts: MockOptions = {}): Bridge & { controls: M
       case "renameBranch":
         return done(repo().renameBranch(req.from, req.to));
       case "merge":
-        await stream(s, cid, ["Merge made by the 'ort' strategy."]);
-        return done(repo().merge(req.branch));
+        await stream(s, cid, [req.mode === "squash" ? "Squash commit -- not updating HEAD" : "Merge made by the 'ort' strategy."]);
+        return done(repo().merge(req.branch, req.mode));
+      case "formatPatch": {
+        const p = repo().formatPatch(req.shas, req.base ?? null);
+        return { type: "patch", name: p.name, data: textToPatch(p.text), commits: p.commits };
+      }
+      case "applyPatch":
+        try {
+          return done(repo().applyPatch(new TextDecoder().decode(base64ToBytes(req.data)), req.mode ?? "am"));
+        } catch (e) {
+          // A stopped `git am` changed the index: tell the watcher's way, then fail.
+          void emitLater(s, [{ type: "indexChanged" }, { type: "refsChanged", total: repo().commits.length }]);
+          throw e;
+        }
       case "fetch":
         // A remote that wants a password: a background fetch may not ask for it.
         if (location.hash.includes("fetch-prompt") && req.background) throw err("gitFailed", "fatal: could not read Username for 'https://git.example.com': terminal prompts disabled");
@@ -648,7 +671,7 @@ error: failed to push some refs to 'git.example.com:team/${rp.name}.git'`);
         const s: Session = { id, target, home: "/home/dev", repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
         sessions.set(id, s);
         emitConn({ sessionId: id, state: "ready", latencyMs: null });
-        return { sessionId: id, hello: { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 0, arch: "x86_64" } };
+        return { sessionId: id, hello: { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 0, arch: "x86_64", features: mockFeatures() } };
       }
       if (target.trim() === LOCAL_TARGET) {
         // This computer: no ssh, no prompts, no upload.
@@ -657,7 +680,7 @@ error: failed to push some refs to 'git.example.com:team/${rp.name}.git'`);
         const s: Session = { id, target: LOCAL_TARGET, home: localFs.home, local: localFs, repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
         sessions.set(id, s);
         emitConn({ sessionId: id, state: "ready", latencyMs: 1 });
-        return { sessionId: id, hello: { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 40000 + seq, arch: "x86_64" } };
+        return { sessionId: id, hello: { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 40000 + seq, arch: "x86_64", features: mockFeatures() } };
       }
       emitConn({ sessionId: id, state: "connecting", detail: host?.proxyJump ? `${host.proxyJump} 거쳐 연결하는 중` : null });
       await sleep(location.hash.includes("demo=connecting") ? 600000 : slow ? 2000 : 500);
@@ -717,7 +740,7 @@ error: failed to push some refs to 'git.example.com:team/${rp.name}.git'`);
       const s: Session = { id, target, home: `/home/${user}`, repo: null, timer: null, closed: false, nextReq: 0, cancelled: new Set() };
       sessions.set(id, s);
       emitConn({ sessionId: id, state: "ready", latencyMs });
-      const hello: HelloMsg = { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 40000 + seq, arch: "x86_64" };
+      const hello: HelloMsg = { type: "hello", serverVersion: pkg.version, protocol: 1, pid: 40000 + seq, arch: "x86_64", features: mockFeatures() };
       return { sessionId: id, hello };
     },
 

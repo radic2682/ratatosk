@@ -87,13 +87,41 @@ test("opens from a branch's menu and the command palette", async ({ page }) => {
   await expect(reflog(page).locator(".sv-sub")).toHaveText("HEAD");
 });
 
-test("a read-only view only shows and copies", async ({ page }) => {
+test("a read-only view does not offer the reflog", async ({ page }) => {
+  // its bare copy has no reflog to show
   await open(page, null, { flags: ["repos"] });
   await page.getByRole("region", { name: "내 저장소" }).getByRole("option").filter({ hasText: "dev/dotfiles" }).click();
   await waitRepo(page);
-  await openFromPalette(page);
-  await expect(entries(page).first()).toBeVisible();
-  await expect(bar(page).getByRole("button")).toHaveText(["SHA 복사"]);
-  await entries(page).first().click({ button: "right" });
-  await expect(menu(page).getByRole("menuitem")).toHaveText(["SHA 복사"]);
+  const none = () => expect(menu(page).getByRole("menuitem", { name: /Reflog/ })).toHaveCount(0);
+  await view(page).getByRole("button", { name: "저장소 메뉴" }).click();
+  await expect(menu(page)).toBeVisible();
+  await none();
+  await page.keyboard.press("Escape");
+  await view(page).locator(".side [role=treeitem]").filter({ hasText: "main" }).first().click({ button: "right" });
+  await expect(menu(page)).toBeVisible();
+  await none();
+  await page.keyboard.press("Escape");
+  await view(page).locator(".graph-pane [role=row]").first().click({ button: "right" });
+  await expect(menu(page)).toBeVisible();
+  await none();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+p");
+  await page.getByPlaceholder("명령 찾기").fill("reflog");
+  await expect(page.getByRole("option", { name: /Reflog/ })).toHaveCount(0);
+});
+
+test("the detached-HEAD row in the sidebar has the HEAD actions", async ({ page }) => {
+  await open(page, "detached");
+  const headRow = view(page).locator(".side [role=treeitem]").filter({ hasText: "분리된 HEAD" });
+  await headRow.click({ button: "right" });
+  for (const name of ["여기서 브랜치 만들기…", "여기에 태그 붙이기…", "Reflog 보기 (잃어버린 커밋 찾기)", "SHA 복사"]) await expect(menu(page).getByRole("menuitem", { name })).toBeVisible();
+  await pick(page, "Reflog 보기 (잃어버린 커밋 찾기)");
+  await expect(reflog(page).locator(".sv-sub")).toHaveText("HEAD");
+  await page.keyboard.press("Escape");
+  await headRow.focus();
+  await page.keyboard.press("Shift+F10");
+  await pick(page, "여기서 브랜치 만들기…");
+  await dialog(page).getByRole("textbox").first().fill("from-head");
+  await page.keyboard.press("Enter");
+  await expect(view(page).locator(".side [role=treeitem]").and(page.getByRole("treeitem", { name: "from-head", exact: true }))).toBeVisible();
 });

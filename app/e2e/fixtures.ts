@@ -21,7 +21,7 @@ export interface OpenOptions {
 const REPO_PRESETS = new Set([
   "main", "commit", "merge", "mergeeditor", "detached", "empty", "wide", "binary", "huge", "push-error",
   "branch", "search", "codesearch", "discard", "loading", "bigdiff", "lines", "history", "blame", "compare", "palette",
-  "bisect", "bisect-done", "rebase", "ctxmenu", "stashview", "terminal", "forge", "forge-detail", "ai", "ai-ask", "example", "closed",
+  "bisect", "bisect-done", "rebase", "ctxmenu", "stashview", "terminal", "forge", "forge-detail", "prreview", "ai", "ai-ask", "example", "closed",
 ]);
 
 export async function prepare(page: Page, opts: OpenOptions = {}) {

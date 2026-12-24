@@ -79,6 +79,39 @@ test.describe("code search", () => {
     await expect(menu(page).getByRole("alert")).toContainText("서버의 Ratatosk가 오래되어");
   });
 
+  test("모든 브랜치 reaches hidden branches, and a hit with no row shows its detail", async ({ page }) => {
+    await open(page, "main");
+    await view(page).locator(".side [role=treeitem]").filter({ hasText: "graph-canvas" }).first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "이 브랜치만 보기", exact: true }).click();
+    await codeScope(page);
+    await field(page).fill("x");
+    await field(page).press("Enter");
+    await expect(hits(page).first()).toBeVisible();
+    const narrow = await hits(page).first().locator(".mono").innerText();
+    await menu(page).getByText("모든 브랜치", { exact: true }).click();
+    await expect(hits(page)).toHaveCount(0);
+    await field(page).press("Enter");
+    await expect(hits(page).first()).toBeVisible();
+    await expect(hits(page).first().locator(".mono")).not.toHaveText(narrow);
+    await expect(menu(page)).not.toContainText("오래되어");
+    const sha = await hits(page).first().locator(".mono").innerText();
+    const subject = await hits(page).first().locator(".hit-msg").innerText();
+    await hits(page).first().click();
+    await expect(view(page).locator(".ci-title")).toHaveText(subject);
+    await expect(view(page).locator(".ci dd code").first()).toContainText(sha);
+    await expect(view(page).locator(".graph-pane [role=row][aria-selected=true]")).toHaveCount(0);
+  });
+
+  test("a server that ignores 모든 브랜치 is called out", async ({ page }) => {
+    await open(page, "main", { flags: ["oldrefs"] });
+    await codeScope(page);
+    await menu(page).getByText("모든 브랜치", { exact: true }).click();
+    await field(page).fill("x");
+    await field(page).press("Enter");
+    await expect(hits(page).first()).toBeVisible();
+    await expect(menu(page)).toContainText("그래프에 보이는 브랜치만 찾았습니다");
+  });
+
   test("the palette opens search in the code scope", async ({ page }) => {
     await open(page, "main");
     await page.keyboard.press("Control+p");

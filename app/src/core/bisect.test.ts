@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BisectState } from "../protocol";
-import { bisectPhase, bisectRefusal, bisectTags } from "./bisect";
+import { blockedFiles, bisectStuck, bisectPhase, bisectRefusal, bisectTags } from "./bisect";
 
 const state = (s: Partial<BisectState>): BisectState => ({ bad: null, good: [], skipped: [], current: null, remaining: null, steps: null, firstBad: null, suspects: [], original: "main", ...s });
 
@@ -19,6 +19,20 @@ describe("bisect", () => {
     expect(bisectTags(state({ bad: "b", good: ["a"], current: "c", firstBad: "b" }))!.get("b")).toBe("first");
     expect(bisectTags(state({ bad: "b", good: ["a"], current: "b" }))!.get("b")).toBe("bad");
     expect(bisectTags(null)).toBeUndefined();
+  });
+
+  it("notices a mark that did not move HEAD", () => {
+    expect(bisectStuck(state({ bad: "b", good: ["a"], current: "c" }))).toBe(false);
+    expect(bisectStuck(state({ bad: "b", good: ["a"], current: "a" }))).toBe(true);
+    expect(bisectStuck(state({ bad: "b", good: ["a"], skipped: ["c"], current: "c" }))).toBe(true);
+    // one side missing: HEAD carries a verdict and nothing is wrong
+    expect(bisectStuck(state({ bad: "b", current: "b" }))).toBe(false);
+  });
+
+  it("reads the files in the way of a checkout", () => {
+    const git = "git bisect failed\nerror: The following untracked working tree files would be overwritten by checkout:\n\ta b.txt\n\tc\nPlease move or remove them before you switch branches.\nAborting";
+    expect(blockedFiles(git)).toEqual(["a b.txt", "c"]);
+    expect(blockedFiles("git bisect failed\nerror: boom")).toBeNull();
   });
 
   it("recognizes refusals", () => {
